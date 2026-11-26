@@ -53,6 +53,8 @@ def create_app(config_class=Config):
 
     @app.context_processor
     def inject_common():
+        from flask import current_app
+
         def _lab_features():
             from blueprints.lab import FEATURES
             return FEATURES
@@ -82,6 +84,7 @@ def create_app(config_class=Config):
             return [(r.value, r.label) for r in rows]
 
         return {
+            "demo_mode": bool(current_app.config.get("DEMO_MODE")),
             "contract_status_options": contract_status_options,
             "previewable": previewable,
             "dict_options": dict_options,
@@ -147,6 +150,9 @@ def create_app(config_class=Config):
         统一以 admin 身份进入，便于展示全部菜单与权限矩阵。
         """
         if not app.config.get("NO_LOGIN"):
+            return None
+        # 演示副本（DEMO_MODE）支持退出与切换账号，自动登录统一交给 demo_launcher 的拦截层
+        if app.config.get("DEMO_MODE"):
             return None
         from flask import session
         from flask_login import current_user, login_user

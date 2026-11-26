@@ -1486,4 +1486,70 @@ body.embed .content .flash { margin: 0 0 14px; }
   .air-progress i, .air-paper mark, .air-field input, .air-field textarea { transition: none; }
 }
 
+/* ============================================================================
+   演示账号选择页（退出登录后切换部门账号，独立页面，不继承系统侧栏）
+   ============================================================================ */
+body.da-page {
+  min-height: 100vh; margin: 0; background: var(--canvas); color: var(--ink);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+.da-shell { max-width: 1080px; margin: 0 auto; padding: 34px 22px 46px; }
+.da-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.da-brand { display: flex; align-items: center; gap: 11px; }
+.da-seal { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 9px; background: var(--ink); color: #D8B478; font-size: 18px; font-weight: 700; }
+.da-brand b { display: block; font-size: 16px; letter-spacing: .04em; }
+.da-brand span { display: block; font-size: 11.5px; color: var(--ink-4); margin-top: 2px; }
+
+.da-intro { padding: 26px 0 16px; }
+.da-kicker { display: block; font-size: 10.5px; letter-spacing: .22em; color: var(--gold); font-weight: 700; }
+.da-intro h1 { font-size: 28px; margin: 10px 0 8px; letter-spacing: -.4px; }
+.da-intro p { margin: 0; max-width: 760px; font-size: 14px; line-height: 1.75; color: var(--ink-3); }
+.da-note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px 14px; margin-bottom: 18px; border: 1px solid #EFDFC2; border-radius: 10px; background: #FDF9F1; color: #8A6626; font-size: 12.5px; line-height: 1.7; }
+.da-note .lab-badge { flex: none; }
+
+.da-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; }
+.da-card { display: flex; flex-direction: column; min-width: 0; padding: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--sh-1); transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease; }
+.da-card:hover { border-color: #D9C7A3; box-shadow: var(--sh-2); transform: translateY(-2px); }
+.da-card.default { border-color: #EFDFC2; background: linear-gradient(180deg, #FFFDF8, #fff 60%); }
+.da-top { display: flex; align-items: center; gap: 10px; }
+.da-avatar { display: flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 16px; font-weight: 600; }
+.da-card.default .da-avatar { background: var(--gold); }
+.da-who { min-width: 0; }
+.da-who b { display: block; font-size: 15px; }
+.da-who span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-4); }
+.da-flag { flex: none; margin-left: auto; padding: 3px 9px; border: 1px solid #EFDFC2; border-radius: 999px; background: var(--gold-bg); color: #8A6626; font-size: 11px; }
+.da-meta { margin-top: 12px; font-size: 12.5px; color: var(--ink-3); }
+.da-meta i { margin: 0 4px; color: #B9C3D2; font-style: normal; }
+.da-mods { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+.da-mod { padding: 3px 8px; border: 1px solid #D8E4F6; border-radius: 6px; background: var(--info-bg); color: var(--info); font-size: 11px; }
+.da-mod.none { border-color: var(--line); background: var(--canvas); color: var(--ink-4); }
+.da-hint { min-height: 40px; margin-top: 10px; font-size: 12px; line-height: 1.7; color: var(--ink-4); }
+.da-go { justify-content: center; width: 100%; margin-top: 12px; }
+.da-go span { margin-left: 4px; }
+
+.da-login { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; align-items: start; margin-top: 18px; padding: 20px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--sh-1); }
+.da-login-l b { font-size: 14.5px; }
+.da-login-l p { margin: 8px 0 0; font-size: 12.5px; line-height: 1.8; color: var(--ink-3); }
+.da-login-l code { padding: 2px 6px; border: 1px solid #EFDFC2; border-radius: 5px; background: var(--gold-bg); color: #8A6626; font: 600 12.5px/1 var(--fm); }
+.da-form { display: grid; gap: 10px; }
+.da-form .field label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--ink-3); }
+.da-form .field input { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 13.5px; }
+.da-form .field input:focus { outline: none; border-color: var(--gold-2); box-shadow: 0 0 0 3px rgba(176, 134, 60, .12); }
+.da-form .btn { justify-content: center; width: 100%; min-height: 40px; }
+.da-foot { margin-top: 22px; text-align: center; font-size: 11.5px; line-height: 1.9; color: var(--ink-4); }
+
+@media (max-width: 860px) {
+  .da-login { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+  .da-shell { padding: 20px 14px 32px; }
+  .da-intro h1 { font-size: 23px; }
+  .da-grid { grid-template-columns: 1fr; }
+  .da-hint { min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .da-card { transition: none; }
+  .da-card:hover { transform: none; }
+}
+
 

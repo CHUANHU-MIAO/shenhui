@@ -3,12 +3,14 @@
 说明：扩展功能、时效文件 AI 辅助申报、申报说明字段属于产品功能，
 已直接写进 shenhui_app；本文件只负责演示态（数据、免登录、只读、AI 入口提示）。
 
-做四件事：
+做五件事：
 1. 用独立数据目录（默认 ./runtime）初始化空库并灌入演示数据与固定附件；
-2. 打开免登录演示模式：访问链接直接进工作台首页，不出现登录页；
+2. 默认免登录：打开链接直接以超管进工作台；同时提供退出登录与「选择演示账号」页，
+   可一键切换或用统一密码登录其它部门账号，用来展示部门权限矩阵的差异；
 3. 挂一层只读拦截：浏览、筛选、导出、附件预览/下载可用，上传与新增/修改一律拦下；
 4. AI 合同识别主页换成「演示版不提供 API 调用 + 自动回填字段示例」页；
-   其余 AI / OCR 子接口仍统一显示「功能模块正在调试」提示。
+   其余 AI / OCR 子接口仍统一显示「功能模块正在调试」提示；
+5. 主动退出后写会话级标记，避免被自动登录重新拉回超管；关闭浏览器再打开即恢复默认视图。
 
 启动：python demo_launcher.py        访问 http://127.0.0.1:8000
 托管：读取 PORT 环境变量并在 0.0.0.0 上监听，可直接挂到云服务器 / Nginx 后面。
@@ -24,13 +26,15 @@ os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime"))
 os.environ["SHENHUI_NO_LOGIN"] = "1"
 sys.path.insert(0, str(APP_DIR))
 
-from flask import Response, request  # noqa: E402
-from flask_login import current_user, login_user  # noqa: E402
+from flask import Response, redirect, render_template, request, session  # noqa: E402
+from flask_login import current_user, login_user, logout_user  # noqa: E402
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
 
 DEMO_USERNAME = "admin"
+# 主动退出后打上标记：不再自动登回超管，停留在账号选择页；重新选账号后清除
+SIGNED_OUT_COOKIE = "sh_demo_signed_out"
 
 app = create_app()
 # 演示态标记：让合同台账 / 详情显示 AI 识别入口，并让识别主页渲染纯前端示例
@@ -48,7 +52,8 @@ with app.app_context():
 
     print("[demo] 演示数据:", demo_seed.seed())
     demo_seed.ensure_admin()
-    print("[demo] 免登录演示模式已开启：访问 / 直接进入工作台")
+    print("[demo] 部门权限差异:", demo_seed.ensure_demo_permissions(), "个部门")
+    print("[demo] 免登录演示模式已开启：访问 / 直接进入工作台；可退出后切换部门账号")
 
 
 # ------------------------------------------------------------------ 提示页
@@ -125,6 +130,86 @@ def _html(body):
     return Response(body, mimetype="text/html; charset=utf-8")
 
 
+# ------------------------------------------------------------------ 演示账号切换
+
+def _demo_accounts():
+    """列出可切换的演示账号，并带上该部门实际可见的模块，便于展示权限矩阵。"""
+    from config import MODULE_KEYS, MODULE_LABELS, SUPER_ADMIN
+    from models import Permission, User
+
+    rows = []
+    for u in User.query.filter_by(status="启用").order_by(User.id).all():
+        role_name = u.role.name if u.role else "—"
+        dept_name = u.dept.name if u.dept else "未分配部门"
+        is_super = role_name == SUPER_ADMIN
+        if is_super:
+            modules = [MODULE_LABELS.get(k, k) for k in MODULE_KEYS]
+            hint = "全部模块、部门与权限、系统设置可见"
+        else:
+            allowed = {
+                p.module for p in Permission.query.filter_by(
+                    dept_id=u.dept_id, action="view", allowed=True
+                ).all()
+            }
+            modules = [MODULE_LABELS.get(k, k) for k in MODULE_KEYS if k in allowed]
+            hint = ("部门管理员 · 可管理本部门账号" if u.is_dept_admin
+                    else "按部门权限矩阵使用业务模块")
+        rows.append({
+            "username": u.username,
+            "real_name": u.real_name,
+            "dept": dept_name,
+            "role": role_name,
+            "super": is_super,
+            "modules": modules,
+            "hint": hint,
+        })
+    return rows
+
+
+@app.route("/demo/accounts")
+def demo_accounts():
+    import demo_seed
+
+    return render_template(
+        "demo_accounts.html",
+        accounts=_demo_accounts(),
+        demo_password=demo_seed.DEMO_PASSWORD,
+        error=request.args.get("error"),
+    )
+
+
+@app.route("/demo/login", methods=["GET", "POST"])
+def demo_login():
+    """GET = 账号卡一键进入（演示环境免密）；POST = 工号 + 密码登录。"""
+    from models import User
+
+    username = (request.values.get("username") or "").strip()
+    password = request.values.get("password") or ""
+    user = User.query.filter_by(username=username, status="启用").first() if username else None
+
+    # 表单登录要校验统一密码；一键进入只认账号名，方便公开演示
+    if request.method == "POST" and (user is None or not user.check_password(password)):
+        return redirect("/demo/accounts?error=1")
+    if user is None:
+        return redirect("/demo/accounts?error=1")
+
+    logout_user()
+    login_user(user)
+    session.permanent = True
+    resp = redirect("/")
+    resp.delete_cookie(SIGNED_OUT_COOKIE)
+    return resp
+
+
+@app.route("/demo/logout")
+def demo_logout():
+    logout_user()
+    resp = redirect("/demo/accounts")
+    # 会话级 cookie：关闭浏览器后重新打开，又恢复「打开即超管工作台」
+    resp.set_cookie(SIGNED_OUT_COOKIE, "1", httponly=True, samesite="Lax")
+    return resp
+
+
 # ------------------------------------------------------------------ 拦截层
 
 @app.before_request
@@ -134,8 +219,19 @@ def demo_guard():
     if path.startswith("/static"):
         return None
 
-    # 演示账号自动登录：点开链接直接进工作台，不卡在登录页
-    if not current_user.is_authenticated and path != "/login" and request.method in ("GET", "HEAD"):
+    # 演示账号页 / 切换 / 退出：由专用视图处理，不自动登录、不走只读拦截
+    if path.startswith("/demo/"):
+        return None
+
+    signed_out = request.cookies.get(SIGNED_OUT_COOKIE) == "1"
+
+    # 主动退出后停留在账号选择页，绝不自动登回超管
+    if signed_out and not current_user.is_authenticated:
+        return redirect("/demo/accounts")
+
+    # 默认免登录：打开链接直接进工作台，不卡在登录页
+    if (not current_user.is_authenticated and path != "/login"
+            and request.method in ("GET", "HEAD")):
         from models import User
 
         user = User.query.filter_by(username=DEMO_USERNAME).first()
@@ -151,7 +247,7 @@ def demo_guard():
         return _html(AI_DEBUG)
 
     # 只读：除登录外的所有写操作（上传、新增、编辑、删除、作废、改状态）一律拦截
-    if request.method == "POST" and request.endpoint != "auth.login":
+    if request.method == "POST" and request.endpoint not in ("auth.login", "demo_login"):
         embed = bool(request.form.get("embed") or request.args.get("embed"))
         return _html(READONLY_EMBED if embed else READONLY_FULL)
 

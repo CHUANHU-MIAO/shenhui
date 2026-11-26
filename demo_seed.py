@@ -7,10 +7,12 @@
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from config import MODULE_KEYS
 from extensions import db
 from models import (
     Attachment, Contract, ContractStatusLog, Customer, CustomerContact,
-    CustomerFollowup, Dept, ExpiryItem, OpLog, Role, User, get_setting, set_setting,
+    CustomerFollowup, Dept, ExpiryItem, OpLog, Permission, Role, User,
+    get_setting, set_setting,
 )
 
 ASSET_DIR = Path(__file__).resolve().parent / "demo_assets" / "raw"
@@ -75,6 +77,51 @@ def ensure_admin():
     admin.set_password(DEMO_PASSWORD)
     db.session.commit()
     return True
+
+
+# 演示用部门权限矩阵：让切换账号后菜单与按钮真的不一样（只写演示库）
+# 元组含义：(允许的查看, 允许的编辑)；缺省模块 = 该部门不可见
+DEMO_PERMISSIONS = {
+    "综合部": {
+        "contract": ("view", "edit"), "expiry": ("view", "edit"),
+        "customer": ("view", "edit"), "dept": ("view", "edit"),
+    },
+    "生产部": {
+        "contract": ("view",), "expiry": ("view", "edit"),
+    },
+    "技术部": {
+        "contract": ("view", "edit"), "expiry": ("view", "edit"),
+        "customer": ("view",), "dept": ("view", "edit"),
+    },
+    "工程部": {
+        "contract": ("view",), "expiry": ("view",),
+    },
+}
+
+
+def ensure_demo_permissions():
+    """每次启动都对齐演示权限矩阵（演示系统只读，不会被访客改乱）。"""
+    for dept_name, mods in DEMO_PERMISSIONS.items():
+        dept = _dept(dept_name)
+        if dept is None:
+            continue
+        for module in MODULE_KEYS:
+            allowed_actions = mods.get(module, ())
+            for action, allowed in (
+                ("view", "view" in allowed_actions),
+                ("edit", "edit" in allowed_actions),
+            ):
+                row = Permission.query.filter_by(
+                    dept_id=dept.id, module=module, action=action
+                ).first()
+                if row is None:
+                    db.session.add(Permission(
+                        dept_id=dept.id, module=module, action=action, allowed=allowed,
+                    ))
+                else:
+                    row.allowed = allowed
+    db.session.commit()
+    return len(DEMO_PERMISSIONS)
 
 
 def seed():

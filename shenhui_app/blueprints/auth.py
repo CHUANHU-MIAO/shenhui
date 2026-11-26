@@ -72,7 +72,10 @@ def change_password():
 @bp.route("/logout")
 @login_required
 def logout():
-    # 演示模式没有"退出"这件事，误点也直接回工作台
+    # 演示副本支持退出并切换到其它部门账号，统一交给演示账号选择页
+    if current_app.config.get("DEMO_MODE"):
+        return redirect("/demo/logout")
+    # 旧版免登录模式没有"退出"这件事，误点也直接回工作台
     if current_app.config.get("NO_LOGIN"):
         return redirect(url_for("dashboard.index"))
     write_log("退出", "用户", current_user.id, "退出登录")

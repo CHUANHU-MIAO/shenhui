@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261126f') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261126g') }}">
 </head>
 {% set embed = request.args.get('embed') == '1' %}
 <body class="{{ 'embed' if embed }}">
@@ -108,7 +108,11 @@
           <span>{{ current_user.role.name if current_user.role else '—' }}</span>
         </div>
         <div class="avatar">{{ current_user.real_name[0] if current_user.real_name else '·' }}</div>
-        {% if not config.NO_LOGIN %}<a class="btn ghost sm" href="{{ url_for('auth.logout') }}">退出</a>{% endif %}
+        {% if demo_mode %}
+        <a class="btn ghost sm" href="/demo/logout" title="退出当前账号，选择其它部门的演示账号">退出 / 切换</a>
+        {% elif not config.NO_LOGIN %}
+        <a class="btn ghost sm" href="{{ url_for('auth.logout') }}">退出</a>
+        {% endif %}
       </div>
     </header>
     <div class="content">
