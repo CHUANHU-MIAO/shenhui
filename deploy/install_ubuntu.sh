@@ -201,7 +201,10 @@ echo
 
 echo "== 8. 启动服务 =="
 systemctl daemon-reload
-systemctl enable --now shenhui-demo >/dev/null
+systemctl enable shenhui-demo >/dev/null
+# 重复安装（git pull 后重跑）必须 restart，否则 waitress 仍跑旧代码
+systemctl restart shenhui-demo
+echo "shenhui-demo 已重启，加载本次释放的代码"
 systemctl enable --now nginx >/dev/null 2>&1 || systemctl start nginx
 systemctl reload nginx
 systemctl is-active shenhui-demo | sed 's/^/shenhui-demo: /'
