@@ -476,12 +476,16 @@ def _run_ai_job(app, job_id):
 
 @bp.route("/contracts/ai-recognize")
 @login_required
-@module_permission("contract", "edit")
 def ai_recognize_page():
     """AI 识别合同：上传/选择附件 → 进度 → 左预览右字段核对保存。
 
     演示态（DEMO_MODE）不读取 Key、不调接口，改为渲染纯前端的自动回填示例页。
     """
+    # 演示态示例页不写库、不调接口，按「合同可查看」开放；正式态仍需编辑权限
+    action = "view" if current_app.config.get("DEMO_MODE") else "edit"
+    if not current_user.has_permission("contract", action):
+        abort(403)
+
     from utils.ai_ocr import is_configured
 
     cid = request.args.get("cid", type=int)

@@ -100,7 +100,11 @@ DEMO_PERMISSIONS = {
 
 
 def ensure_demo_permissions():
-    """每次启动都对齐演示权限矩阵（演示系统只读，不会被访客改乱）。"""
+    """把演示库权限矩阵对齐到预置差异。
+
+    启动时调用一次（重启即可还原）；演示期间访客可在「部门与权限」页现场开关，
+    也可点「恢复演示默认」调用本函数即时还原。此函数只写演示库，正式系统不调用。
+    """
     for dept_name, mods in DEMO_PERMISSIONS.items():
         dept = _dept(dept_name)
         if dept is None:

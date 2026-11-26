@@ -8,6 +8,7 @@
 2. 默认免登录：打开链接直接以超管进工作台；同时提供退出登录与「选择演示账号」页，
    可一键切换或用统一密码登录其它部门账号，用来展示部门权限矩阵的差异；
 3. 挂一层只读拦截：浏览、筛选、导出、附件预览/下载可用，上传与新增/修改一律拦下；
+   唯一例外是「部门与权限」的权限矩阵开关，允许现场调整以演示部门菜单变化；
 4. AI 合同识别主页换成「演示版不提供 API 调用 + 自动回填字段示例」页；
    其余 AI / OCR 子接口仍统一显示「功能模块正在调试」提示；
 5. 主动退出后写会话级标记，避免被自动登录重新拉回超管；关闭浏览器再打开即恢复默认视图。
@@ -26,7 +27,7 @@ os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime"))
 os.environ["SHENHUI_NO_LOGIN"] = "1"
 sys.path.insert(0, str(APP_DIR))
 
-from flask import Response, redirect, render_template, request, session  # noqa: E402
+from flask import Response, flash, redirect, render_template, request, session  # noqa: E402
 from flask_login import current_user, login_user, logout_user  # noqa: E402
 
 from app import create_app, init_db  # noqa: E402
@@ -210,6 +211,18 @@ def demo_logout():
     return resp
 
 
+@app.route("/demo/reset-permissions")
+def demo_reset_permissions():
+    """把演示库权限矩阵恢复成预置差异（访客现场开关之后可一键还原）。"""
+    import demo_seed
+
+    if not current_user.is_authenticated:
+        return redirect("/demo/accounts")
+    demo_seed.ensure_demo_permissions()
+    flash("已恢复演示默认权限矩阵", "success")
+    return redirect("/admin")
+
+
 # ------------------------------------------------------------------ 拦截层
 
 @app.before_request
@@ -245,6 +258,10 @@ def demo_guard():
     # AI / OCR 子接口：一律显示调试提示（含系统设置里的「测试 AI 连接」）
     if path.startswith("/contracts/ai-recognize/") or path == "/settings/test-ai":
         return _html(AI_DEBUG)
+
+    # 演示例外：权限矩阵是唯一放开的写操作，用来现场演示部门菜单随开关变化
+    if request.endpoint == "admin.save_permissions":
+        return None
 
     # 只读：除登录外的所有写操作（上传、新增、编辑、删除、作废、改状态）一律拦截
     if request.method == "POST" and request.endpoint not in ("auth.login", "demo_login"):
