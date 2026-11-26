@@ -34,3 +34,4 @@ Desktop.ini
 # ---------- 官网改动前备份 ----------
 website/index.html.bak*
 website/assets/*.bak*
+website_assets_backup/
