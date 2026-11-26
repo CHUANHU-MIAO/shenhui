@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}时效性文件{% endblock %}
+{% block crumb %}<span>时效档案</span><i>/</i><b>时效文件</b>{% endblock %}
+{% block content %}
+
+{% set n_exp = counts.get('expired', 0) + counts.get('urgent', 0) %}
+{% set n_warn = counts.get('warn', 0) %}
+{% set n_near = counts.get('near', 0) %}
+{% set n_ok = counts.get('normal', 0) + counts.get('longterm', 0) %}
+
+<div class="page-head">
+  <div>
+    <h1>时效文件</h1>
+    <div class="sub">证书、检定、验收、规程等有效期文件 · 共 <b>{{ total }}</b> 份{% if filters.get('level') %}（已按级别筛选）{% endif %}</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('expiry.list_expiry') }}">查看全部</a>
+    {% if current_user.has_permission('expiry','edit') %}
+    <a class="btn" href="{{ url_for('expiry.new_item') }}" onclick="shOpen('{{ url_for('expiry.new_item') }}?embed=1','登记文件');return false">+ 登记文件</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="stats">
+  <a class="stat v-danger" href="{{ url_for('expiry.list_expiry', level='expired') }}" style="color:inherit;display:block">
+    <div class="top">
+      <span class="label">已过期 / 紧急</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5M12 16.5h.01"/><circle cx="12" cy="12" r="9"/></svg></span>
+    </div>
+    <div class="num">{{ n_exp }}</div>
+    <div class="sub">需立即处理</div>
+  </a>
+  <a class="stat v-warn" href="{{ url_for('expiry.list_expiry', level='warn') }}" style="color:inherit;display:block">
+    <div class="top">
+      <span class="label">预警（≤ 10 天）</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+    </div>
+    <div class="num">{{ n_warn }}</div>
+    <div class="sub">已进入提醒窗口</div>
+  </a>
+  <a class="stat v-gold" href="{{ url_for('expiry.list_expiry', level='near') }}" style="color:inherit;display:block">
+    <div class="top">
+      <span class="label">临期（≤ 30 天）</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4M16 3v4M4 10h16"/></svg></span>
+    </div>
+    <div class="num">{{ n_near }}</div>
+    <div class="sub">安排换证</div>
+  </a>
+  <a class="stat v-ok" href="{{ url_for('expiry.list_expiry', level='normal') }}" style="color:inherit;display:block">
+    <div class="top">
+      <span class="label">正常 / 长期</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg></span>
+    </div>
+    <div class="num">{{ n_ok }}</div>
+    <div class="sub">有效期内</div>
+  </a>
+</div>
+
+<div class="card tight">
+  <form method="get" class="form-grid cols-4 filter">
+    <div class="field"><label>关键词</label><input name="q" value="{{ filters.get('q','') }}" placeholder="文件名称"></div>
+    <div class="field"><label>类别</label><select name="category"><option value="">全部类别</option>
+      {% for v,l in dict_options('archive_category') %}<option value="{{ v }}" {{ 'selected' if filters.get('category')==v }}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="field"><label>预警级别</label><select name="level"><option value="">全部级别</option>
+      {% for v,l in [('expired','已过期'),('urgent','紧急'),('warn','预警'),('near','临期'),('normal','正常'),('longterm','长期')] %}<option value="{{ v }}" {{ 'selected' if filters.get('level')==v }}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="form-actions" style="grid-column:1/-1;margin-top:2px;padding-top:12px">
+      <button class="btn sm" type="submit">筛选</button>
+      <a class="btn ghost sm" href="{{ url_for('expiry.list_expiry') }}">重置</a>
+    </div>
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th>文件名称 / 发证机构</th>
+      <th style="width:96px">类别</th>
+      <th style="width:100px">发证日</th>
+      <th style="width:100px">有效期至</th>
+      <th style="width:176px">剩余</th>
+      <th style="width:80px">责任人</th>
+      <th style="width:80px">状态</th>
+      <th style="width:68px">附件</th>
+      <th style="width:188px"></th>
+    </tr></thead>
+    <tbody>
+      {% for i in items %}
+      {% set rd = i.remaining_days %}
+      {% set danger = i.level in ['expired', 'urgent'] %}
+      {% set warnlv = i.level == 'warn' %}
+      {% set goldlv = i.level == 'near' %}
+      {% set pct = 100 %}
+      {% if i.issue_date and i.expiry_date %}
+        {% set span = (i.expiry_date - i.issue_date).days %}
+        {% set used = (today - i.issue_date).days %}
+        {% set pct = (used / span * 100) if span > 0 else 100 %}
+        {% set pct = [[pct, 0]|max, 100]|min %}
+      {% endif %}
+      <tr>
+        <td>
+          <b><a href="{{ url_for('expiry.expiry_detail', iid=i.id) }}">{{ i.name }}</a></b>
+          <div class="muted small" style="margin-top:1px">{{ i.issuer or '—' }}</div>
+        </td>
+        <td class="nowrap">{{ i.category }}</td>
+        <td class="mono nowrap">{{ i.issue_date or '—' }}</td>
+        <td class="mono nowrap">{{ i.expiry_date or '长期' }}</td>
+        <td>
+          {% if rd is none %}
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="muted small nowrap" style="width:52px">长期有效</span>
+              <div class="bar" style="flex:1"><i class="ok" style="width:12%"></i></div>
+            </div>
+          {% else %}
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="num nowrap" style="width:56px;font-size: 12.5px;font-weight:600;font-family:var(--fm);color:{{ 'var(--danger)' if danger else 'var(--warn)' if warnlv else '#8A6626' if goldlv else 'var(--ok)' }}">
+                {% if rd < 0 %}-{{ -rd }} 天{% else %}{{ rd }} 天{% endif %}
+              </span>
+              <div class="bar" style="flex:1"><i class="{{ 'danger' if danger else 'warn' if warnlv else 'gold' if goldlv else 'ok' }}" style="width:{{ pct|round|int }}%"></i></div>
+            </div>
+          {% endif %}
+        </td>
+        <td class="nowrap">{{ i.owner_name or (i.owner.real_name if i.owner else '—') }}</td>
+        <td>
+          <span class="badge {{ 'danger' if danger else 'warn' if warnlv else 'gold' if goldlv else 'ok' if i.level == 'normal' else '' }}">{{ LEVEL_LABELS[i.level] }}</span>
+        </td>
+        <td>
+          {% if i.id in attachment_ids %}<a class="badge" href="{{ url_for('expiry.expiry_detail', iid=i.id) }}">已上传</a>
+          {% else %}<span class="muted small">—</span>{% endif %}
+        </td>
+        <td class="actions nowrap">
+          {% if i.id in ai_ready_ids %}<a class="btn gold sm" href="{{ url_for('expiry.ai_apply', iid=i.id) }}">AI 辅助申报</a>{% endif %}
+          <a href="{{ url_for('expiry.expiry_detail', iid=i.id) }}">详情</a>
+          {% if current_user.has_permission('expiry','edit') %}<a href="{{ url_for('expiry.edit_item', iid=i.id) }}" onclick="shOpen('{{ url_for('expiry.edit_item', iid=i.id) }}?embed=1','编辑文件');return false">编辑</a>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9"><div class="empty" style="margin:16px 0">没有符合条件的时效文件</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="pager" style="padding:12px 16px;margin:0;border-top:1px solid var(--line-2);background:#FCFDFE">
+    <span>第 {{ page_num }} / {{ pages }} 页 · 共 {{ total }} 条</span>
+    {% if page_num > 1 %}<a class="btn ghost sm" href="{{ url_for('expiry.list_expiry', page=page_num-1, **base_args) }}">上一页</a>{% endif %}
+    {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('expiry.list_expiry', page=page_num+1, **base_args) }}">下一页</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+{% block title %}{{ f.name }}{% endblock %}
+{% block crumb %}<span>扩展功能</span><i>/</i><b>{{ f.name }}</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>{{ f.name }}</h1>
+    <div class="sub">扩展功能 · {{ f.no }} ｜ {{ f.eta }} 规划</div>
+  </div>
+  <div class="act"><span class="lab-badge">{{ f.status }}</span></div>
+</div>
+
+<div class="lab-status-line">
+  <span class="lab-badge">{{ f.status }}</span>
+  <span>本模块当前处于建设阶段，页面仅展示功能说明、业务流程与示意样张，暂不提供实际操作入口；一期业务功能不受影响。</span>
+</div>
+
+<section class="lab-hero">
+  <div>
+    <span class="lab-kicker">E X T E N S I O N　·　{{ f.no }}</span>
+    <h2>{{ f.headline }}</h2>
+    <p>{{ f.lead }}</p>
+    <div class="lab-steps">
+      {% for s in f.steps %}
+      <span><i>{{ '%02d'|format(loop.index) }}</i>{{ s }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="lab-art" aria-hidden="true">
+    <svg viewBox="0 0 160 160" fill="none">
+      <circle cx="80" cy="80" r="62" stroke="rgba(216,180,120,.22)"/>
+      <circle cx="80" cy="80" r="46" stroke="rgba(255,255,255,.07)"/>
+      {% if f.key == 'quote' %}
+      <rect x="57" y="44" width="46" height="72" rx="8" stroke="#D8B478" stroke-width="2"/>
+      <rect x="66" y="54" width="28" height="13" rx="2.5" stroke="#D8B478" stroke-width="1.6"/>
+      <g fill="#D8B478">
+        <circle cx="69" cy="80" r="2.4"/><circle cx="80" cy="80" r="2.4"/><circle cx="91" cy="80" r="2.4"/>
+        <circle cx="69" cy="93" r="2.4"/><circle cx="80" cy="93" r="2.4"/><circle cx="91" cy="93" r="2.4"/>
+        <circle cx="69" cy="106" r="2.4"/><circle cx="80" cy="106" r="2.4"/><circle cx="91" cy="106" r="2.4"/>
+      </g>
+      {% elif f.key == 'knowledge' %}
+      <path d="M50 58c9-5 20-4 30 2 10-6 21-7 30-2v58c-9-5-20-4-30 2-10-6-21-7-30-2z" stroke="#D8B478" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M80 60v58" stroke="#D8B478" stroke-width="1.4"/>
+      <path d="M58 72h13M58 82h13M89 72h13M89 82h10" stroke="rgba(216,180,120,.7)" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M104 40l2.6 6.4L113 49l-6.4 2.6L104 58l-2.6-6.4L95 49l6.4-2.6z" fill="#D8B478"/>
+      {% elif f.key == 'qc' %}
+      <path d="M59 44h31l13 13v60H59z" stroke="#D8B478" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M90 44v13h13" stroke="#D8B478" stroke-width="1.6"/>
+      <path d="M68 72h20M68 82h26M68 92h14" stroke="rgba(216,180,120,.65)" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M84 100l7 4.6V113c0 5-3.4 8.6-7 10.4-3.6-1.8-7-5.4-7-10.4v-8.4z" stroke="#D8B478" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M81 111l2.6 2.6 5-5.2" stroke="#D8B478" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      {% else %}
+      <path d="M52 112V56M52 112h60" stroke="rgba(216,180,120,.55)" stroke-width="1.6" stroke-linecap="round"/>
+      <g fill="rgba(216,180,120,.32)">
+        <rect x="62" y="86" width="9" height="26" rx="2"/>
+        <rect x="77" y="74" width="9" height="38" rx="2"/>
+        <rect x="92" y="92" width="9" height="20" rx="2"/>
+      </g>
+      <rect x="62" y="66" width="9" height="14" rx="2" fill="#D8B478"/>
+      <path d="M59 66l17-9 12 5 19-14" stroke="#D8B478" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="107" cy="48" r="3" fill="#D8B478"/>
+      {% endif %}
+    </svg>
+  </div>
+</section>
+
+{% if f.key == 'quote' %}
+<div class="lab-preview">
+  <div class="lab-preview-head">
+    <b>示例：系统生成的报价单</b>
+    <span class="muted small">示意样张 · 实际版式以交付确认为准</span>
+  </div>
+  <div class="lab-paper">
+    <svg viewBox="0 0 760 560" xmlns="http://www.w3.org/2000/svg" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif">
+      <rect width="760" height="560" fill="#FFFFFF"/>
+      <text x="380" y="300" text-anchor="middle" font-size="118" font-weight="700" fill="#0F1E36" opacity=".028" transform="rotate(-18 380 300)">示 例</text>
+
+      <text x="48" y="50" font-size="17" font-weight="700" fill="#0F1E36">邯郸市金方砖网络科技有限责任公司</text>
+      <text x="48" y="70" font-size="9" letter-spacing="1.4" fill="#8A96A8">SHENHUI (HEBEI) FINE CHEMICAL CO., LTD.</text>
+      <text x="712" y="54" text-anchor="end" font-size="25" font-weight="700" letter-spacing="5" fill="#0F1E36">产品报价单</text>
+      <rect x="48" y="88" width="664" height="2" fill="#B0863C"/>
+
+      <g font-size="11.5" fill="#4C5A72">
+        <text x="48" y="114">客户名称：<tspan fill="#0F1E36" font-weight="600">河北中科新材料有限公司</tspan></text>
+        <text x="48" y="136">联 系 人：张建国　138****6721</text>
+        <text x="48" y="158">交货地点：石家庄市循环化工园区化工南路 6 号</text>
+        <text x="712" y="114" text-anchor="end">报价单号：<tspan fill="#0F1E36" font-family="Consolas,monospace">SH-BJ-2026-1126-01</tspan></text>
+        <text x="712" y="136" text-anchor="end">报价日期：2026-11-26</text>
+        <text x="712" y="158" text-anchor="end">有效期至：2026-12-10</text>
+      </g>
+
+      <rect x="48" y="176" width="664" height="30" fill="#F4F6FA"/>
+      <g font-size="10.5" fill="#4C5A72" font-weight="600" letter-spacing=".4">
+        <text x="62" y="196">序号</text>
+        <text x="106" y="196">物料名称</text>
+        <text x="330" y="196">规格型号</text>
+        <text x="458" y="196">数量</text>
+        <text x="612" y="196" text-anchor="end">单价（元）</text>
+        <text x="712" y="196" text-anchor="end">金额（元）</text>
+      </g>
+
+      <g font-size="11.5" fill="#33425C">
+        <text x="62" y="230">01</text>
+        <text x="106" y="230" fill="#0F1E36" font-weight="600">精制级中间体 A-17</text>
+        <text x="330" y="230" fill="#66748C">纯度 99.2% · 200kg/桶</text>
+        <text x="458" y="230">12.00 t</text>
+        <text x="612" y="230" text-anchor="end">24,800.00</text>
+        <text x="712" y="230" text-anchor="end">297,600.00</text>
+
+        <text x="62" y="259">02</text>
+        <text x="106" y="259" fill="#0F1E36" font-weight="600">精制溶剂 S-200</text>
+        <text x="330" y="259" fill="#66748C">工业级 · 200L/桶</text>
+        <text x="458" y="259">3.60 t</text>
+        <text x="612" y="259" text-anchor="end">9,600.00</text>
+        <text x="712" y="259" text-anchor="end">34,560.00</text>
+
+        <text x="62" y="288">03</text>
+        <text x="106" y="288" fill="#0F1E36" font-weight="600">复配助剂 P-7</text>
+        <text x="330" y="288" fill="#66748C">25kg/袋</text>
+        <text x="458" y="288">0.85 t</text>
+        <text x="612" y="288" text-anchor="end">18,400.00</text>
+        <text x="712" y="288" text-anchor="end">15,640.00</text>
+
+        <text x="62" y="317">04</text>
+        <text x="106" y="317" fill="#0F1E36" font-weight="600">镀锌包装桶</text>
+        <text x="330" y="317" fill="#66748C">200L · 可回收</text>
+        <text x="458" y="317">120 只</text>
+        <text x="612" y="317" text-anchor="end">185.00</text>
+        <text x="712" y="317" text-anchor="end">22,200.00</text>
+
+        <text x="62" y="346">05</text>
+        <text x="106" y="346" fill="#0F1E36" font-weight="600">第三方检测与报告</text>
+        <text x="330" y="346" fill="#66748C">按批次出具</text>
+        <text x="458" y="346">4 批</text>
+        <text x="612" y="346" text-anchor="end">1,500.00</text>
+        <text x="712" y="346" text-anchor="end">6,000.00</text>
+      </g>
+      <g stroke="#E4E9F1">
+        <path d="M48 206h664M48 240h664M48 269h664M48 298h664M48 327h664M48 356h664"/>
+      </g>
+
+      <g font-size="11.5" fill="#4C5A72">
+        <text x="48" y="382">价税合计（大写）：</text>
+        <text x="152" y="382" fill="#0F1E36" font-weight="600" font-size="12.5">肆拾陆万壹仟零肆拾元整</text>
+        <text x="48" y="406">备注：含 13% 增值税专用发票，运费到厂，账期 30 天。</text>
+        <text x="48" y="428">报价依据：原料行情抓取 2026-11-26 ｜ 计算规则 报价规则 V2.3</text>
+      </g>
+
+      <g font-size="11.5" fill="#4C5A72">
+        <text x="470" y="382">原材料小计</text>
+        <text x="712" y="382" text-anchor="end" font-family="Consolas,monospace" fill="#33425C">376,000.00</text>
+        <text x="470" y="404">加工与损耗（6.5%）</text>
+        <text x="712" y="404" text-anchor="end" font-family="Consolas,monospace" fill="#33425C">24,440.00</text>
+        <text x="470" y="426">运费与装卸</text>
+        <text x="712" y="426" text-anchor="end" font-family="Consolas,monospace" fill="#33425C">7,560.00</text>
+        <text x="470" y="448">税额（13%）</text>
+        <text x="712" y="448" text-anchor="end" font-family="Consolas,monospace" fill="#33425C">53,040.00</text>
+      </g>
+      <path d="M470 458h242" stroke="#E4E9F1"/>
+      <text x="470" y="480" font-size="12.5" font-weight="600" fill="#0F1E36">价税合计</text>
+      <text x="712" y="481" text-anchor="end" font-size="15" font-weight="700" fill="#B0863C" font-family="Consolas,monospace">¥ 461,040.00</text>
+
+      <path d="M48 512h664" stroke="#E4E9F1"/>
+      <g font-size="11.5" fill="#66748C">
+        <text x="48" y="536">报价人：王强</text>
+        <text x="248" y="536">审核：马立亚</text>
+        <text x="470" y="536">客户确认：</text>
+        <path d="M540 536h130" stroke="#C9D2E0"/>
+        <text x="712" y="536" text-anchor="end" font-size="9.5" fill="#A7B2C2">第 1 页 / 共 1 页</text>
+      </g>
+    </svg>
+  </div>
+</div>
+{% elif f.key == 'knowledge' %}
+<div class="lab-preview">
+  <div class="lab-preview-head">
+    <b>示例：按人按会话分别记忆</b>
+    <span class="muted small">示意 · 对话只存本机</span>
+  </div>
+  <div class="chatmock">
+    <div>
+      <div class="who">王强 · 会话「A-17 工艺参数」</div>
+      <div class="bub me">A-17 精制段现在的回流比是多少？上一批收率偏低。</div>
+    </div>
+    <div>
+      <div class="who">AI 助手 · 引用《A-17 操作规程 V3》4.2 节</div>
+      <div class="bub ai">回流比 3.2 : 1。上批收率 91.4%，低于近半年均值 94.1%，建议先核对精馏塔顶温与真空度记录。</div>
+    </div>
+    <div class="memline">已写入本会话记忆：A-17 / 回流比 / 收率偏低 · 仅王强本人可见</div>
+  </div>
+</div>
+{% elif f.key == 'qc' %}
+<div class="lab-preview">
+  <div class="lab-preview-head">
+    <b>示例：客户收到的专属链接</b>
+    <span class="muted small">示意 · 免登录查看与下载</span>
+  </div>
+  <div class="linkmock">
+    <div class="lm-ic">PDF</div>
+    <div class="lm-main">
+      <b>质检报告 · A-17 批次 SH20261120-03</b>
+      <div class="u">https://qc.shenhui.example/r/8f3k2m9x</div>
+    </div>
+    <div class="lm-meta">
+      <span class="badge ok">长期有效</span>
+      <span class="badge">口令 4 位</span>
+      <span class="muted small">已下载 2 次</span>
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="lab-preview">
+  <div class="lab-preview-head">
+    <b>示例：客户流动四态</b>
+    <span class="muted small">示意数据 · 实际以本系统合同与跟进记录计算</span>
+  </div>
+  <div class="funnel">
+    <div class="r"><span>新增</span><div class="bar"><i class="ok" style="width:26%"></i></div><b class="num">5 家</b></div>
+    <div class="r"><span>活跃</span><div class="bar"><i style="width:72%"></i></div><b class="num">18 家</b></div>
+    <div class="r"><span>沉默</span><div class="bar"><i class="warn" style="width:34%"></i></div><b class="num">7 家</b></div>
+    <div class="r"><span>流失</span><div class="bar"><i class="danger" style="width:16%"></i></div><b class="num">3 家</b></div>
+  </div>
+</div>
+{% endif %}
+
+<div class="two-col wide">
+  <div class="card">
+    <h2>规划能力 <span class="muted small">共 {{ f.abilities|length }} 项</span></h2>
+    <div class="caps">
+      {% for title, desc in f.abilities %}
+      <div class="cap">
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 6.8"/></svg></span>
+        <div><b>{{ title }}</b><span>{{ desc }}</span></div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>当前状态</h2>
+      <div class="kv"><span>状态</span><b><span class="lab-badge">{{ f.status }}</span></b></div>
+      <div class="kv"><span>计划批次</span><b>{{ f.eta }}</b></div>
+      <div class="kv"><span>入口位置</span><b>左侧导航 · 扩展功能</b></div>
+      <p class="muted small" style="margin:12px 0 0;padding-top:12px;border-top:1px dashed var(--line-2);line-height:1.75">{{ f.note }}</p>
+    </div>
+    <div class="card">
+      <h2>其他扩展功能</h2>
+      {% for o in others %}
+      <a class="other-link" href="{{ url_for('lab.feature', key=o.key) }}">
+        <span class="no">{{ o.no }}</span>
+        <span class="nm">{{ o.name }}</span>
+        <span class="ar">→</span>
+      </a>
+      {% endfor %}
+      <a class="btn ghost sm" style="width:100%;justify-content:center;margin-top:10px" href="{{ url_for('lab.index') }}">功能总览</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

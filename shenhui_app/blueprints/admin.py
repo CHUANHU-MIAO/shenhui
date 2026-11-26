@@ -1,0 +1,500 @@
+"""管理后台：账号、部门、角色、部门维度权限矩阵、基础字典。
+
+权限分层：
+- 超级管理员：全部账号、全部部门、权限矩阵、授权审批
+- 部门管理员：仅本部门账号增删改停用/重置密码；不能动角色、权限矩阵、跨部门数据
+- 工号可删除并释放复用；所有历史记录保存姓名快照，不因删号而断链
+"""
+from functools import wraps
+
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+
+from config import (
+    ACTION_KEYS, ACTION_LABELS, DEPT_ADMIN, DICT_CATEGORIES, MODULE_KEYS,
+    MODULE_LABELS, SUPER_ADMIN,
+)
+from decorators import is_super_admin
+from extensions import db
+from models import (
+    User, Role, Dept, Permission, DictItem, Contract, ExpiryItem, Customer,
+)
+from utils.audit import write_log
+
+bp = Blueprint("admin", __name__)
+
+# 部门管理员不可授予/修改这些角色，防止自我提权
+ELEVATED_ROLES = {SUPER_ADMIN, DEPT_ADMIN}
+
+
+def admin_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated or not is_super_admin():
+            abort(403)
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def is_dept_admin():
+    return bool(
+        current_user.is_authenticated
+        and current_user.role
+        and current_user.role.name == DEPT_ADMIN
+    )
+
+
+def account_admin_required(fn):
+    """进入账号管理页：仅超管或部门管理员角色；部门矩阵 dept:view 再叠一层开关。"""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated:
+            abort(403)
+        role_ok = is_super_admin() or is_dept_admin()
+        if not role_ok or not current_user.has_permission("dept", "view"):
+            abort(403)
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def dept_edit_required(fn):
+    """账号/部门写操作：超管直通；部门管理员还须部门矩阵 dept:edit 打开。"""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated:
+            abort(403)
+        if is_super_admin():
+            return fn(*args, **kwargs)
+        if not is_dept_admin() or not current_user.has_permission("dept", "edit"):
+            abort(403)
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def visible_users_query():
+    """超级管理员看全部；部门管理员只看本部门。"""
+    if is_super_admin():
+        return User.query
+    return User.query.filter(User.dept_id == current_user.dept_id)
+
+
+def can_manage_user(user):
+    if user is None:
+        return False
+    if is_super_admin():
+        return True
+    # 必须是部门管理员角色 + 部门矩阵 dept:edit；只能管本部门，不能操作管理员账号
+    if not is_dept_admin() or not current_user.has_permission("dept", "edit"):
+        return False
+    if user.dept_id != current_user.dept_id:
+        return False
+    if user.role and user.role.name in ELEVATED_ROLES:
+        return False
+    return True
+
+
+def manageable_roles():
+    if is_super_admin():
+        return Role.query.order_by(Role.id).all()
+    return Role.query.filter(~Role.name.in_(ELEVATED_ROLES)).order_by(Role.id).all()
+
+
+@bp.route("/admin")
+@login_required
+@account_admin_required
+def admin_home():
+    return render_template(
+        "admin.html",
+        users=visible_users_query().order_by(User.id).all(),
+        roles=Role.query.order_by(Role.id).all(),
+        manageable_roles=manageable_roles(),
+        depts=Dept.query.order_by(Dept.sort).all(),
+        dict_items=DictItem.query.order_by(
+            DictItem.category, DictItem.sort, DictItem.id
+        ).all(),
+        dict_categories=DICT_CATEGORIES,
+        modules=MODULE_KEYS,
+        module_labels=MODULE_LABELS,
+        actions=ACTION_KEYS,
+        action_labels=ACTION_LABELS,
+        matrix={(p.dept_id, p.module, p.action): p.allowed for p in Permission.query.all()},
+        is_super=is_super_admin(),
+        is_dept_admin=is_dept_admin(),
+        scoped_admin=bool(
+            not is_super_admin()
+            and is_dept_admin()
+            and current_user.has_permission("dept", "view")
+        ),
+    )
+
+
+# ---------------------------------------------------------------- 账号
+
+@bp.route("/admin/users", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def create_user():
+    username = (request.form.get("username") or "").strip()
+    real_name = (request.form.get("real_name") or "").strip()
+    password = request.form.get("password") or "123456"
+    role_id = request.form.get("role_id", type=int)
+    dept_id = request.form.get("dept_id", type=int)
+
+    if not username or not real_name:
+        flash("工号与姓名必填", "error")
+        return redirect(url_for("admin.admin_home"))
+    if User.query.filter_by(username=username).first():
+        flash("工号已存在（已删除账号的工号可重新使用）", "error")
+        return redirect(url_for("admin.admin_home"))
+
+    role = db.session.get(Role, role_id)
+    if role is None:
+        flash("角色无效", "error")
+        return redirect(url_for("admin.admin_home"))
+    if not is_super_admin():
+        if role.name in ELEVATED_ROLES:
+            flash("无权创建管理员账号", "error")
+            return redirect(url_for("admin.admin_home"))
+        dept_id = current_user.dept_id  # 强制本部门，防跨部门建号
+
+    user = User(
+        username=username, real_name=real_name,
+        email=(request.form.get("email") or "").strip(),
+        role_id=role_id, dept_id=dept_id,
+    )
+    user.set_password(password)
+    user.must_change_password = True
+    db.session.add(user)
+    write_log("新增账号", "用户", username, f"{real_name} / {role.name}")
+    db.session.commit()
+    flash(f"账号 {username} 已创建，该用户首次登录需修改密码", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/users/<int:uid>/edit", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def edit_user(uid):
+    user = db.session.get(User, uid)
+    if not can_manage_user(user):
+        abort(403)
+    real_name = (request.form.get("real_name") or "").strip()
+    if not real_name:
+        flash("姓名必填", "error")
+        return redirect(url_for("admin.admin_home"))
+    old_name = user.real_name
+    user.real_name = real_name
+    user.email = (request.form.get("email") or "").strip()
+
+    if is_super_admin():
+        role_id = request.form.get("role_id", type=int)
+        dept_id = request.form.get("dept_id", type=int)
+        if role_id:
+            user.role_id = role_id
+        if dept_id:
+            user.dept_id = dept_id
+
+    # 姓名变更时同步更新本人产生的姓名快照，保证历史显示一致
+    _rename_snapshots(uid, old_name, real_name)
+    write_log("编辑账号", "用户", user.username, f"{old_name} → {real_name}")
+    db.session.commit()
+    flash("账号已更新", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+def _rename_snapshots(uid, old_name, new_name):
+    """改姓名时把该用户留下的快照同步改名（仅改还没被覆盖的旧名）。"""
+    from sqlalchemy import text
+
+    pairs = [
+        ("attachments", "uploader_id", "uploader_name"),
+        ("customers", "owner_id", "owner_name"),
+        ("customer_followups", "owner_id", "owner_name"),
+        ("contracts", "owner_id", "owner_name"),
+        ("contract_status_logs", "operator_id", "operator_name"),
+        ("expiry_items", "owner_id", "owner_name"),
+    ]
+    for table, id_col, name_col in pairs:
+        db.session.execute(
+            text(f"UPDATE {table} SET {name_col} = :nm WHERE {id_col} = :uid AND {name_col} = :old"),
+            {"nm": new_name, "uid": uid, "old": old_name},
+        )
+
+
+@bp.route("/admin/users/<int:uid>/toggle", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def toggle_user(uid):
+    user = db.session.get(User, uid)
+    if not can_manage_user(user):
+        abort(403)
+    if is_super_admin() and user.id == current_user.id:
+        flash("不能停用当前登录账号", "error")
+        return redirect(url_for("admin.admin_home"))
+    user.status = "停用" if user.status == "启用" else "启用"
+    write_log("切换状态", "用户", user.username, user.status)
+    db.session.commit()
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/users/<int:uid>/reset", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def reset_password(uid):
+    user = db.session.get(User, uid)
+    if not can_manage_user(user):
+        abort(403)
+    user.set_password("123456")
+    user.must_change_password = True
+    write_log("重置密码", "用户", user.username, "重置为 123456，要求下次登录修改")
+    db.session.commit()
+    flash(f"密码已重置为 123456（账号 {user.username}）", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/users/<int:uid>/delete", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def delete_user(uid):
+    """删除账号、释放工号；历史记录保留姓名快照，不物理改动业务数据。"""
+    from sqlalchemy import text
+
+    user = db.session.get(User, uid)
+    if not can_manage_user(user):
+        abort(403)
+    if user.id == current_user.id:
+        flash("不能删除当前登录账号", "error")
+        return redirect(url_for("admin.admin_home"))
+
+    username, real_name = user.username, user.real_name
+    # 断开关联引用，避免悬空 FK；姓名快照保留
+    pairs = [
+        ("attachments", "uploader_id"), ("customers", "owner_id"),
+        ("customer_followups", "owner_id"), ("contracts", "owner_id"),
+        ("contract_status_logs", "operator_id"), ("expiry_items", "owner_id"),
+    ]
+    for table, id_col in pairs:
+        db.session.execute(
+            text(f"UPDATE {table} SET {id_col} = NULL WHERE {id_col} = :uid"),
+            {"uid": uid},
+        )
+    db.session.delete(user)
+    write_log("删除账号", "用户", username, f"{real_name}（工号已释放，历史记录保留姓名）")
+    db.session.commit()
+    flash(f"账号 {username} 已删除，工号可重新使用；历史记录仍显示 {real_name}", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+# ---------------------------------------------------------------- 部门
+
+def dept_write_allowed():
+    """部门编辑：超管全部；其余由矩阵 dept:edit 授权，且限于本部门。"""
+    return is_super_admin() or bool(current_user.has_permission("dept", "edit"))
+
+
+@bp.route("/admin/depts", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def create_dept():
+    if not is_super_admin():
+        abort(403)  # 新建部门只有超级管理员可做
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        flash("部门名称必填", "error")
+        return redirect(url_for("admin.admin_home"))
+    if Dept.query.filter_by(name=name).first():
+        flash("部门已存在", "error")
+        return redirect(url_for("admin.admin_home"))
+    dept = Dept(name=name, sort=request.form.get("sort", type=int) or 0)
+    db.session.add(dept)
+    db.session.flush()  # 先拿到 dept.id 才能生成权限行
+    from app import seed_department_permissions
+
+    n = seed_department_permissions(dept.id)
+    write_log("新增部门", "部门", name, f"已同步 {n} 项权限矩阵")
+    db.session.commit()
+    flash(f"部门 {name} 已新增，权限矩阵已自动生成 {n} 项（默认全开，可在下方调整）", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/depts/<int:did>/edit", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def edit_dept(did):
+    dept = db.session.get(Dept, did)
+    if not dept or not dept_write_allowed():
+        abort(403)
+    if not is_super_admin() and dept.id != current_user.dept_id:
+        abort(403)
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        flash("部门名称必填", "error")
+        return redirect(url_for("admin.admin_home"))
+    dup = Dept.query.filter(Dept.name == name, Dept.id != did).first()
+    if dup:
+        flash("部门名称已存在", "error")
+        return redirect(url_for("admin.admin_home"))
+    old = dept.name
+    dept.name = name
+    dept.sort = request.form.get("sort", type=int) or dept.sort
+    write_log("编辑部门", "部门", old, f"{old} → {name}")
+    db.session.commit()
+    flash("部门已更新", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/depts/<int:did>/delete", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def delete_dept(did):
+    if not is_super_admin():
+        abort(403)  # 删除部门只有超级管理员可做
+    dept = db.session.get(Dept, did)
+    if not dept:
+        abort(404)
+    reasons = []
+    user_count = User.query.filter_by(dept_id=did).count()
+    if user_count:
+        reasons.append(f"{user_count} 个账号")
+    for model, label in ((Contract, "合同"), (ExpiryItem, "时效文件"), (Customer, "客户")):
+        n = model.query.filter_by(dept_id=did).count()
+        if n:
+            reasons.append(f"{n} 条{label}")
+    if reasons:
+        flash(f"部门「{dept.name}」仍被引用（{'、'.join(reasons)}），不能删除。可改为停用。", "error")
+        return redirect(url_for("admin.admin_home"))
+    name = dept.name
+    Permission.query.filter_by(dept_id=did).delete(synchronize_session=False)
+    db.session.delete(dept)
+    write_log("删除部门", "部门", name, "无引用，权限矩阵已同步清理")
+    db.session.commit()
+    flash(f"部门 {name} 已删除", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/depts/<int:did>/toggle", methods=["POST"])
+@login_required
+@account_admin_required
+@dept_edit_required
+def toggle_dept(did):
+    if not is_super_admin():
+        abort(403)
+    dept = db.session.get(Dept, did)
+    if not dept:
+        abort(404)
+    dept.status = "停用" if dept.status == "启用" else "启用"
+    write_log("切换部门状态", "部门", dept.name, dept.status)
+    db.session.commit()
+    return redirect(url_for("admin.admin_home"))
+
+
+# ---------------------------------------------------------------- 权限与授权
+
+@bp.route("/admin/permissions", methods=["POST"])
+@login_required
+@admin_required
+def save_permissions():
+    changed = 0
+    for dept in Dept.query.all():
+        for module in MODULE_KEYS:
+            for action in ACTION_KEYS:
+                key = f"perm_{dept.id}_{module}_{action}"
+                allowed = key in request.form
+                p = Permission.query.filter_by(
+                    dept_id=dept.id, module=module, action=action
+                ).first()
+                if p is None:
+                    p = Permission(dept_id=dept.id, module=module, action=action)
+                    db.session.add(p)
+                if p.allowed != allowed:
+                    p.allowed = allowed
+                    changed += 1
+    write_log("保存权限", "权限矩阵", None, f"变更 {changed} 项（按部门）")
+    db.session.commit()
+    flash(f"权限已保存，变更 {changed} 项", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+# ---------------------------------------------------------------- 基础字典
+
+@bp.route("/admin/dicts", methods=["POST"])
+@login_required
+@admin_required
+def create_dict_item():
+    category = (request.form.get("category") or "").strip()
+    label = (request.form.get("label") or "").strip()
+    value = (request.form.get("value") or "").strip() or label
+    if category not in DICT_CATEGORIES or not label:
+        flash("字典分类与显示名称必填", "error")
+        return redirect(url_for("admin.admin_home"))
+    if DictItem.query.filter_by(category=category, value=value).first():
+        flash("该选项值已存在", "error")
+        return redirect(url_for("admin.admin_home"))
+    item = DictItem(
+        category=category, label=label, value=value,
+        sort=request.form.get("sort", type=int) or 0,
+    )
+    db.session.add(item)
+    write_log("新增字典项", "基础字典", category, f"{label} / {value}")
+    db.session.commit()
+    flash(f"字典项「{label}」已新增，相关下拉即时生效", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/dicts/<int:did>/edit", methods=["POST"])
+@login_required
+@admin_required
+def edit_dict_item(did):
+    item = db.session.get(DictItem, did)
+    if not item:
+        abort(404)
+    label = (request.form.get("label") or "").strip()
+    if not label:
+        flash("显示名称必填", "error")
+        return redirect(url_for("admin.admin_home"))
+    old = item.label
+    item.label = label
+    item.sort = request.form.get("sort", type=int) or item.sort
+    write_log("编辑字典项", "基础字典", item.category, f"{old} → {label}")
+    db.session.commit()
+    flash("字典项已更新", "success")
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/dicts/<int:did>/toggle", methods=["POST"])
+@login_required
+@admin_required
+def toggle_dict_item(did):
+    item = db.session.get(DictItem, did)
+    if not item:
+        abort(404)
+    item.status = "停用" if item.status == "启用" else "启用"
+    write_log("切换字典项状态", "基础字典", item.label, item.status)
+    db.session.commit()
+    return redirect(url_for("admin.admin_home"))
+
+
+@bp.route("/admin/dicts/<int:did>/delete", methods=["POST"])
+@login_required
+@admin_required
+def delete_dict_item(did):
+    item = db.session.get(DictItem, did)
+    if not item:
+        abort(404)
+    label = item.label
+    db.session.delete(item)
+    write_log("删除字典项", "基础字典", item.category, label)
+    db.session.commit()
+    flash(f"字典项「{label}」已删除；已使用该值的历史记录仍可正常查看", "success")
+    return redirect(url_for("admin.admin_home"))

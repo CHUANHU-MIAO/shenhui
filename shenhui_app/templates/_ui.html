@@ -1,0 +1,13 @@
+{# 通用上传块：整块可点，文件名换行完整显示，不再被原生 file 控件截断。
+   用法：{% call file_upload('files', 'contractFiles', multiple=True) %} 这里的按钮会排在同一行 {% endcall %} #}
+{% macro file_upload(name, id, multiple=False, accept='', required=False, empty='未选择文件', hint='') %}
+<div class="upload">
+  <input type="file" name="{{ name }}" id="{{ id }}"{% if multiple %} multiple{% endif %}{% if accept %} accept="{{ accept }}"{% endif %}{% if required %} required{% endif %}>
+  <div class="upload-row">
+    <span class="upload-pick" aria-hidden="true">选择文件</span>
+    <span class="upload-name is-empty" data-empty="{{ empty }}">{{ empty }}</span>
+    {% if caller is defined %}{{ caller() }}{% endif %}
+  </div>
+  {% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
+</div>
+{% endmacro %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}合同 CSV 导入{% endblock %}
+{% block crumb %}合同管理 / CSV 导入{% endblock %}
+{% block content %}
+<h1 class="mb16">合同 CSV 导入</h1>
+<div class="card">
+  <h2>选择文件 <span class="muted small">CSV · 首行为表头</span></h2>
+  <p class="muted small" style="line-height:1.9">支持列名：编号、合同名称、对方单位、类型、金额、签订日、起始日、到期日、状态、地区、责任人、备注。日期支持 2026-01-15 / 2026/1/15 / 2026年1月15日 / Excel 序列号。</p>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% call file_upload('file', 'csvFile', accept='.csv', required=True, empty='未选择 CSV 文件') %}
+      <button class="btn" type="submit">导入</button>
+    {% endcall %}
+  </form>
+</div>
+{% if ok is defined %}
+<div class="card">
+  <h2>导入结果</h2>
+  <p><span class="badge ok">成功 {{ ok }} 条</span> <span class="badge warn">跳过 {{ skipped }} 条</span></p>
+  {% if errors %}<details open><summary>错误明细（最多 50 条）</summary><div class="mt8 small muted">
+    {% for e in errors %}<div>{{ e }}</div>{% endfor %}
+  </div></details>{% endif %}
+  <div class="mt16"><a class="btn ghost" href="{{ url_for('contracts.list_contracts') }}">返回台账</a></div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+{% block title %}AI 辅助申报 · {{ item.name }}{% endblock %}
+{% block crumb %}<span>时效档案</span><i>/</i><a href="{{ url_for('expiry.list_expiry') }}" style="color:var(--ink-4)">时效文件</a><i>/</i><b>AI 辅助申报</b>{% endblock %}
+{% block content %}
+
+<div class="dhead">
+  <div>
+    <h1>AI 辅助申报 <span class="muted" style="font-size:16px;font-weight:400">· {{ item.name }}</span></h1>
+    <div class="meta">
+      <span class="mono">{{ item.item_no }}</span>
+      <span class="sep"></span><span>{{ item.category }}</span>
+      <span class="sep"></span><span>{{ item.issuer or '—' }}</span>
+      <span class="sep"></span><span>有效期至 {{ item.expiry_date or '长期' }}</span>
+    </div>
+  </div>
+  <div class="act">
+    <span class="lab-badge">AI 功能建设中</span>
+    <a class="btn ghost sm" href="{{ url_for('expiry.expiry_detail', iid=item.id) }}">返回档案</a>
+  </div>
+</div>
+
+<section class="lab-hero">
+  <div>
+    <span class="lab-kicker">A I　·　D E C L A R A T I O N</span>
+    <h2>不用翻办事指南，申报要求自动找齐</h2>
+    <p>
+      AI 根据这条时效档案已有的字段（文件名称、类别、发证机构、发证日、有效期至、申报说明）
+      与已上传的证照原件，自动联网检索该证书或档案的申报 / 换证要求，
+      整理出该证书的申报流程与需要准备的材料清单，并标注来源链接与政策依据；
+      经办人逐步确认流转、随时回退并留痕，按法定申报窗口倒排节点纳入时效提醒。
+    </p>
+    <div class="lab-steps">
+      {% for s in ['读取档案字段与原件', '联网检索申报要求', '生成流程与材料清单', '人工核对修改', '纳入提醒计划'] %}
+      <span><i>{{ '%02d'|format(loop.index) }}</i>{{ s }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="lab-art" aria-hidden="true">
+    <svg viewBox="0 0 160 160" fill="none">
+      <circle cx="80" cy="80" r="62" stroke="rgba(216,180,120,.22)"/>
+      <circle cx="80" cy="80" r="46" stroke="rgba(255,255,255,.07)"/>
+      <path d="M57 40h32l15 15v66H57z" stroke="#D8B478" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M89 40v15h15" stroke="#D8B478" stroke-width="1.6"/>
+      <path d="M67 70h22M67 82h26M67 94h14" stroke="rgba(216,180,120,.65)" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="95" cy="104" r="13" stroke="#D8B478" stroke-width="2"/>
+      <path d="M104 113l9 9" stroke="#D8B478" stroke-width="2" stroke-linecap="round"/>
+      <path d="M90 104l3 3 6-6" stroke="#D8B478" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+</section>
+
+<div class="two-col wide">
+  <div>
+    <div class="card">
+      <h2>本档案已具备的输入 <span class="muted small">AI 从这里读起</span></h2>
+      <dl class="dl">
+        <dt>文件名称</dt><dd>{{ item.name }}</dd>
+        <dt>档案类别</dt><dd>{{ item.category }}</dd>
+        <dt>发证机构</dt><dd>{{ item.issuer or '—' }}</dd>
+        <dt>发证日期</dt><dd class="num">{{ item.issue_date or '—' }}</dd>
+        <dt>有效期至</dt><dd class="num">{{ item.expiry_date or '长期有效' }}</dd>
+        <dt>原件扫描件</dt><dd>{{ originals|length }} 份</dd>
+      </dl>
+      {% if originals %}
+      <div class="muted small" style="margin-top:10px;line-height:1.9">
+        {% for a in originals %}· {{ a.original_name }}<br>{% endfor %}
+      </div>
+      {% endif %}
+      <div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--line-2)">
+        <div class="small" style="color:var(--ink-4);font-weight:600;letter-spacing:.04em;margin-bottom:4px">申报说明</div>
+        <div class="small" style="color:var(--ink-3);line-height:1.8">
+          {{ text_note or '（以附件形式提供，见下方）' }}
+          {% for a in notes %}· {{ a.original_name }}<br>{% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="lab-preview" id="flowDemo">
+      <div class="lab-preview-head">
+        <b>示例：AI 生成的申报流程</b>
+        <span class="muted small">以「{{ item.name }}」为例 · 示意</span>
+      </div>
+
+      <div class="af-portal">
+        <span class="af-portal-k">申报入口</span>
+        <span class="af-portal-u">{{ portal }}</span>
+        <span class="muted small">示例域名，正式上线由 AI 按主管部门办事指南实时检索并附原文链接</span>
+      </div>
+
+      <div class="af-flow" id="afFlow">
+        {% for title, desc, output in flow %}
+        <button type="button" class="af-step todo" data-i="{{ loop.index0 }}" data-title="{{ title }}">
+          <span class="af-n">{{ '%02d'|format(loop.index) }}</span>
+          <span class="af-body">
+            <span class="af-title"><b>{{ title }}</b><em class="af-state">待办</em></span>
+            <span class="af-desc">{{ desc | replace('{PORTAL}', portal) | replace('{NAME}', item.name) }}</span>
+            <span class="af-out">完成标志 · {{ output }}</span>
+          </span>
+        </button>
+        {% endfor %}
+      </div>
+
+      <div class="af-bar">
+        <div class="af-progress"><i id="afBar"></i></div>
+        <div class="af-now">
+          <span class="muted small">流转确认 · 当前进度</span>
+          <b id="afNowText">第 1 步 / 共 {{ flow_total }} 步</b>
+          <span class="lab-badge">示例交互</span>
+        </div>
+        <div class="af-btns">
+          <button type="button" class="btn ghost" id="afBack">← 回退上一步</button>
+          <button type="button" class="btn" id="afNext">确认本步完成 · 流转下一步 →</button>
+          <button type="button" class="btn ghost sm" id="afReset">重置示例</button>
+        </div>
+        <p class="muted small af-tip">
+          点击「确认本步完成 · 流转下一步」即完成一步确认并流转；点击任意步骤可直接定位或回退到该步，已完成的步骤也能退回重办。
+          示例进度只保存在当前浏览器，不写入业务数据。
+        </p>
+      </div>
+
+      <div class="af-log">
+        <div class="af-log-h"><b>流转记录</b><span class="muted small">最近 6 条 · 示例</span></div>
+        <ul id="afLog"></ul>
+      </div>
+
+      <p class="muted small" style="margin:14px 0 0;padding-top:12px;border-top:1px dashed var(--line-2);line-height:1.8">
+        来源示意：主管部门办事指南 / 政务服务网事项页。正式上线时由 AI 实时检索并附原文链接、发布日期与条款出处；
+        <b style="color:var(--ink-3)">本页流程、入口域名与材料均为示意，不作为实际申报依据。</b>
+      </p>
+    </div>
+  </div>
+
+  <div>
+    <div class="lab-preview">
+      <div class="lab-preview-head">
+        <b>示例：需准备的材料清单</b>
+        <span class="muted small">共 {{ materials|length }} 项 · 示意</span>
+      </div>
+      <div class="mat-list">
+        {% for title, desc, kind in materials %}
+        {% set ready = (kind == 'original' and has_original) or (kind == 'note' and has_note) %}
+        <div class="mat-item {{ 'ready' if ready }}">
+          <span class="ck"></span>
+          <div style="min-width:0"><b>{{ title }}</b><span>{{ desc }}</span></div>
+          <em>{{ '本档案已具备' if ready else '待准备' }}</em>
+        </div>
+        {% endfor %}
+      </div>
+      <p class="muted small" style="margin:14px 0 0;padding-top:12px;border-top:1px dashed var(--line-2);line-height:1.8">
+        已具备的材料由系统按附件与申报说明自动勾选，缺项可一键转为待办并指定责任人。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>当前状态</h2>
+      <div class="kv"><span>状态</span><b><span class="lab-badge">功能建设中</span></b></div>
+      <div class="kv"><span>计划批次</span><b>二期</b></div>
+      <div class="kv"><span>入口位置</span><b>时效文件列表 / 详情</b></div>
+      <div class="kv"><span>显示条件</span><b>已上传原件 + 申报说明</b></div>
+      <div class="kv"><span>流程流转</span><b>示例可点 · 支持回退</b></div>
+      <p class="muted small" style="margin:12px 0 0;padding-top:12px;border-top:1px dashed var(--line-2);line-height:1.8">
+        只有已上传证照原件并填写（或上传）申报说明的档案才会出现这个按钮。
+        左侧流程可逐步确认流转、随时回退并留下记录，<b style="color:var(--ink-3)">这是前端示例交互，进度仅存当前浏览器</b>；
+        本页不联网、不调用模型、不改动业务数据。正式上线后由 AI 生成流程并落库，按档案持久保存，纳入时效提醒与操作留痕。
+      </p>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ROOT = document.getElementById('flowDemo');
+  if (!ROOT) return;
+  var KEY = 'sh_ai_apply_flow_{{ item.id }}';
+  var steps = Array.prototype.slice.call(ROOT.querySelectorAll('.af-step'));
+  var TOTAL = steps.length;
+  var titles = steps.map(function (s) { return s.getAttribute('data-title'); });
+  var bar = document.getElementById('afBar');
+  var nowText = document.getElementById('afNowText');
+  var logEl = document.getElementById('afLog');
+  var btnBack = document.getElementById('afBack');
+  var btnNext = document.getElementById('afNext');
+  var btnReset = document.getElementById('afReset');
+  var state = { cur: 0, log: [] };
+
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && typeof saved.cur === 'number' && Array.isArray(saved.log)) {
+      state.cur = Math.max(0, Math.min(TOTAL, saved.cur));
+      state.log = saved.log.slice(0, 6);
+    }
+  } catch (e) { /* 浏览器禁用本地存储时退化为单次会话交互 */ }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+  function pad(x) { return (x < 10 ? '0' : '') + x; }
+  function stamp() {
+    var d = new Date();
+    return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+           pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function push(text) {
+    state.log.unshift({ t: stamp(), x: text });
+    state.log = state.log.slice(0, 6);
+  }
+  function render() {
+    steps.forEach(function (el, i) {
+      el.className = 'af-step ' + (i < state.cur ? 'done' : i === state.cur ? 'now' : 'todo');
+      el.querySelector('.af-state').textContent =
+        i < state.cur ? '已完成' : i === state.cur ? '进行中' : '待办';
+    });
+    bar.style.width = (state.cur / TOTAL * 100).toFixed(1) + '%';
+    nowText.textContent = state.cur >= TOTAL
+      ? '全部 ' + TOTAL + ' 步已完成 · 已提交，等待审核结果'
+      : '第 ' + (state.cur + 1) + ' 步 / 共 ' + TOTAL + ' 步 · ' + titles[state.cur];
+    btnBack.disabled = state.cur <= 0;
+    btnNext.disabled = state.cur >= TOTAL;
+    btnNext.textContent = state.cur >= TOTAL
+      ? '流程已完成' : '确认本步完成 · 流转下一步 →';
+    logEl.innerHTML = '';
+    if (!state.log.length) {
+      var empty = document.createElement('li');
+      empty.className = 'muted small';
+      empty.textContent = '暂无流转记录，点击下方按钮开始';
+      logEl.appendChild(empty);
+    } else {
+      state.log.forEach(function (r) {
+        var li = document.createElement('li');
+        var t = document.createElement('i');
+        var x = document.createElement('span');
+        t.textContent = r.t;
+        x.textContent = r.x;
+        li.appendChild(t);
+        li.appendChild(x);
+        logEl.appendChild(li);
+      });
+    }
+  }
+  function go(next, text) {
+    state.cur = Math.max(0, Math.min(TOTAL, next));
+    push(text);
+    save();
+    render();
+  }
+
+  steps.forEach(function (el, i) {
+    el.addEventListener('click', function () {
+      go(i, '手动定位到第 ' + (i + 1) + ' 步「' + titles[i] + '」（可直接跳转或回退重办）');
+    });
+  });
+  btnBack.addEventListener('click', function () {
+    if (state.cur <= 0) return;
+    var from = state.cur + 1;
+    var to = state.cur;
+    go(state.cur - 1,
+       '由第 ' + from + ' 步回退至第 ' + to + ' 步「' + titles[to - 1] + '」，后续步骤重新置为待办');
+  });
+  btnNext.addEventListener('click', function () {
+    if (state.cur >= TOTAL) return;
+    var done = state.cur + 1;
+    var next = state.cur + 1;
+    var text = '经办人确认第 ' + done + ' 步「' + titles[state.cur] + '」完成';
+    text += next >= TOTAL
+      ? '，流程已提交，等待审核结果'
+      : '，流转至第 ' + (next + 1) + ' 步「' + titles[next] + '」';
+    go(next, text);
+  });
+  btnReset.addEventListener('click', function () {
+    state.cur = 0;
+    state.log = [];
+    push('重置示例流程，回到第 1 步「' + titles[0] + '」');
+    save();
+    render();
+  });
+  render();
+})();
+</script>
+{% endblock %}

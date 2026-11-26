@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>{{ code }} · 金方砖</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css') }}">
+</head>
+<body class="login-page">
+  <div class="login-box center">
+    <h1 style="font-size: 48px;color:var(--gold)">{{ code }}</h1>
+    <p class="muted">{{ message }}</p>
+    <a class="btn" href="{{ url_for('dashboard.index') }}">返回工作台</a>
+  </div>
+</body>
+</html>

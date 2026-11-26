@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}工作台{% endblock %}
+{% block crumb %}<span>工作台</span><i>/</i><b>今日概览</b>{% endblock %}
+{% block content %}
+
+{# 预警分级：全站统一四级色尺 #}
+{% set ns = namespace(overdue=0, d3=0, d10=0, d30=0, longterm=0, n=0, c_over=0) %}
+{% for t in todos %}
+  {% if t.days is none %}{% set ns.longterm = ns.longterm + 1 %}
+  {% elif t.days < 0 %}
+    {% set ns.overdue = ns.overdue + 1 %}
+    {% if t.type == '合同' %}{% set ns.c_over = ns.c_over + 1 %}{% endif %}
+  {% elif t.days <= 3 %}{% set ns.d3 = ns.d3 + 1 %}
+  {% elif t.days <= 10 %}{% set ns.d10 = ns.d10 + 1 %}
+  {% else %}{% set ns.d30 = ns.d30 + 1 %}
+  {% endif %}
+{% endfor %}
+{% set mx = [ns.overdue, ns.d3, ns.d10, ns.d30, 1]|max %}
+
+<div class="page-head">
+  <div>
+    <h1>今日概览</h1>
+    <div class="sub">{{ today.strftime('%Y 年 %m 月 %d 日') }} · 共 <b>{{ todos|length }}</b> 条事项进入提醒窗口</div>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat">
+    <div class="top">
+      <span class="label">在档合同</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></span>
+    </div>
+    <div class="num">{{ total_contracts }}</div>
+    <div class="sub">本月新登记 <b>{{ month_contracts }}</b> 份</div>
+  </div>
+  <div class="stat v-warn">
+    <div class="top">
+      <span class="label">30 天内合同待办</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+    </div>
+    <div class="num">{{ todos|selectattr('type','equalto','合同')|list|length }}</div>
+    <div class="sub">其中已过期 <b>{{ ns.c_over }}</b> 条</div>
+  </div>
+  <div class="stat v-ok">
+    <div class="top">
+      <span class="label">时效文件有效</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/></svg></span>
+    </div>
+    <div class="num">{{ total_expiry }}</div>
+    <div class="sub">紧急 <b>{{ ns.d3 }}</b> · 预警 <b>{{ ns.d10 }}</b></div>
+  </div>
+  <div class="stat v-gold">
+    <div class="top">
+      <span class="label">客户档案</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/></svg></span>
+    </div>
+    <div class="num">{{ total_customers }}</div>
+    <div class="sub">本月新增 <b>{{ month_customers }}</b> 家</div>
+  </div>
+</div>
+
+<div class="two-col wide">
+  <div class="card">
+    <h2>待办卷宗 <span class="muted small">共 {{ todos|length }} 条，按到期日排序{% if todos|length > 12 %}，此处显示最紧急的 12 条{% endif %}</span></h2>
+    {% if todos %}
+      {% for gtype in ['时效文件', '合同', '客户跟进'] %}
+        {% set items = todos|selectattr('type','equalto',gtype)|list %}
+        {% if items %}
+        <div class="todo-group">{{ gtype }}<span class="cnt">{{ items|length }}</span></div>
+          {% for t in items %}
+            {% if ns.n < 12 %}
+              {% set ns.n = ns.n + 1 %}
+              {% set is_danger = t.days is not none and (t.days < 0 or (t.type == '合同' and t.label == '已到期')) %}
+              {% set is_warn = (not is_danger) and t.days is not none and (t.days <= 10 or t.label in ['待续签', '临期']) %}
+              {% set is_gold = (not is_danger) and (not is_warn) and t.days is not none and t.days <= 30 %}
+              <div class="todo {{ 'is-danger' if is_danger else 'is-warn' if is_warn else '' }}">
+                <div class="seq">{{ '%02d'|format(ns.n) }}</div>
+                <div class="body">
+                  <b><a href="{{ t.url }}">{{ t.title }}</a></b>
+                  <div class="meta">
+                    {% if t.type == '时效文件' %}
+                      <span class="badge {{ 'danger' if is_danger else 'warn' if is_warn else 'gold' if is_gold else 'ok' }}">{% if t.days is not none and t.days < 0 %}已过期{% elif is_danger %}紧急{% elif is_warn %}预警{% elif is_gold %}临期{% else %}正常{% endif %}</span>
+                    {% elif t.type == '合同' %}
+                      <span class="badge {{ 'danger' if is_danger else 'warn' if is_warn else 'gold' if is_gold else 'ok' }}">{{ t.label }}</span>
+                    {% else %}
+                      <span class="badge gold">待跟进</span>
+                    {% endif %}
+                    {{ t.meta }}
+                  </div>
+                </div>
+                <div class="days {{ 'is-danger' if is_danger else 'is-warn' if is_warn else 'is-gold' if is_gold else '' }}">
+                  {% if t.days is none %}长期{% elif t.days < 0 %}过期 {{ -t.days }} 天{% else %}剩 {{ t.days }} 天{% endif %}
+                </div>
+              </div>
+            {% endif %}
+          {% endfor %}
+        {% endif %}
+      {% endfor %}
+    {% else %}
+      <div class="empty">当前没有进入提醒窗口的卷宗</div>
+    {% endif %}
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>提醒窗口分布</h2>
+      <div style="margin-bottom:13px">
+        <div style="display:flex;justify-content:space-between;font-size: 12.5px;color:var(--ink-3);margin-bottom:6px"><span>已过期</span><b class="num" style="color:var(--danger)">{{ ns.overdue }}</b></div>
+        <div class="bar"><i class="danger" style="width:{{ (ns.overdue / mx * 100)|round|int }}%"></i></div>
+      </div>
+      <div style="margin-bottom:13px">
+        <div style="display:flex;justify-content:space-between;font-size: 12.5px;color:var(--ink-3);margin-bottom:6px"><span>3 天内</span><b class="num" style="color:var(--danger)">{{ ns.d3 }}</b></div>
+        <div class="bar"><i class="danger" style="width:{{ (ns.d3 / mx * 100)|round|int }}%"></i></div>
+      </div>
+      <div style="margin-bottom:13px">
+        <div style="display:flex;justify-content:space-between;font-size: 12.5px;color:var(--ink-3);margin-bottom:6px"><span>10 天内</span><b class="num" style="color:var(--warn)">{{ ns.d10 }}</b></div>
+        <div class="bar"><i class="warn" style="width:{{ (ns.d10 / mx * 100)|round|int }}%"></i></div>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size: 12.5px;color:var(--ink-3);margin-bottom:6px"><span>30 天内</span><b class="num" style="color:#8A6626">{{ ns.d30 }}</b></div>
+        <div class="bar"><i class="gold" style="width:{{ (ns.d30 / mx * 100)|round|int }}%"></i></div>
+      </div>
+      <div class="sub small muted" style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);font-size: 12px">
+        分级口径：临期 30 天 / 预警 10 天 / 紧急 3 天，可在系统设置中调整。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>快捷入口</h2>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        {% if current_user.has_permission('contract','edit') %}
+        <a class="btn ghost sm" href="{{ url_for('contracts.new_contract') }}" onclick="shOpen('{{ url_for('contracts.new_contract') }}?embed=1','登记合同');return false" style="height:32px;justify-content:flex-start">登记合同</a>
+        {% endif %}
+        {% if current_user.has_permission('expiry','edit') %}
+        <a class="btn ghost sm" href="{{ url_for('expiry.new_item') }}" onclick="shOpen('{{ url_for('expiry.new_item') }}?embed=1','登记文件');return false" style="height:32px;justify-content:flex-start">登记文件</a>
+        {% endif %}
+        {% if current_user.has_permission('customer','edit') %}
+        <a class="btn ghost sm" href="{{ url_for('customers.new_customer') }}" onclick="shOpen('{{ url_for('customers.new_customer') }}?embed=1','新建客户');return false" style="height:32px;justify-content:flex-start">新建客户</a>
+        {% endif %}
+        {% if current_user.has_permission('contract','view') %}
+        <a class="btn ghost sm" href="{{ url_for('contracts.contract_dashboard') }}" style="height:32px;justify-content:flex-start">合同看板</a>
+        {% endif %}
+      </div>
+      <div class="sub small muted" style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);font-size: 12px">
+        内网专机 · 数据本地留存 · 附件占用 {{ usage_mb }} MB
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>扩展功能 <span class="muted small">二期规划 · 建设中</span>
+    <a href="{{ url_for('lab.index') }}" class="muted small" style="margin-left:auto;font-weight:400">查看全部 →</a>
+  </h2>
+  <div class="lab-strip">
+    {% for f in LAB_FEATURES %}
+    <a class="lab-mini" href="{{ url_for('lab.feature', key=f.key) }}">
+      <b>{{ f.no }} · {{ f.name }}</b>
+      <span>{{ f.headline }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}系统设置{% endblock %}
+{% block crumb %}管理 / 系统设置{% endblock %}
+{% block content %}
+<h1 class="mb16">系统设置</h1>
+<form method="post" action="{{ url_for('settings.save_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="card">
+    <h2>基本设置</h2>
+    <div class="form-grid cols-4">
+      <div class="field"><label>单位名称</label><input name="unit_name" value="{{ s.unit_name }}"></div>
+      <div class="field"><label>系统名称</label><input name="system_name" value="{{ s.system_name }}"></div>
+      <div class="field"><label>提醒窗口一级（天）</label><input name="remind_w1" type="number" value="{{ s.remind_w1 }}"></div>
+      <div class="field"><label>提醒窗口二级（天）</label><input name="remind_w2" type="number" value="{{ s.remind_w2 }}"></div>
+      <div class="field"><label>邮件提醒发送时间</label><input name="remind_at" value="{{ s.remind_at }}" placeholder="09:00"></div>
+      <div class="field"><label>每日备份时间</label><input name="backup_at" value="{{ s.backup_at }}" placeholder="02:00"></div>
+      <div class="field"><label>附件上限（MB）</label><input name="attachment_max_mb" type="number" value="{{ s.attachment_max_mb }}"></div>
+      <div class="field"><label>启用提醒</label><select name="remind_enabled"><option value="1" {{ 'selected' if s.remind_enabled=='1' }}>是</option><option value="0" {{ 'selected' if s.remind_enabled!='1' }}>否</option></select></div>
+      <div class="field full"><label>时效文件类别（用 | 分隔）</label><input name="expiry_categories" value="{{ s.expiry_categories }}"></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>邮件通知</h2>
+    <div class="form-grid cols-4">
+      <div class="field"><label>SMTP 服务器</label><input name="smtp_host" value="{{ s.smtp_host }}"></div>
+      <div class="field"><label>端口</label><input name="smtp_port" value="{{ s.smtp_port }}"></div>
+      <div class="field"><label>发件账号</label><input name="smtp_user" value="{{ s.smtp_user }}"></div>
+      <div class="field"><label>授权码（留空不修改）</label><input type="password" name="smtp_password" value=""></div>
+      <div class="field"><label>使用 TLS</label><select name="smtp_use_tls"><option value="0" {{ 'selected' if s.smtp_use_tls!='1' }}>否</option><option value="1" {{ 'selected' if s.smtp_use_tls=='1' }}>是</option></select></div>
+      <div class="field"><label>送达方式</label><select name="mail_mode"><option value="owner" {{ 'selected' if s.mail_mode=='owner' }}>按责任人送达</option><option value="summary" {{ 'selected' if s.mail_mode=='summary' }}>汇总发全部管理员</option></select></div>
+      <div class="field"><label>第三处备份介质路径</label><input name="backup_mirror" value="{{ s.backup_mirror }}"></div>
+    </div>
+    <div class="form-actions"><button class="btn" type="submit">保存设置</button></div>
+  </div>
+  <div class="card">
+    <h2>AI 合同识别</h2>
+
+    <div class="ocr-fixed">
+      <div class="lf">
+        <span class="tag">固定地址</span>
+        <b>OCR 接口</b>
+      </div>
+      <code>https://api.deepseek.com/v1/tools/ocr</code>
+    </div>
+
+    <div class="form-grid cols-4">
+      <div class="field"><label>启用 AI 识别</label><select name="ai_enabled"><option value="1" {{ 'selected' if s.ai_enabled=='1' }}>启用</option><option value="0" {{ 'selected' if s.ai_enabled!='1' }}>停用</option></select></div>
+      <div class="field"><label>识别模式</label>
+        <select name="ai_ocr_purpose">
+          <option value="text_recognition" {{ 'selected' if s.ai_ocr_purpose != 'rich_layout_recognition' }}>文字识别（快、省）</option>
+          <option value="rich_layout_recognition" {{ 'selected' if s.ai_ocr_purpose == 'rich_layout_recognition' }}>版面还原（慢、细）</option>
+        </select>
+      </div>
+      <div class="field"><label>对话模型</label><input name="ai_model" value="{{ s.ai_model }}" placeholder="deepseek-chat" list="aiModels"><datalist id="aiModels"><option value="deepseek-chat"><option value="deepseek-reasoner"></datalist></div>
+      <div class="field"><label>超时（秒）</label><input name="ai_timeout" type="number" value="{{ s.ai_timeout }}" placeholder="120"></div>
+      <div class="field full"><label>API Key（留空不修改）</label><input type="password" name="ai_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_api_key else '尚未填写，填 DeepSeek 平台的 API Key' }}"></div>
+      <div class="field full"><label>对话模型 Base URL <span class="muted small">（一般不用改）</span></label><input name="ai_base_url" value="{{ s.ai_base_url }}" placeholder="https://api.deepseek.com/v1"></div>
+      <div class="field"><label>送模型的页数</label><input name="ai_max_pages" type="number" value="{{ s.ai_max_pages }}" placeholder="5"></div>
+    </div>
+
+    <div class="form-actions"><button class="btn" type="submit">保存设置</button></div>
+  </div>
+</form>
+<div class="card">
+  <h2>AI 连接测试</h2>
+  <form method="post" action="{{ url_for('settings.test_ai') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn ghost" type="submit">测试 AI 连接</button>
+  </form>
+
+  {% if ai_test %}
+  <div class="ai-result {{ 'ok' if ai_test.ok else 'bad' }}">
+    <div class="head">
+      <span>{{ '两段都连通' if ai_test.ok else '未完全连通' }}</span>
+      {% if ai_test.model %}<span class="t">模型 {{ ai_test.model }}</span>{% endif %}
+    </div>
+    <div class="row"><b>结论</b><span class="msg">{{ ai_test.message }}</span></div>
+
+    <div class="ai-step {{ 'ok' if ai_test.chat.ok else 'bad' }}">
+      <div class="st">{{ '①' }} 对话模型 <em>{{ '可用' if ai_test.chat.ok else '不可用' }}</em>
+        {% if ai_test.chat.elapsed %}<span class="t">{{ ai_test.chat.elapsed }} 秒</span>{% endif %}</div>
+      <div class="row"><b>地址</b><code>{{ ai_test.chat.url or '未配置' }}</code></div>
+      {% if ai_test.chat.reply %}<div class="row"><b>模型回复</b><code>{{ ai_test.chat.reply }}</code></div>{% endif %}
+      {% if ai_test.chat.finish %}<div class="row"><b>结束原因</b><code>{{ ai_test.chat.finish }}</code></div>{% endif %}
+      <div class="row"><b>{{ '说明' if ai_test.chat.ok else '失败原因' }}</b><span class="msg">{{ ai_test.chat.message }}</span></div>
+      {% if ai_test.chat.raw %}
+      <details><summary>查看接口原文</summary><pre>{{ ai_test.chat.raw }}</pre></details>
+      {% endif %}
+    </div>
+
+    <div class="ai-step {{ 'ok' if ai_test.ocr.ok else 'bad' }}">
+      <div class="st">{{ '②' }} OCR 接口 <em>{{ '可用' if ai_test.ocr.ok else '不可用' }}</em>
+        {% if ai_test.ocr.elapsed %}<span class="t">{{ ai_test.ocr.elapsed }} 秒</span>{% endif %}</div>
+      <div class="row"><b>地址</b><code>{{ ai_test.ocr.url }}</code></div>
+      {% if ai_test.ocr.status %}<div class="row"><b>响应</b><code>{{ ai_test.ocr.status }} · {{ ai_test.ocr.pages }} 页</code></div>{% endif %}
+      {% if ai_test.ocr.text %}<div class="row"><b>识别文字</b><code>{{ ai_test.ocr.text }}</code></div>{% endif %}
+      <div class="row"><b>{{ '说明' if ai_test.ocr.ok else '失败原因' }}</b><span class="msg">{{ ai_test.ocr.message }}</span></div>
+      {% if ai_test.ocr.raw %}
+      <details><summary>查看接口原文</summary><pre>{{ ai_test.ocr.raw }}</pre></details>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+<div class="card">
+  <h2>测试邮件</h2>
+  <form method="post" action="{{ url_for('settings.test_mail') }}" class="flex">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input name="recipient" placeholder="测试收件人邮箱" style="width:280px"><button class="btn ghost" type="submit">测试发送</button>
+  </form>
+</div>
+<div class="card">
+  <h2>文件本地保存位置</h2>
+  <p class="muted small">当前：附件 {{ s.upload_dir_short }} ｜ 回收站 {{ s.recycle_dir_short }} ｜ 备份 {{ s.backup_dir_short }}</p>
+  {% for kind, label in [('upload','附件目录'),('recycle','回收站目录'),('backup','备份目录')] %}
+  <form method="post" action="{{ url_for('settings.migrate_dir') }}" class="flex mb8">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="kind" value="{{ kind }}">
+    <span style="width:90px">{{ label }}</span><input name="new_dir" placeholder="新的绝对路径，如 D:\shenhui2\uploads"><button class="btn ghost sm" type="submit">保存并迁移</button>
+  </form>{% endfor %}
+  <p class="muted small">迁移时先复制文件到新目录并校验，确认无误后再切换；原目录保留不删除。</p>
+</div>
+<div class="card">
+  <h2>备份与恢复
+    <form method="post" action="{{ url_for('settings.run_backup') }}" style="margin-left:auto"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn sm ghost" type="submit">立即备份</button></form>
+  </h2>
+  <div class="tbl-wrap"><table><thead><tr><th>备份时间</th><th>大小</th><th>附件数</th><th>数据库</th><th>操作</th></tr></thead><tbody>
+    {% for b in backups %}<tr><td>{{ b.time }}</td><td>{{ b.size_mb }} MB</td><td>{{ b.files }}</td><td>{{ '完整' if b.has_db else '缺失' }}</td>
+      <td><form method="post" action="{{ url_for('settings.restore_backup', name=b.name) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn danger sm" type="submit">恢复</button></form></td></tr>
+    {% else %}<tr><td colspan="5" class="muted">暂无备份</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+<div class="card">
+  <h2><a href="{{ url_for('settings.op_logs') }}">操作日志（查看全部 →）</a></h2>
+  <div class="tbl-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>说明</th><th>结果</th></tr></thead><tbody>
+    {% for l in logs[:10] %}<tr><td class="nowrap">{{ l.created_at.strftime('%m-%d %H:%M') }}</td><td>{{ l.operator }}</td><td>{{ l.action }}</td><td>{{ l.object_type or '' }} {{ l.object_id or '' }}</td><td class="small">{{ l.detail or '' }}</td><td>{{ l.result }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+# ---------- 运行生成物（首次启动会自动创建）----------
+runtime/
+output/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+
+# ---------- 备份 / 临时文件 ----------
+*.bak
+*.bak_*
+*.tmp
+*.genie
+Thumbs.db
+Desktop.ini
+.playwright-cli/
+
+# ---------- WorkBuddy 项目数据（不要删，只忽略）----------
+.workbuddy/
+
+# ---------- 客户资料与历史方案（本地保留，不入库）----------
+*.docx
+*.doc
+*.xlsx
+*.xls
+*.pdf
+申辉精化综合业务管理平台_首期代码编制计划.md
+
+# ---------- 官网改动前备份 ----------
+website/index.html.bak*
+website/assets/*.bak*

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}{{ '编辑时效文件' if item else '登记时效文件' }}{% endblock %}
+{% block crumb %}时效档案 / {{ '编辑' if item else '登记' }}{% endblock %}
+{% block content %}
+<h1 class="mb16">{{ '编辑时效文件' if item else '登记时效文件' }}</h1>
+<form method="post" class="card" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
+  <div class="form-grid cols-3">
+    <div class="field"><label>编号</label><input name="item_no" value="{{ get('item_no', default_no) }}"></div>
+    <div class="field"><label>文件名称 *</label><input name="name" value="{{ get('name') }}" required></div>
+    <div class="field"><label>类别</label><select name="category">
+      {% set opts = dict_options('archive_category') %}
+      {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('category')==v }}>{{ l }}</option>{% endfor %}
+      {% if get('category') and get('category') not in opts|map(attribute=0)|list %}<option value="{{ get('category') }}" selected>{{ get('category') }}（历史值）</option>{% endif %}
+    </select></div>
+    <div class="field"><label>发证机构</label><input name="issuer" value="{{ get('issuer') }}"></div>
+    <div class="field"><label>发证日</label><input type="date" name="issue_date" value="{{ get('issue_date') or '' }}"></div>
+    <div class="field"><label>有效期至（留空=长期）</label><input type="date" name="expiry_date" value="{{ get('expiry_date') or '' }}"></div>
+    <div class="field"><label>保管部门</label><select name="dept_id"><option value="">—</option>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
+      {% if get('dept_id') and get('dept_id')|string not in depts|map(attribute='id')|map('string')|list %}<option value="{{ get('dept_id') }}" selected>原部门（已停用）</option>{% endif %}
+    </select></div>
+    <div class="field"><label>责任人</label><select name="owner_id"><option value="">—</option>
+      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>状态</label><select name="status">
+      {% for v in ['有效','已作废'] %}<option value="{{ v }}" {{ 'selected' if get('status','有效')==v }}>{{ v }}</option>{% endfor %}</select></div>
+    <div class="field full"><label>备注</label><textarea name="remark">{{ get('remark') }}</textarea></div>
+    <div class="field full">
+      <label>申报说明 <span class="muted" style="font-weight:400;letter-spacing:0">（换证 / 年审要求、经办备注；AI 辅助申报会读取此内容）</span></label>
+      <textarea name="apply_note" placeholder="例：有效期届满前 3 个月向发证机关提出换证申请，经营品种与范围不变，需附上一周期合规情况说明。">{{ get('apply_note') }}</textarea>
+    </div>
+    <div class="field full">
+      <label>{{ '追加证照扫描件' if item else '证照扫描件 / 附件' }}</label>
+      {% call file_upload('files', 'expiryFiles', multiple=True,
+            accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.rar',
+            empty='未选择文件（可多选）',
+            hint='可多选；支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}{% endcall %}
+    </div>
+  </div>
+  <div class="form-actions"><button class="btn" type="submit">保存</button><a class="btn ghost" href="{{ url_for('expiry.list_expiry') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a></div>
+</form>
+{% endblock %}

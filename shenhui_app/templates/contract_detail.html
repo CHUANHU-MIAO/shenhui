@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}{{ contract.name }}{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><a href="{{ url_for('contracts.list_contracts') }}" style="color:var(--ink-4)">合同台账</a><i>/</i><b>详情</b>{% endblock %}
+{% block content %}
+
+{% set idx = {'pending': 0, 'active': 1, 'archived': 2, 'terminated': 0}.get(contract.status, 0) %}
+{% set rd = contract.remaining_days %}
+
+<div class="dhead">
+  <div>
+    <h1>{{ contract.name }}</h1>
+    <div class="meta">
+      <span class="mono" style="font-family:var(--fm)">{{ contract.contract_no }}</span>
+      <span class="sep"></span>
+      <span>{{ contract.counterparty or (contract.customer.name if contract.customer else '—') }}</span>
+      <span class="sep"></span>
+      <span>¥ {{ '{:,.2f}'.format(contract.amount or 0) }}</span>
+      <span class="sep"></span>
+      <span>责任人 {{ contract.owner_name or (contract.owner.real_name if contract.owner else '—') }}</span>
+    </div>
+  </div>
+  <div class="act">
+    <span class="badge {{ 'danger' if contract.display_status=='已到期' else 'warn' if contract.display_status in ['临期','待续签'] else 'ok' if contract.display_status=='履行中' else '' }}">{{ contract.display_status }}</span>
+    {% if rd is not none and contract.status in ('pending', 'active') %}
+      <span class="badge {{ 'danger' if rd < 0 else 'gold' if rd <= 30 else 'ok' }}">{% if rd < 0 %}已过期 {{ -rd }} 天{% else %}剩 {{ rd }} 天{% endif %}</span>
+    {% endif %}
+    {% if current_user.has_permission('contract','edit') %}
+    <a class="btn sm ghost" href="{{ url_for('contracts.edit_contract', cid=contract.id) }}" onclick="shOpen('{{ url_for('contracts.edit_contract', cid=contract.id) }}?embed=1','编辑合同');return false">编辑</a>
+    {% endif %}
+    {% if ai_ready and current_user.has_permission('contract','edit') %}
+    <a class="btn sm gold" href="{{ url_for('contracts.ai_recognize_page', cid=contract.id) }}">AI 识别</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="two-col wide">
+  <div>
+    <div class="card">
+      <h2>状态流转 <span class="muted small">当前：{{ contract.display_status }}</span></h2>
+      <div class="steps">
+        <div class="step {{ 'done' if idx > 0 else 'now' }}">
+          <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>1</span></span>待签署
+        </div>
+        <div class="ln {{ 'done' if idx > 0 }}"></div>
+        <div class="step {{ 'done' if idx > 1 else 'now' if idx == 1 else '' }}">
+          <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>2</span></span>履行中
+        </div>
+        <div class="ln {{ 'done' if idx > 1 }}"></div>
+        <div class="step {{ 'now' if idx == 2 }}">
+          <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>3</span></span>已归档
+        </div>
+        {% if contract.status == 'terminated' %}
+        <div class="ln"></div>
+        <div class="step now">已终止</div>
+        {% endif %}
+      </div>
+
+      {% if current_user.has_permission('contract','edit') %}
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line-2)">
+        <form method="post" action="{{ url_for('contracts.change_status', cid=contract.id) }}" class="flex wrap" style="gap:8px">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% for target, label in contract_status_options(contract.status) %}
+          <button class="btn sm gold" name="status" value="{{ target }}" type="submit">转为{{ label }}</button>
+          {% endfor %}
+        </form>
+        <details style="margin-left:auto"><summary style="color:var(--danger)">作废合同</summary>
+          <form method="post" action="{{ url_for('contracts.void_contract', cid=contract.id) }}" class="mt8">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="field"><label>作废原因</label><input name="reason"></div>
+            <button class="btn danger sm mt8" type="submit">确认作废</button>
+          </form>
+        </details>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>卷宗信息</h2>
+      <dl class="dl">
+        <dt>合同类型</dt><dd>{{ contract.type or '—' }}</dd>
+        <dt>签订日期</dt><dd class="num">{{ contract.sign_date or '—' }}</dd>
+        <dt>生效日期</dt><dd class="num">{{ contract.start_date or '—' }}</dd>
+        <dt>到期日期</dt><dd class="num">{{ contract.end_date or '长期' }}</dd>
+        <dt>业务地区</dt><dd>{{ contract.region or '—' }}</dd>
+        <dt>归属部门</dt><dd>{{ contract.dept.name if contract.dept else '—' }}</dd>
+        <dt>关联客户</dt><dd>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer.id) }}" style="color:var(--info);font-weight:600">{{ contract.customer.name }}</a>{% else %}—{% endif %}</dd>
+        <dt>扫描件</dt><dd>{{ attachments|length }} 份</dd>
+        <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ contract.remark or '—' }}</dd>
+        {% if contract.extra_info %}
+        <dt>识别补充</dt><dd class="span3" style="font-weight:400;color:var(--ink-3);white-space:pre-wrap">{{ contract.extra_info }}</dd>
+        {% endif %}
+      </dl>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>到期进度</h2>
+      {% if contract.start_date and contract.end_date %}
+        {% set span = (contract.end_date - contract.start_date).days %}
+        {% set used = (today - contract.start_date).days %}
+        {% set pct = (used / span * 100) if span > 0 else 100 %}
+        {% set pct = [[pct, 0]|max, 100]|min %}
+        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:10px">
+          <span class="num" style="font-size: 28px;font-weight:600;letter-spacing:-.5px">{{ -rd if rd is not none and rd < 0 else (rd if rd is not none else '—') }}</span>
+          <span style="font-size: 12.5px;color:var(--ink-4)">{% if rd is not none and rd < 0 %}天已逾期{% else %}天后到期{% endif %}</span>
+          <span class="badge {{ 'danger' if rd is not none and rd < 0 else 'gold' if rd is not none and rd <= 30 else 'ok' }}" style="margin-left:auto">
+            {% if rd is none %}长期{% elif rd < 0 %}已过期{% elif rd <= 10 %}紧急{% elif rd <= 30 %}临期{% else %}正常{% endif %}
+          </span>
+        </div>
+        <div class="bar"><i class="{{ 'danger' if rd is not none and rd < 0 else 'gold' if rd is not none and rd <= 30 else 'ok' }}" style="width:{{ pct|round|int }}%"></i></div>
+        <div style="display:flex;justify-content:space-between;font-size: 11.5px;color:var(--ink-4);margin-top:6px">
+          <span>{{ contract.start_date }} 生效</span><span>{{ contract.end_date }} 到期</span>
+        </div>
+      {% else %}
+        <div class="muted small" style="line-height:1.9">未填写生效日或到期日，无法计算履约进度。{% if rd is not none %}<br>距到期还有 <b class="num">{{ rd }}</b> 天。{% endif %}</div>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>扫描件 / 附件 <span class="muted small">{{ attachments|length }} 份</span></h2>
+
+      {% if current_user.has_permission('contract','edit') %}
+      <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% call file_upload('file', 'attFile', required=True, empty='未选择文件') %}
+          <button class="btn sm" type="submit" formaction="{{ url_for('contracts.upload_attachment', cid=contract.id) }}">上传附件</button>
+        {% endcall %}
+      </form>
+      {% endif %}
+
+      {% if attachments %}<div class="mt16">{% endif %}
+      {% for a in attachments %}
+      <div class="file">
+        <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
+        <div class="fn">
+          {% if previewable(a.original_name) %}
+          <b><a href="{{ url_for('contracts.attachment_preview', aid=a.id) }}" target="_blank">{{ a.original_name }}</a></b>
+          {% else %}<b>{{ a.original_name }}</b>{% endif %}
+          <span>{{ (a.size/1024)|round(1) }} KB · {{ a.created_at.strftime('%Y-%m-%d') }}</span>
+        </div>
+        <div class="fa">
+          <a class="btn ghost sm" href="{{ url_for('contracts.attachment_download', aid=a.id) }}">下载</a>
+          {% if current_user.has_permission('contract','edit') %}
+          <form method="post" action="{{ url_for('contracts.delete_attachment', aid=a.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="back" value="{{ request.path }}">
+            <button class="btn danger sm" type="submit">作废</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+      {% else %}<div class="muted small mt16">暂无附件</div>{% endfor %}
+      {% if attachments %}</div>{% endif %}
+    </div>
+
+    <div class="card">
+      <h2>状态流水</h2>
+      <div class="tl">
+        {% for l in logs %}
+        <div class="tl-i {{ 'on' if loop.first }}">
+          <b>{% if l.from_status %}{{ STATUS_LABELS.get(l.from_status, l.from_status) }} → {% endif %}{{ STATUS_LABELS.get(l.to_status, l.to_status) }}</b>
+          <span>{{ l.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ l.operator_name or '系统' }}</span>
+        </div>
+        {% else %}<div class="muted small">暂无流水</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

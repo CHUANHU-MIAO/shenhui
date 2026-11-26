@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261126d') }}">
+</head>
+{% set embed = request.args.get('embed') == '1' %}
+<body class="{{ 'embed' if embed }}">
+{% if embed %}
+  <div class="content embed-body">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <div class="flash {{ category }}">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+    {{ self.content() }}
+  </div>
+{% else %}
+<div class="layout">
+  <input type="checkbox" id="navtoggle" class="navtoggle" aria-hidden="true" tabindex="-1">
+  <aside class="sidebar">
+    <div class="brand">金方砖<span>综合业务管理平台</span></div>
+    <nav>
+      <div class="group">业务模块</div>
+      <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+        <span class="tx">工作台</span>
+      </a>
+      {% if current_user.has_permission('contract', 'view') %}
+      <a href="{{ url_for('contracts.list_contracts') }}" class="{{ 'active' if request.path.startswith('/contracts') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg></span>
+        <span class="tx">合同管理</span>
+      </a>
+      {% endif %}
+      {% if current_user.has_permission('expiry', 'view') %}
+      <a href="{{ url_for('expiry.list_expiry') }}" class="{{ 'active' if request.path.startswith('/expiry') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+        <span class="tx">时效文件</span>
+      </a>
+      {% endif %}
+      {% if current_user.has_permission('customer', 'view') %}
+      <a href="{{ url_for('customers.list_customers') }}" class="{{ 'active' if request.path.startswith('/customers') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg></span>
+        <span class="tx">客户维护</span>
+      </a>
+      {% endif %}
+
+      <div class="group">扩展功能 <span class="gnew">NEW</span></div>
+      {% for f in LAB_FEATURES %}
+      <a href="{{ url_for('lab.feature', key=f.key) }}" class="{{ 'active' if request.path.startswith('/lab/' ~ f.key) }}">
+        <span class="ni">
+        {% if f.key == 'quote' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><rect x="8" y="6" width="8" height="3.5" rx="1"/><path d="M8.5 13h.01M12 13h.01M15.5 13h.01M8.5 17h.01M12 17h.01M15.5 17h.01"/></svg>
+        {% elif f.key == 'knowledge' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5c3-1.6 6-1.2 8 .6 2-1.8 5-2.2 8-.6v13c-3-1.6-6-1.2-8 .6-2-1.8-5-2.2-8-.6z"/><path d="M12 6.1v13"/><path d="M18 2.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6z"/></svg>
+        {% elif f.key == 'qc' %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M10 14.5l1.8 1.8 3.4-3.6"/><path d="M9 19h6"/></svg>
+        {% else %}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><circle cx="19" cy="7" r="1.2"/></svg>
+        {% endif %}
+        </span>
+        <span class="tx">{{ f.name }}</span><i class="ndot" title="建设中"></i>
+      </a>
+      {% endfor %}
+
+      {% if not config.NO_LOGIN %}
+      <div class="group">账户</div>
+      <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>
+        <span class="tx">修改密码</span>
+      </a>
+      {% endif %}
+
+      {% if current_user.is_authenticated and ((current_user.role and current_user.role.name == '超级管理员') or (current_user.is_dept_admin and current_user.has_permission('dept', 'view'))) %}
+      <div class="group">管理</div>
+      <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg></span>
+        <span class="tx">部门与权限</span>
+      </a>
+      {% endif %}
+      {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
+      <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path.startswith('/settings') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg></span>
+        <span class="tx">系统设置</span>
+      </a>
+      {% endif %}
+    </nav>
+    <div class="side-foot">
+      {% if config.NO_LOGIN %}演示环境 · 只读浏览<br>样例数据 · 不含真实业务
+      {% else %}内网专机 · 数据自持<br>版本 V1.1 · 首期{% endif %}
+    </div>
+  </aside>
+
+  <label class="navmask" for="navtoggle" aria-label="关闭菜单"></label>
+
+  <main class="main">
+    <header class="topbar">
+      <label class="burger" for="navtoggle" aria-label="打开菜单" role="button" tabindex="0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </label>
+      <div class="crumb">{% block crumb %}首页{% endblock %}</div>
+      <div class="me">
+        {% if config.NO_LOGIN %}<span class="demo-pill">演示版 · 只读</span>{% endif %}
+        <div class="who2">
+          <b>{{ current_user.real_name }}</b>
+          <span>{{ current_user.role.name if current_user.role else '—' }}</span>
+        </div>
+        <div class="avatar">{{ current_user.real_name[0] if current_user.real_name else '·' }}</div>
+        {% if not config.NO_LOGIN %}<a class="btn ghost sm" href="{{ url_for('auth.logout') }}">退出</a>{% endif %}
+      </div>
+    </header>
+    <div class="content">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+          <div class="flash {{ category }}">{{ message }}</div>
+        {% endfor %}
+      {% endwith %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+</div>
+
+{# 抽屉式弹窗：登记/编辑表单在 iframe 内以 embed 模式加载，去侧栏顶栏 #}
+<div class="sh-mask" id="shMask" onclick="if(event.target===this)shClose()"></div>
+<aside class="sh-drawer" id="shDrawer" role="dialog" aria-modal="true" aria-label="编辑面板">
+  <div class="sh-h">
+    <div class="sh-title" id="shTitle">登记</div>
+    <button class="sh-x" onclick="shClose()" aria-label="关闭">×</button>
+  </div>
+  <div class="sh-b"><iframe id="shFrame" src="about:blank" title="表单"></iframe></div>
+</aside>
+<script>
+function shOpen(url, title) {
+  var m = document.getElementById('shMask'), d = document.getElementById('shDrawer');
+  document.getElementById('shTitle').textContent = title || '登记';
+  document.getElementById('shFrame').src = url;
+  m.classList.add('on'); d.classList.add('on');
+}
+function shClose() {
+  document.getElementById('shDrawer').classList.remove('on');
+  document.getElementById('shMask').classList.remove('on');
+  setTimeout(function(){ document.getElementById('shFrame').src = 'about:blank'; }, 320);
+}
+window.addEventListener('message', function (e) {
+  if (e.data && e.data.sh === 'done') {
+    shClose();
+    if (e.data.url) { window.location.href = e.data.url; }
+  }
+});
+</script>
+{% endif %}
+<script>
+/* 上传块：把已选文件名完整写出来（原生 file 控件在窄栏里会把文件名截掉） */
+document.addEventListener('change', function (e) {
+  var el = e.target;
+  if (!el || el.type !== 'file' || !el.closest) return;
+  var box = el.closest('.upload');
+  if (!box) return;
+  var out = box.querySelector('.upload-name');
+  if (out) {
+    var files = el.files ? Array.prototype.slice.call(el.files) : [];
+    if (!files.length) {
+      out.textContent = out.getAttribute('data-empty') || '未选择文件';
+      out.classList.add('is-empty');
+    } else {
+      out.textContent = files.map(function (f) { return f.name; }).join('　·　');
+      out.classList.remove('is-empty');
+    }
+  }
+  box.classList.toggle('has-file', !!(el.files && el.files.length));
+});
+</script>
+</body>
+</html>

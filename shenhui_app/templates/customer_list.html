@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}客户维护{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>客户档案</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>客户维护</h1>
+    <div class="sub">共 <b>{{ total }}</b> 家客户 · 含联系人、跟进记录与关联合同</div>
+  </div>
+  <div class="act">
+    {% if current_user.has_permission('customer','edit') %}
+    <a class="btn" href="{{ url_for('customers.new_customer') }}" onclick="shOpen('{{ url_for('customers.new_customer') }}?embed=1','新建客户');return false">+ 新建客户</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card tight">
+  <form method="get" class="flex" style="gap:10px">
+    <input name="q" value="{{ filters.get('q','') }}" placeholder="客户名称 / 编号" style="max-width:320px">
+    <button class="btn sm" type="submit">搜索</button>
+    {% if filters.get('q') %}<a class="btn ghost sm" href="{{ url_for('customers.list_customers') }}">清除</a>{% endif %}
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th style="width:104px">客户编号</th>
+      <th>客户名称</th>
+      <th style="width:96px">类型</th>
+      <th style="width:96px">行业</th>
+      <th style="width:90px">地区</th>
+      <th style="width:70px">等级</th>
+      <th style="width:84px">状态</th>
+      <th class="right" style="width:80px">关联合同</th>
+      <th style="width:80px">责任人</th>
+      <th style="width:84px"></th>
+    </tr></thead>
+    <tbody>
+      {% for c in customers %}
+      <tr>
+        <td class="mono nowrap">{{ c.customer_no }}</td>
+        <td>
+          <b><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">{{ c.name }}</a></b>
+          {% if c.credit_code %}<div class="muted small" style="margin-top:1px">{{ c.credit_code }}</div>{% endif %}
+        </td>
+        <td class="nowrap">{{ c.type or '—' }}</td>
+        <td class="nowrap">{{ c.industry or '—' }}</td>
+        <td class="nowrap">{{ c.region or '—' }}</td>
+        <td>{% if c.level %}<span class="badge gold">{{ c.level }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+        <td><span class="badge {{ 'ok' if c.status=='合作中' else '' }}">{{ c.status }}</span></td>
+        <td class="num" style="font-family:var(--fm);font-weight:600;color:var(--ink)">{{ c.contracts|length }}</td>
+        <td class="nowrap">{{ c.owner_name or (c.owner.real_name if c.owner else '—') }}</td>
+        <td class="actions nowrap">
+          <a href="{{ url_for('customers.customer_detail', cid=c.id) }}">详情</a>
+          {% if current_user.has_permission('customer','edit') %}<a href="{{ url_for('customers.edit_customer', cid=c.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=c.id) }}?embed=1','编辑客户');return false">编辑</a>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10"><div class="empty" style="margin:16px 0">暂无客户档案</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="pager" style="padding:12px 16px;margin:0;border-top:1px solid var(--line-2);background:#FCFDFE">
+    <span>第 {{ page_num }} / {{ pages }} 页 · 共 {{ total }} 条</span>
+    {% if page_num > 1 %}<a class="btn ghost sm" href="{{ url_for('customers.list_customers', page=page_num-1, **base_args) }}">上一页</a>{% endif %}
+    {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('customers.list_customers', page=page_num+1, **base_args) }}">下一页</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}AI 识别合同{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><b>AI 识别</b>{% endblock %}
+{% block content %}
+
+{% set c = contract %}
+{% set back_url = url_for('contracts.contract_detail', cid=c.id) if c else url_for('contracts.list_contracts') %}
+<div class="page-head">
+  <div>
+    <h1>AI 识别合同</h1>
+    {% if c %}<div class="sub">{{ c.contract_no }} · {{ c.name }}</div>{% endif %}
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ back_url }}">返回</a>
+  </div>
+</div>
+
+{% if not ai_ready %}
+<div class="card"><div class="empty">AI 识别未启用，请联系超级管理员在系统设置中配置。</div></div>
+{% else %}
+
+<div id="aiRecog"
+     data-start-url="{{ url_for('contracts.ai_recognize_start') }}"
+     data-discard-url="{{ url_for('contracts.ai_recognize_discard', job_id='__JOB__') }}"
+     data-cid="{{ c.id if c else '' }}"></div>
+
+{# ---------------------------------------------------------------- 选择文件 #}
+<div class="card" id="aiPick">
+  <h2>选择合同文件</h2>
+
+  {% if attachments %}
+  <div class="ai-file-label">已有附件</div>
+  <div class="ai-file-list">
+    {% for a in attachments %}
+    <button type="button" class="ai-file-item" data-aid="{{ a.id }}" data-name="{{ a.original_name }}">
+      <span class="ai-file-ext">{{ a.original_name.rsplit('.', 1)[-1][:4]|upper if '.' in a.original_name else 'FILE' }}</span>
+      <span class="ai-file-name">{{ a.original_name }}</span>
+      <span class="ai-file-meta">{{ (a.size / 1024)|round(1) }} KB</span>
+      <span class="ai-file-go">识别</span>
+    </button>
+    {% endfor %}
+  </div>
+  <div class="ai-or">或上传新文件</div>
+  {% endif %}
+
+  {% call file_upload('file', 'aiFile',
+        accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx',
+        empty='未选择文件',
+        hint='支持 PDF / Word / PPT / 图片，单个文件不超过 20MB。') %}
+  {% endcall %}
+
+  <div class="form-actions" id="aiStartRow" hidden>
+    <button class="btn gold" type="button" id="aiStartBtn" disabled>开始识别</button>
+  </div>
+</div>
+
+{# ---------------------------------------------------------------- 识别进度 #}
+<div class="card" id="aiProgress" hidden>
+  <h2>识别进度</h2>
+  <div class="ai-progress-head">
+    <b id="aiFilename"></b>
+    <span class="muted small" id="aiElapsed"></span>
+    <span class="muted small" id="aiPct">4%</span>
+  </div>
+  <div class="bar gold"><i id="aiBar" style="width:4%"></i></div>
+  <ol class="ai-steps" id="aiSteps">
+    <li data-step="upload"><span class="dot"></span><b>准备文件</b></li>
+    <li data-step="ocr"><span class="dot"></span><b>OCR 识别文字</b></li>
+    <li data-step="extract"><span class="dot"></span><b>归纳合同字段</b></li>
+    <li data-step="done"><span class="dot"></span><b>完成</b></li>
+  </ol>
+  <div class="ai-status" id="aiStatus">正在上传…</div>
+  <div class="ai-error" id="aiError" hidden></div>
+  <div class="form-actions" id="aiProgressActions" hidden>
+    <button class="btn" type="button" id="aiRetryBtn">重新识别</button>
+    <a class="btn ghost" href="{{ back_url }}">返回</a>
+  </div>
+</div>
+
+{# ---------------------------------------------------------------- 核对保存 #}
+<div id="aiReview" hidden>
+  <div class="ai-review">
+    <div class="ai-preview">
+      <div class="card ai-preview-card">
+        <div class="ai-preview-head">
+          <b id="previewName"></b>
+          <a class="btn ghost sm" id="previewDownload" href="#" target="_blank">下载原件</a>
+        </div>
+        <div class="ai-preview-body" id="previewBody"></div>
+      </div>
+    </div>
+
+    <div class="ai-form">
+      <form method="post" id="aiApplyForm" action="">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="card">
+          <h2>合同字段</h2>
+          <div class="form-grid cols-2">
+            <div class="field"><label>合同编号</label><input name="contract_no" value="{{ c.contract_no if c else default_no }}"></div>
+            <div class="field"><label>合同名称 *</label><input name="name" value="{{ c.name if c else '' }}" required></div>
+            <div class="field"><label>对方单位</label><input name="counterparty" value="{{ (c.counterparty or '') if c else '' }}"></div>
+            <div class="field"><label>客户档案</label><select name="customer_id">
+              <option value="">— 不关联 —</option>
+              {% for item in customers %}<option value="{{ item.id }}" {{ 'selected' if c and c.customer_id == item.id }}>{{ item.name }}</option>{% endfor %}
+            </select></div>
+            <div class="field"><label>类型</label><select name="type">
+              <option value="">请选择</option>
+              {% set opts = dict_options('contract_type') %}
+              {% for v, l in opts %}<option value="{{ v }}" {{ 'selected' if c and c.type == v }}>{{ l }}</option>{% endfor %}
+              {% if c and c.type and c.type not in opts|map(attribute=0)|list %}<option value="{{ c.type }}" selected>{{ c.type }}（历史值）</option>{% endif %}
+            </select></div>
+            <div class="field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="{{ (c.amount or 0) if c else 0 }}"></div>
+            <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ (c.sign_date or '') if c else '' }}"></div>
+            <div class="field"><label>起始日</label><input type="date" name="start_date" value="{{ (c.start_date or '') if c else '' }}"></div>
+            <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ (c.end_date or '') if c else '' }}"></div>
+            <div class="field"><label>地区</label><input name="region" value="{{ (c.region or '') if c else '' }}"></div>
+            <div class="field"><label>责任人</label><select name="owner_id">
+              <option value="">—</option>
+              {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if (c.owner_id if c else current_user.id) == u.id }}>{{ u.real_name }}</option>{% endfor %}
+            </select></div>
+            <div class="field"><label>状态</label><select name="status">
+              {% for v, l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}
+              <option value="{{ v }}" {{ 'selected' if (c.status if c else 'pending') == v }}>{{ l }}</option>{% endfor %}
+            </select></div>
+            <div class="field full"><label>备注</label><textarea name="remark">{{ (c.remark or '') if c else '' }}</textarea></div>
+            <div class="field full"><label>补充要点</label><textarea name="extra_info" rows="4">{{ (c.extra_info or '') if c else '' }}</textarea></div>
+          </div>
+          <div class="ai-error" id="aiApplyError" hidden></div>
+          <div class="form-actions">
+            <button class="btn" type="submit">保存合同</button>
+            <button class="btn ghost" type="button" id="aiAgainBtn">重新识别</button>
+            <a class="btn ghost" href="{{ back_url }}">放弃</a>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='js/ai-recognize.js') }}" defer></script>
+{% endif %}
+{% endblock %}

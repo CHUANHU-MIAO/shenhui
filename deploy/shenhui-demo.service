@@ -1,0 +1,19 @@
+[Unit]
+Description=Shenhui Demo Platform (read-only, no-login)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/shenhui-demo
+Environment=PORT=8000
+Environment=SHENHUI_HOST=127.0.0.1
+Environment=SHENHUI_DATA_DIR=/opt/shenhui-demo/runtime
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/shenhui-demo/.venv/bin/python3 demo_launcher.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

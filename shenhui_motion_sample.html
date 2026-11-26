@@ -1,0 +1,1390 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>金方砖综合业务管理平台 · 交互动效样板 V1</title>
+<style>
+/* ============================================================
+   金方砖 · 交互动效样板 V1
+   与 UI 样式示例 V1 同一套色彩/字体令牌，纯静态、零外部依赖
+   ============================================================ */
+:root{
+  --ink:#0F1E36; --ink-2:#33425C; --ink-3:#6B7A93; --ink-4:#98A5B8;
+  --paper:#FFFFFF; --canvas:#F4F6FA; --canvas-2:#EEF1F7;
+  --line:#E4E9F1; --line-2:#EFF2F7;
+  --gold:#B0863C; --gold-2:#D8B478; --gold-bg:#FBF4E7;
+  --ok:#1D7A52; --ok-bg:#E9F4EE;
+  --warn:#A9700E; --warn-bg:#FCF2DE;
+  --danger:#B0392F; --danger-bg:#FBEBE9;
+  --info:#2A5AA8; --info-bg:#EAF1FB;
+  --r-s:6px; --r-m:10px; --r-l:14px;
+  --sh-1:0 1px 2px rgba(15,30,54,.05);
+  --sh-2:0 1px 2px rgba(15,30,54,.04), 0 10px 30px -14px rgba(15,30,54,.26);
+  --sh-3:0 24px 60px -20px rgba(15,30,54,.35);
+  --ff:"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Segoe UI",system-ui,sans-serif;
+  --fm:"Cascadia Mono","SFMono-Regular",Consolas,"Courier New",monospace;
+
+  /* 动效令牌 */
+  --e-out:cubic-bezier(.22,.72,.28,1);      /* 标准：进入、状态变化 */
+  --e-in-out:cubic-bezier(.4,0,.2,1);       /* 对称：位置移动 */
+  --e-enter:cubic-bezier(.16,1,.3,1);       /* 覆盖层进场：快出慢停 */
+  --t-1:110ms;   /* 即时反馈 */
+  --t-2:180ms;   /* 状态变化 */
+  --t-3:240ms;   /* 覆盖层、布局变化 */
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--canvas);color:var(--ink);font:14px/1.6 var(--ff);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+code{font-family:var(--fm);font-size:11.5px;background:var(--canvas-2);padding:1px 5px;border-radius:4px;color:var(--ink-2)}
+
+/* 全局动效开关 */
+.no-motion *, .no-motion *::before, .no-motion *::after{
+  animation-duration:.001ms !important; animation-iteration-count:1 !important;
+  transition-duration:.001ms !important; scroll-behavior:auto !important;
+}
+@media (prefers-reduced-motion: reduce){
+  *{animation-duration:.001ms !important;transition-duration:.001ms !important}
+}
+
+/* ---------------- 文档外壳 ---------------- */
+.docbar{position:sticky;top:0;z-index:80;background:rgba(255,255,255,.88);backdrop-filter:saturate(180%) blur(12px);border-bottom:1px solid var(--line)}
+.docbar-in{max-width:1180px;margin:0 auto;padding:0 28px;height:62px;display:flex;align-items:center;gap:26px}
+.docbar-brand{font-size:15px;font-weight:700;letter-spacing:.5px;white-space:nowrap}
+.docbar-brand em{font-style:normal;display:inline-block;margin-left:10px;padding:2px 7px;font:600 11px/1.5 var(--fm);color:var(--gold);background:var(--gold-bg);border-radius:4px;vertical-align:2px}
+.docbar-nav{display:flex;gap:2px;margin-left:auto;flex-wrap:wrap}
+.docbar-nav a{font-size:12.5px;color:var(--ink-3);padding:6px 10px;border-radius:6px;transition:color var(--t-1) var(--e-out),background var(--t-1) var(--e-out)}
+.docbar-nav a:hover{color:var(--ink);background:var(--canvas-2)}
+.mtoggle{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--ink-3);padding-left:16px;border-left:1px solid var(--line);white-space:nowrap}
+.doc{max-width:1180px;margin:0 auto;padding:0 28px 110px}
+
+/* ---------------- 封面 ---------------- */
+.hero{padding:70px 0 44px;border-bottom:1px solid var(--line);position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-140px;top:-180px;width:460px;height:460px;background:radial-gradient(circle,rgba(176,134,60,.13),transparent 62%);pointer-events:none}
+.hero .kicker{font:600 11px/1 var(--fm);letter-spacing:.28em;color:var(--gold);text-transform:uppercase}
+.hero h1{margin:18px 0 0;font-size:38px;line-height:1.28;font-weight:700;letter-spacing:-.5px}
+.hero h1 span{color:var(--ink-4);font-weight:400}
+.hero p{max-width:680px;margin:18px 0 0;color:var(--ink-3);font-size:14.5px;line-height:1.9}
+.hero-meta{display:flex;gap:36px;margin-top:32px;flex-wrap:wrap}
+.hero-meta div{font-size:12px;color:var(--ink-4)}
+.hero-meta b{display:block;font:600 15px/1.6 var(--ff);color:var(--ink-2);margin-top:2px}
+
+/* ---------------- 章节 ---------------- */
+.sec{padding:56px 0 0}
+.sec-head{display:flex;align-items:flex-end;gap:16px;margin-bottom:22px}
+.sec-no{font:600 12px/1 var(--fm);color:var(--gold);letter-spacing:.12em;padding-bottom:6px;border-bottom:2px solid var(--gold-2);min-width:34px}
+.sec-head h2{margin:0;font-size:21px;letter-spacing:-.2px}
+.sec-head p{margin:0 0 3px;color:var(--ink-3);font-size:13px}
+.lead{max-width:800px;color:var(--ink-3);font-size:13.5px;line-height:1.95;margin:0 0 22px}
+.lead b{color:var(--ink-2);font-weight:600}
+
+.grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+
+/* ---------------- 演示卡 ---------------- */
+.demo{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-m);box-shadow:var(--sh-1);overflow:visible}
+.demo-hd{display:flex;align-items:center;gap:10px;padding:13px 18px;border-bottom:1px solid var(--line-2)}
+.demo-hd h3{margin:0;font-size:13px;font-weight:600}
+.demo-hd .hint{font-size:11px;color:var(--ink-4)}
+.demo-hd .spec{margin-left:auto;font:600 10px/1 var(--fm);letter-spacing:.04em;color:var(--gold);background:var(--gold-bg);padding:4px 7px;border-radius:4px}
+.demo-bd{padding:18px}
+.demo-bd.center{display:flex;align-items:center;justify-content:center;min-height:120px}
+.try{display:flex;width:fit-content;align-items:center;gap:6px;font-size:11px;color:var(--gold);margin-top:10px}
+.try::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px rgba(176,134,60,.15)}
+
+/* ---------------- 按钮 ---------------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 13px;border-radius:8px;font-size:12.5px;font-weight:600;border:1px solid var(--line);background:#fff;color:var(--ink-2);cursor:pointer;white-space:nowrap;
+  transition:background var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out),color var(--t-1) var(--e-out),box-shadow var(--t-1) var(--e-out),transform 70ms linear;
+  -webkit-tap-highlight-color:transparent;
+}
+.btn:hover{border-color:#C9D2E0;background:#FBFCFE}
+.btn:active{transform:translateY(1px) scale(.994)}
+.btn.pri{background:linear-gradient(180deg,#1B3358,#12243F);border-color:#12243F;color:#fff;box-shadow:0 1px 2px rgba(15,30,54,.18),inset 0 1px 0 rgba(255,255,255,.12)}
+.btn.pri:hover{background:linear-gradient(180deg,#22406C,#16294A)}
+.btn.pri:active{box-shadow:0 0 0 rgba(0,0,0,0)}
+.btn.gold{background:linear-gradient(180deg,#C2974A,#A87D34);border-color:#A87D34;color:#fff}
+.btn.gold:hover{background:linear-gradient(180deg,#CBA05A,#B0863C)}
+.btn.sm{height:26px;padding:0 9px;font-size:11.5px;border-radius:6px}
+.btn.tx{border:none;background:none;color:var(--ink-2);padding:0 4px;height:auto;font-weight:500}
+.btn.tx:hover{color:var(--gold);background:none}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.btn .sp{width:13px;height:13px;border:1.6px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin 700ms linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+:focus-visible{outline:none;box-shadow:0 0 0 2px #fff,0 0 0 4px rgba(176,134,60,.55);border-radius:6px}
+
+/* ---------------- 表单 ---------------- */
+.fld{display:flex;flex-direction:column;gap:5px;min-width:0}
+.fld label{font-size:10.5px;font-weight:600;color:var(--ink-4);letter-spacing:.06em}
+.inp{height:34px;border:1px solid var(--line);border-radius:7px;background:#fff;padding:0 10px;font:13px/32px var(--ff);color:var(--ink);width:100%;
+  transition:border-color var(--t-1) var(--e-out),box-shadow var(--t-1) var(--e-out)}
+.inp::placeholder{color:#B3BECD}
+.inp:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px rgba(176,134,60,.13)}
+.inp.err{border-color:#D9A29C;box-shadow:0 0 0 3px rgba(176,57,47,.1)}
+.shake{animation:shake 320ms var(--e-in-out)}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-3px)}40%{transform:translateX(3px)}60%{transform:translateX(-2px)}80%{transform:translateX(2px)}}
+
+/* 开关 */
+.sw2{width:34px;height:19px;border-radius:20px;background:#DCE3ED;display:inline-block;position:relative;cursor:pointer;vertical-align:-4px;
+  transition:background var(--t-2) var(--e-out)}
+.sw2::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(15,30,54,.25);
+  transition:left var(--t-2) var(--e-out),width var(--t-1) linear}
+.sw2:active::after{width:19px}
+.sw2.on{background:var(--ink)}
+.sw2.on::after{left:17px}
+.sw2.on:active::after{left:13px}
+
+/* 勾选框 */
+.ckb{width:15px;height:15px;border:1.5px solid #CBD4E1;border-radius:4px;background:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;vertical-align:-3px;
+  transition:background var(--t-1) var(--e-out),border-color var(--t-1) var(--e-out)}
+.ckb svg{width:9px;height:9px;stroke:#fff;stroke-width:2.6;fill:none;stroke-dasharray:12;stroke-dashoffset:12;transition:stroke-dashoffset var(--t-2) var(--e-out) 40ms}
+.ckb.on{background:var(--ink);border-color:var(--ink)}
+.ckb.on svg{stroke-dashoffset:0}
+
+/* ---------------- 胶囊 / 状态 ---------------- */
+.pill{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:20px;font-size:11px;font-weight:600;white-space:nowrap;background:var(--canvas-2);color:var(--ink-3);
+  transition:background var(--t-2) var(--e-out),color var(--t-2) var(--e-out)}
+.pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.danger{background:var(--danger-bg);color:var(--danger)}
+.pill.info{background:var(--info-bg);color:var(--info)}
+.pill.gold{background:var(--gold-bg);color:#8A6626}
+.pill.pop{animation:pillPop 260ms var(--e-out)}
+@keyframes pillPop{0%{transform:scale(.9)}55%{transform:scale(1.06)}100%{transform:scale(1)}}
+
+/* ---------------- 表格 ---------------- */
+.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px}
+.tbl th{text-align:left;font-size:10.5px;font-weight:600;letter-spacing:.09em;color:var(--ink-4);background:#F8FAFD;padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:10px 12px;border-bottom:1px solid var(--line-2);vertical-align:middle;color:var(--ink-2)}
+.tbl tbody tr.d td{transition:background var(--t-1) var(--e-out)}
+.tbl tbody tr.d:hover td{background:#FAFBFE}
+.tbl tbody tr.d.sel td{background:#F5F8FE}
+.tbl tbody tr.d.sel td:first-child{box-shadow:inset 2px 0 0 var(--info)}
+.tbl .name{font-size:12.5px;font-weight:600;color:var(--ink);white-space:nowrap}
+.tbl .sub{font-size:11px;color:var(--ink-4);margin-top:1px}
+.tbl .r{text-align:right}
+.tbl td.num{font-family:var(--fm);font-size:12px;color:var(--ink);font-weight:600}
+.tbl .ck{width:34px}
+.th-sort{cursor:pointer;user-select:none;display:inline-flex;align-items:center;gap:4px;transition:color var(--t-1)}
+.th-sort:hover{color:var(--ink-2)}
+.th-sort i{font-style:normal;font-size:9px;opacity:.45;transition:transform var(--t-2) var(--e-out),opacity var(--t-1)}
+.th-sort.asc i,.th-sort.desc i{opacity:1;color:var(--gold)}
+.th-sort.desc i{transform:rotate(180deg)}
+.chev{width:20px;height:20px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ink-4);
+  transition:background var(--t-1),color var(--t-1),transform var(--t-3) var(--e-out)}
+.chev:hover{background:var(--canvas-2);color:var(--ink-2)}
+.chev.open{transform:rotate(90deg);color:var(--ink)}
+.chev svg{width:11px;height:11px}
+/* 展开行 */
+.exprow td{padding:0 !important;border-bottom:1px solid var(--line-2);background:#FBFCFE}
+.exp{display:grid;grid-template-rows:0fr;transition:grid-template-rows var(--t-3) var(--e-out)}
+.exp.open{grid-template-rows:1fr}
+.exp>div{overflow:hidden}
+.exp-in{padding:14px 18px 16px 46px;display:grid;grid-template-columns:repeat(4,1fr);gap:10px 18px;font-size:11.5px;color:var(--ink-3)}
+.exp-in b{display:block;font-size:10.5px;color:var(--ink-4);font-weight:600;margin-bottom:2px;letter-spacing:.04em}
+.exp-in span{color:var(--ink);font-weight:500}
+
+/* 骨架 */
+.sk{height:10px;border-radius:4px;background:linear-gradient(90deg,#EDF0F5 25%,#F6F8FB 37%,#EDF0F5 63%);background-size:400% 100%;animation:shimmer 1.3s ease-in-out infinite}
+@keyframes shimmer{0%{background-position:100% 50%}100%{background-position:0 50%}}
+.sk.w40{width:40%}.sk.w60{width:60%}.sk.w80{width:80%}
+
+/* 批量条 */
+.bulk{position:fixed;left:50%;bottom:26px;transform:translate(-50%,140%);z-index:70;
+  display:flex;align-items:center;gap:14px;padding:10px 12px 10px 18px;border-radius:12px;
+  background:linear-gradient(180deg,#1B3358,#12243F);color:#fff;box-shadow:0 18px 44px -12px rgba(15,30,54,.55);
+  transition:transform var(--t-3) var(--e-enter),opacity var(--t-2) linear;opacity:0}
+.bulk.on{transform:translate(-50%,0);opacity:1}
+.bulk .n{font-size:12.5px}
+.bulk .n b{font:600 14px/1 var(--fm);margin-right:3px}
+.bulk .sep{width:1px;height:16px;background:rgba(255,255,255,.16)}
+.bulk .bi{font-size:12px;padding:5px 9px;border-radius:6px;color:#D6DFEE;cursor:pointer;transition:background var(--t-1),color var(--t-1)}
+.bulk .bi:hover{background:rgba(255,255,255,.1);color:#fff}
+
+/* ---------------- 覆盖层 ---------------- */
+.scrim{position:fixed;inset:0;background:rgba(11,23,48,.42);backdrop-filter:blur(1.5px);z-index:90;opacity:0;pointer-events:none;
+  transition:opacity var(--t-2) linear}
+.scrim.on{opacity:1;pointer-events:auto}
+
+.drawer{position:fixed;top:0;right:0;height:100%;width:430px;max-width:92vw;background:#fff;z-index:95;display:flex;flex-direction:column;
+  box-shadow:-24px 0 60px -24px rgba(15,30,54,.4);transform:translateX(102%);
+  transition:transform var(--t-3) var(--e-enter)}
+.drawer.on{transform:none}
+.drawer-hd{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:12px}
+.drawer-hd h3{margin:0;font-size:15px}
+.drawer-hd .sub{font-size:11.5px;color:var(--ink-4);margin-top:3px}
+.drawer-bd{flex:1;overflow:auto;padding:18px 20px}
+.drawer-ft{padding:14px 20px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;background:#FCFDFE}
+.xbtn{width:28px;height:28px;border-radius:7px;border:1px solid var(--line);background:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ink-3);
+  transition:background var(--t-1),color var(--t-1),transform 90ms}
+.xbtn:hover{background:var(--canvas-2);color:var(--ink)}
+.xbtn:active{transform:scale(.94)}
+.drawer-hd .xbtn{margin-left:auto}
+
+.modal{position:fixed;left:50%;top:50%;width:420px;max-width:92vw;background:#fff;border-radius:var(--r-l);z-index:96;
+  box-shadow:var(--sh-3);padding:24px 24px 18px;transform:translate(-50%,-48%) scale(.96);opacity:0;pointer-events:none;
+  transition:opacity var(--t-2) linear,transform var(--t-3) var(--e-enter)}
+.modal.on{transform:translate(-50%,-50%) scale(1);opacity:1;pointer-events:auto}
+.modal .ic{width:38px;height:38px;border-radius:11px;background:var(--danger-bg);color:var(--danger);display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.modal .ic svg{width:19px;height:19px}
+.modal h3{margin:0 0 8px;font-size:16px}
+.modal p{margin:0 0 20px;font-size:12.5px;color:var(--ink-3);line-height:1.85}
+.modal .ft{display:flex;gap:8px;justify-content:flex-end}
+
+/* Toast */
+.toasts{position:fixed;right:24px;bottom:24px;z-index:120;display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+.toast{display:flex;align-items:flex-start;gap:10px;min-width:260px;max-width:360px;padding:12px 14px;border-radius:10px;background:#fff;
+  border:1px solid var(--line);box-shadow:0 16px 40px -12px rgba(15,30,54,.32);font-size:12.5px;color:var(--ink-2);
+  transform:translateX(24px);opacity:0;transition:transform var(--t-3) var(--e-enter),opacity var(--t-2) linear}
+.toast.on{transform:none;opacity:1}
+.toast.out{transform:translateX(24px);opacity:0}
+.toast .ti{width:18px;height:18px;border-radius:50%;flex:0 0 18px;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.toast .ti svg{width:11px;height:11px;stroke:#fff;stroke-width:2.4;fill:none}
+.toast.ok .ti{background:var(--ok)}
+.toast.err .ti{background:var(--danger)}
+.toast.info .ti{background:var(--info)}
+.toast b{display:block;font-size:12.5px;color:var(--ink);font-weight:600}
+.toast span{display:block;font-size:11.5px;color:var(--ink-4);margin-top:1px}
+.toast .x{margin-left:auto;color:var(--ink-4);cursor:pointer;padding:0 2px;line-height:1;transition:color var(--t-1)}
+.toast .x:hover{color:var(--ink)}
+
+/* Tooltip */
+.tipwrap{position:relative;display:inline-block}
+.tip{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translate(-50%,3px);background:#0F1E36;color:#fff;
+  font-size:11px;padding:5px 9px;border-radius:6px;white-space:nowrap;opacity:0;pointer-events:none;
+  transition:opacity var(--t-2) linear,transform var(--t-2) var(--e-out)}
+.tip::after{content:"";position:absolute;top:100%;left:50%;margin-left:-4px;border:4px solid transparent;border-top-color:#0F1E36}
+.tip.on{opacity:1;transform:translate(-50%,0)}
+
+/* ---------------- 步骤条 ---------------- */
+.steps{display:flex;align-items:center;gap:0;flex-wrap:wrap;row-gap:12px}
+.step{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--ink-4);white-space:nowrap;flex:0 0 auto;
+  transition:color var(--t-2) var(--e-out)}
+.step .b{width:20px;height:20px;border-radius:50%;border:1.5px solid var(--line);background:#fff;display:flex;align-items:center;justify-content:center;
+  font:600 10px/1 var(--fm);color:var(--ink-4);transition:background var(--t-2) var(--e-out),border-color var(--t-2) var(--e-out),color var(--t-2) var(--e-out),box-shadow var(--t-3)}
+.step .b svg{width:9px;height:9px;stroke:#fff;stroke-width:3;fill:none;stroke-dasharray:12;stroke-dashoffset:12;transition:stroke-dashoffset var(--t-2) var(--e-out) 60ms}
+.step.done{color:var(--ink-2)}
+.step.done .b{background:var(--ok);border-color:var(--ok)}
+.step.done .b svg{stroke-dashoffset:0}
+.step.done .b span{display:none}
+.step.now{color:var(--ink);font-weight:600}
+.step.now .b{background:var(--ink);border-color:var(--ink);color:#fff;box-shadow:0 0 0 3px rgba(15,30,54,.1)}
+.steps .ln{flex:0 0 26px;width:26px;height:1.5px;background:var(--line);margin:0 7px;position:relative;overflow:hidden}
+.steps .ln::after{content:"";position:absolute;inset:0;background:var(--ok);transform:scaleX(0);transform-origin:left;
+  transition:transform var(--t-3) var(--e-out)}
+.steps .ln.done::after{transform:scaleX(1)}
+
+/* ---------------- 进度条 ---------------- */
+.bar{height:6px;border-radius:20px;background:var(--canvas-2);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:20px;background:linear-gradient(90deg,#2A5AA8,#4C7CC4);width:0;
+  transition:width 620ms var(--e-out)}
+.bar i.warn{background:linear-gradient(90deg,#C08A24,#D8A044)}
+.bar i.danger{background:linear-gradient(90deg,#A93529,#C8564A)}
+.bar i.ok{background:linear-gradient(90deg,#1D7A52,#3C9A6E)}
+.bar i.gold{background:linear-gradient(90deg,#A87D34,#C99F55)}
+
+/* ---------------- 分段器 / Tabs ---------------- */
+.seg{position:relative;display:inline-flex;background:var(--canvas-2);border-radius:8px;padding:2px;gap:2px}
+.seg a{position:relative;z-index:1;padding:5px 11px;border-radius:6px;font-size:11.5px;color:var(--ink-3);font-weight:500;cursor:pointer;
+  transition:color var(--t-2) var(--e-out)}
+.seg a.on{color:var(--ink);font-weight:600}
+.seg .ind{position:absolute;top:2px;bottom:2px;left:0;width:0;background:#fff;border-radius:6px;
+  box-shadow:0 1px 2px rgba(15,30,54,.07),0 0 0 1px rgba(15,30,54,.055);
+  transition:transform var(--t-3) var(--e-out),width var(--t-3) var(--e-out)}
+.tabpane{animation:fadeUp var(--t-3) var(--e-out)}
+@keyframes fadeUp{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+
+/* ---------------- 侧栏演示 ---------------- */
+.mini{display:flex;border-radius:var(--r-m);overflow:hidden;border:1px solid var(--line);height:224px}
+.mini-side{width:168px;flex:0 0 168px;background:linear-gradient(175deg,#0C1930,#12243F);padding:12px 8px;position:relative}
+.mini-side .mi{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:7px;color:#C2CDDF;font-size:11.5px;cursor:pointer;position:relative;
+  transition:background var(--t-2) var(--e-out),color var(--t-2) var(--e-out)}
+.mini-side .mi:hover{background:rgba(255,255,255,.055);color:#fff}
+.mini-side .mi.on{background:rgba(176,134,60,.16);color:#fff;font-weight:600}
+.mini-side .mi::before{content:"";position:absolute;left:-8px;top:8px;bottom:8px;width:2px;border-radius:0 2px 2px 0;background:var(--gold-2);
+  transform:scaleY(0);transform-origin:center;transition:transform var(--t-2) var(--e-out)}
+.mini-side .mi.on::before{transform:scaleY(1)}
+.mini-side .mi span.c{margin-left:auto;font:600 10px/1 var(--fm);padding:3px 5px;border-radius:20px;background:rgba(255,255,255,.1);color:#D6DFEE}
+.mini-body{flex:1;background:var(--canvas);padding:14px}
+
+/* ---------------- 杂项 ---------------- */
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stack{display:flex;flex-direction:column;gap:10px}
+.muted{color:var(--ink-4);font-size:11.5px}
+.note{display:flex;gap:12px;padding:13px 16px;background:#fff;border:1px solid var(--line);border-left:2px solid var(--gold);border-radius:0 var(--r-s) var(--r-s) 0;margin-top:14px;font-size:12.5px;color:var(--ink-3);line-height:1.85}
+.note b{color:var(--ink-2);font-weight:600}
+.note .t{flex:0 0 auto;font:600 10px/1.9 var(--fm);letter-spacing:.14em;color:var(--gold)}
+.banner{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:8px;font-size:12px;line-height:1.7;background:var(--info-bg);color:#22508F;border:1px solid #D3E0F4}
+.banner.gold{background:var(--gold-bg);color:#7C5A22;border-color:#EFDFC2}
+.banner svg{width:15px;height:15px;flex:0 0 15px;margin-top:2px}
+
+/* 时长刻度尺 */
+.ruler{position:relative;height:78px;margin:8px 0 4px}
+.ruler .axis{position:absolute;left:0;right:0;top:34px;height:1px;background:var(--line)}
+.ruler .tick{position:absolute;top:28px;width:1px;height:13px;background:#CDD6E2}
+.ruler .tick.major{background:var(--ink-3);height:19px;top:24px}
+.ruler .lb{position:absolute;top:50px;transform:translateX(-50%);font:600 10px/1 var(--fm);color:var(--ink-3)}
+.ruler .zone{position:absolute;top:12px;transform:translateX(-50%);font-size:10.5px;color:var(--gold);white-space:nowrap;font-weight:600}
+
+/* 缓动曲线 */
+.curves{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.curve{background:#fff;border:1px solid var(--line);border-radius:var(--r-m);padding:14px;text-align:center}
+.curve svg{width:100%;height:74px;display:block}
+.curve b{display:block;font-size:11.5px;margin-top:6px;color:var(--ink-2)}
+.curve code{font-size:10px;background:none;color:var(--ink-4);padding:0}
+
+/* 骨架卡 */
+.skrow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line-2)}
+.skrow:last-child{border-bottom:none}
+
+/* 上传区 */
+.drop{border:1.5px dashed var(--line);border-radius:var(--r-m);padding:26px;text-align:center;color:var(--ink-4);font-size:12px;cursor:pointer;background:#FBFCFE;
+  transition:border-color var(--t-2) var(--e-out),background var(--t-2) var(--e-out),color var(--t-2)}
+.drop:hover{border-color:#C9D2E0;background:#fff;color:var(--ink-3)}
+.drop.hot{border-color:var(--gold);background:var(--gold-bg);color:#7C5A22}
+.upfile{display:none;align-items:center;gap:10px;padding:9px 0}
+.upfile.on{display:flex}
+.upfile .fi{width:26px;height:30px;border-radius:4px;background:var(--canvas-2);border:1px solid var(--line);font:600 8px/30px var(--fm);text-align:center;color:var(--ink-3);flex:0 0 26px}
+
+footer{margin-top:70px;padding-top:22px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-4);display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+
+@media (max-width:1080px){
+  .grid-4,.grid-3,.curves{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid-2{grid-template-columns:1fr}
+  .docbar-nav{display:none}
+  .exp-in{grid-template-columns:1fr 1fr}
+  .drawer{width:100%}
+}
+</style>
+</head>
+<body>
+
+<header class="docbar">
+  <div class="docbar-in">
+    <div class="docbar-brand">金方砖 · 交互动效样板<em>V1</em></div>
+    <nav class="docbar-nav">
+      <a href="#rules">规范</a>
+      <a href="#feedback">反馈</a>
+      <a href="#state">状态</a>
+      <a href="#table">表格</a>
+      <a href="#overlay">覆盖层</a>
+      <a href="#nav">导航</a>
+      <a href="#wait">等待</a>
+      <a href="#a11y">降级</a>
+    </nav>
+    <div class="mtoggle">
+      动效
+      <span class="sw2 on" id="motionSw"></span>
+    </div>
+  </div>
+</header>
+
+<main class="doc">
+
+  <!-- ============ 封面 ============ -->
+  <section class="hero">
+    <div class="kicker">Motion &amp; Interaction / 2026 · V1</div>
+    <h1>每个动作都要有交代<br><span>但别让人等它演完</span></h1>
+    <p>内网系统每天被点几百次，动效的唯一目的是<b>让用户知道"刚才那一下生效了、东西去哪儿了"</b>。所以这套规范只做三件事：即时反馈、空间连续、状态可辨。所有时长都在 240ms 以内，不用弹跳，不用视差，页面里任何一个元素都不会为了好看而自己动。</p>
+    <div class="hero-meta">
+      <div>最长单次动效<b>240 ms</b></div>
+      <div>标准缓动<b>cubic-bezier(.22,.72,.28,1)</b></div>
+      <div>覆盖交互<b>8 类 26 处</b></div>
+      <div>可降级<b>尊重 prefers-reduced-motion</b></div>
+    </div>
+  </section>
+
+  <!-- ============ 01 规范 ============ -->
+  <section class="sec" id="rules">
+    <div class="sec-head">
+      <div class="sec-no">01</div>
+      <h2>四条规矩与一把尺子</h2>
+      <p>先定时长和曲线，后面所有交互都往里套</p>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:16px">
+      <div class="demo"><div class="demo-bd">
+        <div style="font:600 10px/1 var(--fm);letter-spacing:.18em;color:var(--gold)">R1</div>
+        <h3 style="margin:10px 0 6px;font-size:14px">点击必有回声</h3>
+        <p class="muted" style="margin:0">按下 70ms 内必须出现变化：位移 1px、颜色加深或出现 spinner。没有回声的按钮，用户会连点三次。</p>
+      </div></div>
+      <div class="demo"><div class="demo-bd">
+        <div style="font:600 10px/1 var(--fm);letter-spacing:.18em;color:var(--gold)">R2</div>
+        <h3 style="margin:10px 0 6px;font-size:14px">动效只为解释空间</h3>
+        <p class="muted" style="margin:0">抽屉从右边进来、Toast 从下方浮起——方向说明"它从哪来"。不解释空间的动画一律不做。</p>
+      </div></div>
+      <div class="demo"><div class="demo-bd">
+        <div style="font:600 10px/1 var(--fm);letter-spacing:.18em;color:var(--gold)">R3</div>
+        <h3 style="margin:10px 0 6px;font-size:14px">进场慢、退场快</h3>
+        <p class="muted" style="margin:0">出现用 240ms 让人看清，消失用 160ms 让人尽快继续。退场永远比进场短。</p>
+      </div></div>
+      <div class="demo"><div class="demo-bd">
+        <div style="font:600 10px/1 var(--fm);letter-spacing:.18em;color:var(--gold)">R4</div>
+        <h3 style="margin:10px 0 6px;font-size:14px">不弹、不晃、不缩放超 6%</h3>
+        <p class="muted" style="margin:0">这是每天用八小时的业务系统，不是产品官网。回弹曲线、整卡放大、旋转超过一圈，全部禁止。</p>
+      </div></div>
+    </div>
+
+    <div class="demo">
+      <div class="demo-hd"><h3>时长刻度</h3><span class="hint">横轴单位 ms，超过 300ms 即视为卡顿</span></div>
+      <div class="demo-bd">
+        <div class="ruler">
+          <div class="axis"></div>
+          <div class="tick" style="left:0%"></div><div class="tick" style="left:26.7%"></div>
+          <div class="tick major" style="left:40%"></div><div class="tick" style="left:60%"></div>
+          <div class="tick major" style="left:80%"></div><div class="tick" style="left:100%"></div>
+          <div class="lb" style="left:0%">0</div>
+          <div class="lb" style="left:26.7%">80</div>
+          <div class="lb" style="left:40%">120</div>
+          <div class="lb" style="left:60%">180</div>
+          <div class="lb" style="left:80%">240</div>
+          <div class="lb" style="left:100%">300</div>
+          <div class="zone" style="left:27%">悬停 / 按下</div>
+          <div class="zone" style="left:60%">状态切换</div>
+          <div class="zone" style="left:81%">覆盖层</div>
+        </div>
+        <div class="curves" style="margin-top:18px">
+          <div class="curve">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0,100 C22,28 28,0 100,0" fill="none" stroke="#B0863C" stroke-width="2.4"/><line x1="0" y1="100" x2="100" y2="100" stroke="#E4E9F1"/></svg>
+            <b>标准 · 进入与状态</b><code>.22,.72,.28,1</code>
+          </div>
+          <div class="curve">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0,100 C16,4 30,0 100,0" fill="none" stroke="#2A5AA8" stroke-width="2.4"/><line x1="0" y1="100" x2="100" y2="100" stroke="#E4E9F1"/></svg>
+            <b>覆盖层 · 快出慢停</b><code>.16,1,.3,1</code>
+          </div>
+          <div class="curve">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0,100 C40,100 20,0 100,0" fill="none" stroke="#1D7A52" stroke-width="2.4"/><line x1="0" y1="100" x2="100" y2="100" stroke="#E4E9F1"/></svg>
+            <b>退场 · 匀速离开</b><code>.4,0,.2,1</code>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="t">判据</div>
+      <div>判断一个动效该不该做，只问一句：<b>去掉它，用户会不会搞不清发生了什么？</b>会，就必须做；不会，就别做。比如"表格行的 hover 变色"要留（说明鼠标在哪一行），"卡片进入视野时从下往上滑"就不用（用户没在等它，滑进来只是拖慢）。</div>
+    </div>
+  </section>
+
+  <!-- ============ 02 基础反馈 ============ -->
+  <section class="sec" id="feedback">
+    <div class="sec-head">
+      <div class="sec-no">02</div>
+      <h2>基础反馈</h2>
+      <p>按钮、输入框、开关、勾选、菜单——每天点几百次的那几个</p>
+    </div>
+
+    <div class="grid-3">
+      <div class="demo">
+        <div class="demo-hd"><h3>按钮五态</h3><span class="spec">70–180ms</span></div>
+        <div class="demo-bd">
+          <div class="row" style="margin-bottom:12px">
+            <button class="btn pri">默认</button>
+            <button class="btn">次要</button>
+            <button class="btn gold">强调</button>
+          </div>
+          <div class="row">
+            <button class="btn" disabled>禁用</button>
+            <button class="btn pri" id="btnLoad"><span class="lbl">保存</span></button>
+          </div>
+          <div class="try">悬停看颜色过渡，按住看 1px 下沉</div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>输入框与校验</h3><span class="spec">120ms</span></div>
+        <div class="demo-bd">
+          <div class="fld" style="margin-bottom:10px">
+            <label>合同名称</label>
+            <input class="inp" placeholder="点进来，看铜金焦点环">
+          </div>
+          <div class="fld">
+            <label>到期日</label>
+            <input class="inp" id="errInput" placeholder="留空后点右侧按钮">
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn sm" id="errBtn">提交校验</button>
+            <span class="muted">出错时抖动 320ms</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>开关与勾选</h3><span class="spec">180ms</span></div>
+        <div class="demo-bd">
+          <div class="row" style="justify-content:space-between;padding:6px 0">
+            <span style="font-size:12.5px">启用到期邮件提醒</span>
+            <span class="sw2 on" data-sw></span>
+          </div>
+          <div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line-2)">
+            <span style="font-size:12.5px">按责任人分别送达</span>
+            <span class="sw2" data-sw></span>
+          </div>
+          <div class="row" style="padding:8px 0;border-top:1px solid var(--line-2);gap:10px">
+            <span class="ckb" data-ck><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg></span>
+            <span style="font-size:12.5px">同时归档扫描件</span>
+          </div>
+          <div class="try">按住开关，滑块会临时拉长</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:14px">
+      <div class="demo">
+        <div class="demo-hd"><h3>下拉菜单</h3><span class="hint">从触发点向下展开，180ms</span></div>
+        <div class="demo-bd" style="min-height:150px">
+          <div style="position:relative;display:inline-block">
+            <button class="btn" id="menuBtn">更多操作 ⌄</button>
+            <div id="menuPop" style="position:absolute;left:0;top:36px;width:176px;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:var(--sh-2);padding:5px;z-index:30;opacity:0;transform:translateY(-4px) scale(.98);transform-origin:top left;pointer-events:none;transition:opacity 150ms linear,transform 180ms var(--e-out)">
+              <div class="mi-row" style="padding:8px 10px;border-radius:6px;font-size:12.5px;cursor:pointer;transition:background 90ms">导出 Excel</div>
+              <div class="mi-row" style="padding:8px 10px;border-radius:6px;font-size:12.5px;cursor:pointer;transition:background 90ms">批量变更责任人</div>
+              <div class="mi-row" style="padding:8px 10px;border-radius:6px;font-size:12.5px;cursor:pointer;transition:background 90ms">打印台账</div>
+              <div style="height:1px;background:var(--line-2);margin:5px 4px"></div>
+              <div class="mi-row" style="padding:8px 10px;border-radius:6px;font-size:12.5px;cursor:pointer;color:var(--danger);transition:background 90ms">作废合同</div>
+            </div>
+          </div>
+          <div class="try" style="margin-top:16px">菜单项 hover 只变底色，不做位移</div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>悬停提示</h3><span class="hint">延迟 300ms 出现，避免扫过时乱闪</span></div>
+        <div class="demo-bd" style="min-height:150px;display:flex;align-items:center;gap:20px;padding-left:26px">
+          <span class="tipwrap" data-tip="编号唯一，删除后不可恢复">
+            <span class="ckb on" style="cursor:help"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg></span>
+            <span class="tip">编号唯一，删除后不可恢复</span>
+          </span>
+          <span class="tipwrap" data-tip="按 ≤30 天 / ≤10 天 / ≤3 天 分级">
+            <span class="pill warn" style="cursor:help">预警</span>
+            <span class="tip">按 ≤30 天 / ≤10 天 / ≤3 天 分级</span>
+          </span>
+          <span class="tipwrap" data-tip="仅超管可修改权限矩阵">
+            <span class="ckb" style="cursor:help"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg></span>
+            <span class="tip">仅超管可修改权限矩阵</span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="t">细节</div>
+      <div>开关按下时滑块临时从 15px 拉长到 19px，是唯一允许的"物理感"写法——它模拟了手指压住的感觉，但只有 110ms 且不位移容器。<b>不要给整个开关加缩放</b>，在高密度表单里连续点十个开关会晕。</div>
+    </div>
+  </section>
+
+  <!-- ============ 03 状态与数字 ============ -->
+  <section class="sec" id="state">
+    <div class="sec-head">
+      <div class="sec-no">03</div>
+      <h2>状态与数字</h2>
+      <p>合同推进、预警升级、金额刷新——变化要看得出来</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="demo">
+        <div class="demo-hd"><h3>合同状态流转</h3><span class="spec">240ms 线填充 + 打勾</span></div>
+        <div class="demo-bd">
+          <div class="steps" id="stepBar">
+            <div class="step now" data-i="0">
+              <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>1</span></span>待签署
+            </div>
+            <div class="ln"></div>
+            <div class="step" data-i="1">
+              <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>2</span></span>履行中
+            </div>
+            <div class="ln"></div>
+            <div class="step" data-i="2">
+              <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>3</span></span>已归档
+            </div>
+          </div>
+          <div class="row" style="margin-top:20px;padding-top:14px;border-top:1px solid var(--line-2)">
+            <button class="btn sm gold" id="stepNext">推进到下一状态</button>
+            <button class="btn sm" id="stepReset">重置</button>
+            <span class="muted" id="stepNow">当前：待签署</span>
+          </div>
+          <div class="try">节点打勾与连线填充同步进行，先线后勾</div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>预警等级升级</h3><span class="spec">200ms 配色渐变 + 6% 弹一下</span></div>
+        <div class="demo-bd">
+          <div style="display:flex;align-items:center;gap:12px;padding:10px 0">
+            <div style="flex:1">
+              <div style="font-size:12.5px;font-weight:600">排污许可证（正本）</div>
+              <div class="muted" style="margin-top:2px">邯郸市生态环境局 · 有效期至 2026-12-05</div>
+            </div>
+            <span class="pill gold" id="lvlPill">临期</span>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <button class="btn sm" data-lvl="ok">正常</button>
+            <button class="btn sm" data-lvl="gold">临期</button>
+            <button class="btn sm" data-lvl="warn">预警</button>
+            <button class="btn sm" data-lvl="danger">紧急</button>
+          </div>
+          <div class="try">切换看胶囊：底色渐变，同时轻微放大回弹 6%</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:14px">
+      <div class="demo">
+        <div class="demo-hd"><h3>数字滚动</h3><span class="spec">600ms easeOutCubic</span></div>
+        <div class="demo-bd">
+          <div style="display:flex;gap:26px;align-items:flex-end">
+            <div>
+              <div class="muted" style="margin-bottom:4px">在档合同</div>
+              <div class="num" style="font-size:30px;font-weight:600;letter-spacing:-1px" id="bigNum">268</div>
+            </div>
+            <div>
+              <div class="muted" style="margin-bottom:4px">本月新登记</div>
+              <div class="num" style="font-size:30px;font-weight:600;letter-spacing:-1px;color:var(--ok)" id="bigNum2">18</div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:16px">
+            <button class="btn sm" id="numReplay">重播</button>
+            <span class="muted">只用于首屏加载与筛选后刷新，不要每次操作都滚</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>进度条与占比</h3><span class="spec">620ms 标准曲线</span></div>
+        <div class="demo-bd">
+          <div style="margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>已过期</span><b class="num">3</b></div>
+            <div class="bar"><i class="danger" data-w="100"></i></div>
+          </div>
+          <div style="margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>10 天内</span><b class="num">6</b></div>
+            <div class="bar"><i class="warn" data-w="45"></i></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>30 天内</span><b class="num">6</b></div>
+            <div class="bar"><i data-w="30"></i></div>
+          </div>
+          <div class="row" style="margin-top:14px"><button class="btn sm" id="barReplay">重播填充</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="t">克制</div>
+      <div>数字滚动只在「首屏进入」和「筛选后结果刷新」时播放，<b>切 tab、翻页不回滚</b>。滚动时间 600ms 是上限，数字超过 6 位（比如金额）建议直接淡入切换，滚动反而看不清最终值。</div>
+    </div>
+  </section>
+
+  <!-- ============ 04 表格 ============ -->
+  <section class="sec" id="table">
+    <div class="sec-head">
+      <div class="sec-no">04</div>
+      <h2>表格交互</h2>
+      <p>勾选、排序、展开、加载——台账页的四个高频动作</p>
+    </div>
+    <p class="lead">表格是全系统用得最多的地方，动效在这里最容易做过头。原则：<b>行内只变底色，不位移、不缩放</b>；排序用位置补间（FLIP）让人看见"这行去哪儿了"；展开用高度过渡而不是 display 切换，避免跳变。</p>
+
+    <div class="demo">
+      <div class="demo-hd">
+        <h3>合同台账 · 交互演示</h3>
+        <span class="hint">点击行首方框 / 点箭头展开 / 点金额排序</span>
+        <div style="margin-left:auto;display:flex;gap:6px">
+          <button class="btn sm" id="reloadBtn">重新加载（骨架屏）</button>
+        </div>
+      </div>
+      <div style="overflow:hidden">
+        <table class="tbl" id="tbl">
+          <thead>
+            <tr>
+              <th class="ck"><span class="ckb" id="ckAll"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg></span></th>
+              <th>合同名称 / 对方单位</th>
+              <th style="width:78px">责任人</th>
+              <th class="r" style="width:120px"><span class="th-sort" id="sortAmt">金额 <i>▾</i></span></th>
+              <th style="width:92px">状态</th>
+              <th style="width:40px"></th>
+            </tr>
+          </thead>
+          <tbody id="tb"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="t">四个数字</div>
+      <div>行 hover 底色 <b>90ms</b>（更快会被认为没反应，更慢会拖沓）；选中态 <b>110ms</b>；展开高度 <b>240ms</b>；排序位移 <b>260ms</b>。骨架屏最小展示 <b>400ms</b>——低于这个数会一闪而过，反而像页面抖了一下。</div>
+    </div>
+  </section>
+
+  <!-- ============ 05 覆盖层 ============ -->
+  <section class="sec" id="overlay">
+    <div class="sec-head">
+      <div class="sec-no">05</div>
+      <h2>覆盖层</h2>
+      <p>抽屉、弹窗、Toast——空间关系要一眼看懂</p>
+    </div>
+
+    <div class="grid-3">
+      <div class="demo">
+        <div class="demo-hd"><h3>右侧抽屉</h3><span class="spec">240ms / 关闭 200ms</span></div>
+        <div class="demo-bd" style="min-height:118px">
+          <p class="muted" style="margin:0 0 14px;line-height:1.8">详情类信息用抽屉，从右侧滑入，用户仍能看见背后的列表位置——关掉就回到原处。</p>
+          <button class="btn pri" id="openDrawer">打开合同详情</button>
+          <div class="try">按 Esc 或点遮罩关闭</div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>确认弹窗</h3><span class="spec">240ms 缩放 96%→100%</span></div>
+        <div class="demo-bd" style="min-height:118px">
+          <p class="muted" style="margin:0 0 14px;line-height:1.8">只用于不可逆操作。弹窗不抖动、不晃动，靠遮罩压暗来聚焦。</p>
+          <button class="btn" style="color:var(--danger)" id="openModal">作废这份合同</button>
+          <div class="try">默认焦点落在"取消"上</div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>Toast 轻提示</h3><span class="spec">进 240ms / 出 160ms</span></div>
+        <div class="demo-bd" style="min-height:118px">
+          <div class="row" style="margin-bottom:8px">
+            <button class="btn sm" data-toast="ok">保存成功</button>
+            <button class="btn sm" data-toast="err">邮件失败</button>
+            <button class="btn sm" data-toast="info">提醒已发</button>
+          </div>
+          <p class="muted" style="margin:10px 0 0;line-height:1.8">右下角浮起，3.5 秒自动退场，可手动关。同一时刻最多 3 条。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">
+      <div class="t">层级</div>
+      <div>遮罩 <code>z-index 90</code>、抽屉 95、弹窗 96、Toast 120。Toast 永远在最上层——因为它是"结果播报"；即使弹窗开着，保存失败的提示也必须能被看见。<b>遮罩压暗用 42% 透明度</b>，比常见的 60% 浅，因为内网用户常常要一边看抽屉一边对照背后列表的行。</div>
+    </div>
+  </section>
+
+  <!-- ============ 06 导航 ============ -->
+  <section class="sec" id="nav">
+    <div class="sec-head">
+      <div class="sec-no">06</div>
+      <h2>导航与页面切换</h2>
+      <p>切换要"滑"过去，不要"闪"过去</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="demo">
+        <div class="demo-hd"><h3>Tab 滑块</h3><span class="spec">240ms</span></div>
+        <div class="demo-bd">
+          <div class="seg" id="seg">
+            <span class="ind" id="segInd"></span>
+            <a class="on" data-pane="0">概览</a><a data-pane="1">联系人 3</a><a data-pane="2">跟进 12</a><a data-pane="3">合同 4</a>
+          </div>
+          <div style="margin-top:16px;min-height:76px" id="paneBox">
+            <div class="tabpane">
+              <div style="font-size:12.5px;font-weight:600;margin-bottom:4px">冀中能源峰峰集团有限公司</div>
+              <div class="muted" style="line-height:1.9">国有企业 · 煤化工 · 邯郸峰峰矿区 · A 级客户<br>责任人 马立亚 · 最近跟进 11-18</div>
+            </div>
+          </div>
+          <div class="try">滑块与内容同步，内容 5px 上浮淡入</div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>侧栏选中态</h3><span class="spec">180ms 竖条展开</span></div>
+        <div class="demo-bd" style="padding:0">
+          <div class="mini">
+            <div class="mini-side" id="miniNav">
+              <div class="mi on">工作台</div>
+              <div class="mi">合同管理<span class="c">12</span></div>
+              <div class="mi">时效文件<span class="c">7</span></div>
+              <div class="mi">客户维护</div>
+              <div class="mi">部门与权限</div>
+            </div>
+            <div class="mini-body">
+              <div class="muted" style="font-size:11px">点击左侧任意菜单</div>
+              <div style="margin-top:10px;font-size:12.5px;color:var(--ink-2)" id="miniLabel">当前：工作台</div>
+              <div class="muted" style="margin-top:6px;line-height:1.8;font-size:11px">金色竖条从中心向上下展开，同时底色淡入；不要整行左右位移。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="demo" style="margin-top:14px">
+      <div class="demo-hd"><h3>页面进场</h3><span class="hint">只在首次进入播放，切换页面不复用</span>
+        <button class="btn sm" id="replayIn" style="margin-left:auto">重播入场</button>
+      </div>
+      <div class="demo-bd" style="background:var(--canvas);border-radius:0 0 var(--r-m) var(--r-m)">
+        <div id="stage" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+          <div class="stag" style="background:#fff;border:1px solid var(--line);border-radius:var(--r-m);padding:14px">
+            <div class="muted">在档合同</div><div class="num" style="font-size:24px;font-weight:600">268</div>
+          </div>
+          <div class="stag" style="background:#fff;border:1px solid var(--line);border-radius:var(--r-m);padding:14px">
+            <div class="muted">30 天内待办</div><div class="num" style="font-size:24px;font-weight:600">12</div>
+          </div>
+          <div class="stag" style="background:#fff;border:1px solid var(--line);border-radius:var(--r-m);padding:14px">
+            <div class="muted">时效文件有效</div><div class="num" style="font-size:24px;font-weight:600">156</div>
+          </div>
+        </div>
+        <div class="try" style="margin-top:12px">三张卡按 40ms 间隔依次上浮 6px 淡入，总时长不超过 320ms</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 07 等待 ============ -->
+  <section class="sec" id="wait">
+    <div class="sec-head">
+      <div class="sec-no">07</div>
+      <h2>等待与反馈</h2>
+      <p>超过 300ms 的等待必须给形状</p>
+    </div>
+
+    <div class="grid-3">
+      <div class="demo">
+        <div class="demo-hd"><h3>按钮加载 → 成功</h3><span class="spec">spinner 700ms 匀速</span></div>
+        <div class="demo-bd" style="min-height:132px">
+          <button class="btn pri" id="btnSave" style="width:100%"><span class="lbl">保存设置</span></button>
+          <p class="muted" style="margin:14px 0 0;line-height:1.8">宽度保持不变，只换内部内容，避免按钮尺寸跳动带动整行布局。</p>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>附件上传</h3><span class="spec">进度 620ms / 完成打勾</span></div>
+        <div class="demo-bd" style="min-height:132px">
+          <div class="drop" id="drop">
+            <div style="font-size:12px">点击模拟上传</div>
+            <div style="font-size:10.5px;margin-top:3px">支持 PDF / JPG，单份 ≤ 15 MB</div>
+          </div>
+          <div class="upfile" id="upfile">
+            <div class="fi">PDF</div>
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:5px"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">扫描件-签字盖章版.pdf</span><span class="num" id="upPct">0%</span></div>
+              <div class="bar" style="height:4px"><i id="upBar" style="width:0"></i></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>骨架屏 → 内容</h3><span class="spec">最短展示 400ms</span></div>
+        <div class="demo-bd" style="min-height:132px">
+          <div id="skBox">
+            <div class="skrow"><div class="sk" style="width:26px;height:26px;border-radius:50%"></div><div style="flex:1"><div class="sk w60" style="margin-bottom:6px"></div><div class="sk w40" style="height:8px"></div></div></div>
+            <div class="skrow"><div class="sk" style="width:26px;height:26px;border-radius:50%"></div><div style="flex:1"><div class="sk w80" style="margin-bottom:6px"></div><div class="sk w40" style="height:8px"></div></div></div>
+            <div class="skrow"><div class="sk" style="width:26px;height:26px;border-radius:50%"></div><div style="flex:1"><div class="sk w60" style="margin-bottom:6px"></div><div class="sk w40" style="height:8px"></div></div></div>
+          </div>
+          <button class="btn sm" id="skBtn" style="margin-top:10px">重新加载</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 08 降级 ============ -->
+  <section class="sec" id="a11y">
+    <div class="sec-head">
+      <div class="sec-no">08</div>
+      <h2>键盘与降级</h2>
+      <p>内网老机器不少，动效必须能一键关掉</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="demo">
+        <div class="demo-hd"><h3>焦点环</h3><span class="hint">按 Tab 键试试，别用鼠标</span></div>
+        <div class="demo-bd">
+          <div class="row">
+            <button class="btn">第一个</button>
+            <button class="btn pri">第二个</button>
+            <input class="inp" style="width:130px" placeholder="输入框">
+            <button class="btn">第三个</button>
+          </div>
+          <p class="muted" style="margin:14px 0 0;line-height:1.8">铜金光环 + 2px 白色内衬，保证在深色按钮上也看得清。鼠标点击时不出现（<code>:focus-visible</code>），只有键盘导航才显示。</p>
+        </div>
+      </div>
+
+      <div class="demo">
+        <div class="demo-hd"><h3>降级策略</h3><span class="hint">三档</span></div>
+        <div class="demo-bd" style="padding-top:8px">
+          <div style="display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2);font-size:12px">
+            <b style="width:96px;flex:0 0 96px;font-weight:600">系统级</b>
+            <span class="muted">读 <code>prefers-reduced-motion</code>，把时长压到 0.001ms，保留状态结果，只去掉过程。</span>
+          </div>
+          <div style="display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2);font-size:12px">
+            <b style="width:96px;flex:0 0 96px;font-weight:600">应用级</b>
+            <span class="muted">顶栏开关写进 <code>localStorage</code>，老机器运维可自行关闭，不影响业务。</span>
+          </div>
+          <div style="display:flex;gap:10px;padding:9px 0;font-size:12px">
+            <b style="width:96px;flex:0 0 96px;font-weight:600">兜底</b>
+            <span class="muted">所有动效都是纯 CSS <code>transition</code>，禁用后功能完全不变，不依赖动画结束回调。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="banner gold" style="margin-top:14px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+      <div>右上角的「动效」开关可以直接关掉整页动效，你看一眼没有动画的版本是否依然可用——<b>这是验收标准：关掉动效后所有流程仍然走得通。</b></div>
+    </div>
+
+    <div class="note">
+      <div class="t">落地</div>
+      <div>这套动效全部落在 CSS 变量上（<code>--t-1/--t-2/--t-3</code> 与三条贝塞尔曲线），改一个变量全站生效，不需要逐页调。真正要写 JS 的只有四处：数字滚动、表格排序补间（FLIP）、骨架屏最短展示时间、抽屉/弹窗的焦点管理。<b>其余全靠 CSS 的 transition 与 grid-template-rows 展开技巧。</b></div>
+    </div>
+  </section>
+
+  <footer>
+    <div>金方砖综合业务管理平台 · 交互动效样板 V1 · 2026-11-25</div>
+    <div>可点击、可关闭动效 · 未修改现有代码</div>
+  </footer>
+</main>
+
+<!-- 覆盖层 -->
+<div class="scrim" id="scrim"></div>
+
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="合同详情">
+  <div class="drawer-hd">
+    <div>
+      <h3>2026 年度液碱（32%）采购框架协议</h3>
+      <div class="sub">SH-2026-0003 · 冀中能源峰峰集团有限公司</div>
+    </div>
+    <button class="xbtn" data-close aria-label="关闭">✕</button>
+  </div>
+  <div class="drawer-bd">
+    <div class="row" style="margin-bottom:16px">
+      <span class="pill gold">临期 · 剩 22 天</span>
+      <span class="pill info">履行中</span>
+    </div>
+    <div style="display:grid;grid-template-columns:88px 1fr;gap:0;font-size:12.5px">
+      <div style="padding:9px 0;color:var(--ink-4);border-bottom:1px solid var(--line-2)">合同金额</div>
+      <div style="padding:9px 0;border-bottom:1px solid var(--line-2)" class="num">¥ 3,860,000.00</div>
+      <div style="padding:9px 0;color:var(--ink-4);border-bottom:1px solid var(--line-2)">签订日期</div>
+      <div style="padding:9px 0;border-bottom:1px solid var(--line-2)" class="num">2026-01-05</div>
+      <div style="padding:9px 0;color:var(--ink-4);border-bottom:1px solid var(--line-2)">到期日期</div>
+      <div style="padding:9px 0;border-bottom:1px solid var(--line-2)" class="num">2026-12-31</div>
+      <div style="padding:9px 0;color:var(--ink-4);border-bottom:1px solid var(--line-2)">责任人</div>
+      <div style="padding:9px 0;border-bottom:1px solid var(--line-2)">马立亚 · 供销部</div>
+      <div style="padding:9px 0;color:var(--ink-4)">扫描件</div>
+      <div style="padding:9px 0;color:var(--info);font-weight:600">5 份</div>
+    </div>
+    <div style="margin-top:18px;padding:12px 14px;background:var(--gold-bg);border-radius:8px;font-size:11.5px;color:#7C5A22;line-height:1.8">
+      该合同将在 22 天后到期，已在 10 天窗口发送提醒 2 次，收件人 马立亚。
+    </div>
+    <div style="margin-top:18px">
+      <div style="font-size:12px;font-weight:600;margin-bottom:8px">附件</div>
+      <div style="display:flex;gap:8px;align-items:center;padding:7px 0;font-size:12px;border-bottom:1px solid var(--line-2)"><span style="font:600 8px/1 var(--fm);color:var(--ink-4)">PDF</span>液碱采购框架协议-签字盖章版.pdf</div>
+      <div style="display:flex;gap:8px;align-items:center;padding:7px 0;font-size:12px"><span style="font:600 8px/1 var(--fm);color:var(--ink-4)">PDF</span>补充协议（单价联动）.pdf</div>
+    </div>
+  </div>
+  <div class="drawer-ft">
+    <button class="btn" data-close>关闭</button>
+    <button class="btn pri" data-close>打开完整详情</button>
+  </div>
+</aside>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5M12 16.5h.01"/><path d="M10.3 3.9L2.6 17a2 2 0 001.7 3h15.4a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg></div>
+  <h3 id="mTitle">确认作废这份合同？</h3>
+  <p>作废后「2026 年度液碱（32%）采购框架协议」将从台账中标记为已终止，关联的提醒与待办会同步取消。此操作会写入操作日志，但<b style="color:var(--ink-2)">不可撤销</b>。</p>
+  <div class="ft">
+    <button class="btn" data-close id="mCancel">取消</button>
+    <button class="btn" style="background:var(--danger);border-color:var(--danger);color:#fff" data-close>确认作废</button>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+(function(){
+  'use strict';
+  const $ = (s,r)=> (r||document).querySelector(s);
+  const $$ = (s,r)=> Array.from((r||document).querySelectorAll(s));
+
+  /* ---------- 全局动效开关 ---------- */
+  const root = document.documentElement;
+  const motionSw = $('#motionSw');
+  try{
+    if(localStorage.getItem('sh_motion') === 'off') root.classList.add('no-motion'), motionSw.classList.remove('on');
+  }catch(e){}
+  motionSw.addEventListener('click', ()=>{
+    motionSw.classList.toggle('on');
+    const off = !motionSw.classList.contains('on');
+    root.classList.toggle('no-motion', off);
+    try{ localStorage.setItem('sh_motion', off ? 'off' : 'on'); }catch(e){}
+  });
+
+  /* ---------- 按钮加载态 ---------- */
+  function loadBtn(btn, doneText, backText, ms){
+    const lbl = $('.lbl', btn);
+    const w = btn.offsetWidth;
+    btn.style.minWidth = w + 'px';
+    btn.disabled = true;
+    btn.innerHTML = '<span class="sp"></span><span class="lbl">保存中…</span>';
+    setTimeout(()=>{
+      btn.innerHTML = '<span class="lbl">' + (doneText||'已保存') + '</span>';
+      btn.style.background = 'var(--ok)'; btn.style.borderColor = 'var(--ok)';
+      setTimeout(()=>{
+        btn.innerHTML = '<span class="lbl">' + (backText||'保存') + '</span>';
+        btn.style.background = ''; btn.style.borderColor = '';
+        btn.disabled = false;
+      }, 900);
+    }, ms || 1100);
+  }
+  $('#btnLoad').addEventListener('click', e=> loadBtn(e.currentTarget, '已保存', '保存'));
+  $('#btnSave').addEventListener('click', e=> loadBtn(e.currentTarget, '✓ 已保存设置', '保存设置', 1200));
+
+  /* ---------- 输入校验抖动 ---------- */
+  $('#errBtn').addEventListener('click', ()=>{
+    const i = $('#errInput');
+    if(!i.value.trim()){
+      i.classList.add('err','shake');
+      i.focus();
+      setTimeout(()=> i.classList.remove('shake'), 340);
+      toast('err','到期日不能为空','请填写后再提交');
+    }else{
+      i.classList.remove('err');
+      toast('ok','校验通过','');
+    }
+  });
+  $('#errInput').addEventListener('input', e=> e.target.classList.remove('err'));
+
+  /* ---------- 开关 / 勾选 ---------- */
+  $$('[data-sw]').forEach(s=> s.addEventListener('click', ()=> s.classList.toggle('on')));
+  $$('[data-ck]').forEach(c=> c.addEventListener('click', ()=> c.classList.toggle('on')));
+
+  /* ---------- 下拉菜单 ---------- */
+  const menuBtn = $('#menuBtn'), menuPop = $('#menuPop');
+  let menuOpen = false;
+  function setMenu(v){
+    menuOpen = v;
+    menuPop.style.opacity = v ? '1' : '0';
+    menuPop.style.transform = v ? 'translateY(0) scale(1)' : 'translateY(-4px) scale(.98)';
+    menuPop.style.pointerEvents = v ? 'auto' : 'none';
+  }
+  menuBtn.addEventListener('click', e=>{ e.stopPropagation(); setMenu(!menuOpen); });
+  document.addEventListener('click', ()=> menuOpen && setMenu(false));
+  $$('.mi-row').forEach(r=>{
+    r.addEventListener('mouseenter', ()=> r.style.background = 'var(--canvas-2)');
+    r.addEventListener('mouseleave', ()=> r.style.background = 'transparent');
+    r.addEventListener('click', ()=>{ setMenu(false); toast('info','已选择：' + r.textContent, ''); });
+  });
+
+  /* ---------- Tooltip ---------- */
+  $$('[data-tip]').forEach(w=>{
+    const tip = $('.tip', w); let t;
+    w.addEventListener('mouseenter', ()=> t = setTimeout(()=> tip.classList.add('on'), 300));
+    w.addEventListener('mouseleave', ()=>{ clearTimeout(t); tip.classList.remove('on'); });
+  });
+
+  /* ---------- 状态流转步骤条 ---------- */
+  const stepBar = $('#stepBar'), stepNow = $('#stepNow');
+  const stepNames = ['待签署','履行中','已归档'];
+  let si = 0;
+  function paintSteps(){
+    const steps = $$('.step', stepBar), lns = $$('.ln', stepBar);
+    steps.forEach((s,i)=>{
+      s.classList.toggle('done', i < si);
+      s.classList.toggle('now', i === si);
+    });
+    lns.forEach((l,i)=> l.classList.toggle('done', i < si));
+    stepNow.textContent = '当前：' + stepNames[si];
+  }
+  $('#stepNext').addEventListener('click', ()=>{ if(si < 2){ si++; paintSteps(); } });
+  $('#stepReset').addEventListener('click', ()=>{ si = 0; paintSteps(); });
+
+  /* ---------- 预警等级 ---------- */
+  const lvlPill = $('#lvlPill');
+  const lvlText = {ok:'正常', gold:'临期', warn:'预警', danger:'紧急'};
+  $$('[data-lvl]').forEach(b=> b.addEventListener('click', ()=>{
+    lvlPill.className = 'pill ' + b.dataset.lvl + ' pop';
+    lvlPill.textContent = lvlText[b.dataset.lvl];
+    setTimeout(()=> lvlPill.classList.remove('pop'), 280);
+  }));
+
+  /* ---------- 数字滚动 ---------- */
+  function countTo(el, to, dur){
+    const from = Number(el.dataset.v || 0);
+    el.dataset.v = to;
+    const t0 = performance.now();
+    const d = dur || 600;
+    (function tick(t){
+      const p = Math.min(1, (t - t0) / d);
+      const e = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(from + (to - from) * e).toLocaleString('en-US');
+      if(p < 1) requestAnimationFrame(tick);
+    })(t0);
+  }
+  function replayNums(){
+    const a = $('#bigNum'), b = $('#bigNum2');
+    a.dataset.v = 0; b.dataset.v = 0;
+    a.textContent = '0'; b.textContent = '0';
+    requestAnimationFrame(()=>{ countTo(a, 268); countTo(b, 18, 520); });
+  }
+  $('#numReplay').addEventListener('click', replayNums);
+
+  /* ---------- 进度条 ---------- */
+  function fillBars(){
+    $$('.bar i[data-w]').forEach(i=>{
+      i.style.width = '0%';
+      setTimeout(()=> i.style.width = i.dataset.w + '%', 30);
+    });
+  }
+  $('#barReplay').addEventListener('click', fillBars);
+
+  /* ---------- 表格 ---------- */
+  const DATA = [
+    {no:'SH-2025-0361', name:'危险化学品运输服务协议', party:'河北安捷物流有限公司', owner:'王海涛', amount:486000, st:'danger', stText:'已到期', exp:['运输服务','2025-12-14','-11 天','3 份']},
+    {no:'SH-2025-0298', name:'污水处理站运维外包合同', party:'邯郸碧水环保工程有限公司', owner:'李静', amount:1240000, st:'warn', stText:'待续签', exp:['服务外包','2025-11-30','5 天','1 份']},
+    {no:'SH-2026-0003', name:'2026 年度液碱（32%）采购框架协议', party:'冀中能源峰峰集团有限公司', owner:'马立亚', amount:3860000, st:'gold', stText:'临期', exp:['采购框架','2026-12-31','22 天','5 份']},
+    {no:'SH-2026-0011', name:'建设工程质量检测技术服务合同', party:'邯郸市建设工程质量检测中心', owner:'张岩', amount:268000, st:'ok', stText:'履行中', exp:['技术服务','2027-06-30','217 天','2 份']},
+    {no:'SH-2026-0014', name:'厂区消防设施维保服务合同', party:'河北安泰消防工程有限公司', owner:'王海涛', amount:156000, st:'ok', stText:'履行中', exp:['维保','2027-03-15','110 天','无']}
+  ];
+  const tb = $('#tb');
+  const sel = new Set();
+  let sortDir = 0; // 0 原始 1 升 2 降
+
+  function rowsHTML(){
+    let list = DATA.map((d,i)=>({d,i}));
+    if(sortDir === 1) list.sort((a,b)=> a.d.amount - b.d.amount);
+    if(sortDir === 2) list.sort((a,b)=> b.d.amount - a.d.amount);
+    return list.map(({d,i})=>{
+      const on = sel.has(i) ? ' on' : '';
+      return `<tr class="d${sel.has(i)?' sel':''}" data-i="${i}">
+        <td class="ck"><span class="ckb${on}" data-rowck="${i}"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg></span></td>
+        <td><span class="name">${d.name}</span><div class="sub">${d.no} · ${d.party}</div></td>
+        <td>${d.owner}</td>
+        <td class="r num">${d.amount.toLocaleString('en-US')}</td>
+        <td><span class="pill ${d.st}">${d.stText}</span></td>
+        <td><span class="chev" data-exp="${i}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span></td>
+      </tr>
+      <tr class="exprow"><td colspan="6"><div class="exp"><div><div class="exp-in">
+        <div><b>合同类型</b><span>${d.exp[0]}</span></div>
+        <div><b>到期日</b><span>${d.exp[1]}</span></div>
+        <div><b>剩余</b><span>${d.exp[2]}</span></div>
+        <div><b>扫描件</b><span>${d.exp[3]}</span></div>
+      </div></div></div></td></tr>`;
+    }).join('');
+  }
+
+  function render(){ tb.innerHTML = rowsHTML(); bindRows(); syncBulk(); }
+  function bindRows(){
+    $$('[data-rowck]', tb).forEach(c=> c.addEventListener('click', e=>{
+      e.stopPropagation();
+      const i = Number(c.dataset.rowck);
+      sel.has(i) ? sel.delete(i) : sel.add(i);
+      c.classList.toggle('on');
+      c.closest('tr').classList.toggle('sel');
+      syncBulk();
+      syncAllCk();
+    }));
+    $$('[data-exp]', tb).forEach(b=> b.addEventListener('click', ()=>{
+      const row = b.closest('tr'), exp = row.nextElementSibling.querySelector('.exp');
+      b.classList.toggle('open'); exp.classList.toggle('open');
+    }));
+  }
+
+  const bulk = document.createElement('div');
+  bulk.className = 'bulk';
+  bulk.innerHTML = '<div class="n"><b>0</b>项已选</div><div class="sep"></div>' +
+    '<div class="bi">导出</div><div class="bi">变更责任人</div><div class="bi">批量归档</div><div class="sep"></div>' +
+    '<div class="bi" id="bulkClear">取消</div>';
+  document.body.appendChild(bulk);
+  function syncBulk(){
+    $('b', bulk).textContent = sel.size;
+    bulk.classList.toggle('on', sel.size > 0);
+  }
+  $('#bulkClear').addEventListener('click', ()=>{
+    sel.clear(); $$('.ckb[data-rowck]', tb).forEach(c=> c.classList.remove('on'));
+    $$('tr.d', tb).forEach(r=> r.classList.remove('sel'));
+    syncBulk(); syncAllCk();
+  });
+
+  const ckAll = $('#ckAll');
+  function syncAllCk(){
+    const all = DATA.length > 0 && sel.size === DATA.length;
+    ckAll.classList.toggle('on', all);
+  }
+  ckAll.addEventListener('click', ()=>{
+    if(sel.size === DATA.length){ sel.clear(); }
+    else { DATA.forEach((_,i)=> sel.add(i)); }
+    render(); syncAllCk();
+  });
+
+  /* 排序 FLIP */
+  function flip(mutate){
+    const first = new Map();
+    $$('tr.d', tb).forEach(r=> first.set(r.dataset.i, r.getBoundingClientRect().top));
+    mutate();
+    $$('tr.d', tb).forEach(r=>{
+      const f = first.get(r.dataset.i);
+      if(f == null) return;
+      const d = f - r.getBoundingClientRect().top;
+      if(Math.abs(d) < 1) return;
+      r.animate([{transform:'translateY(' + d + 'px)'},{transform:'translateY(0)'}],
+        {duration:260, easing:'cubic-bezier(.22,.72,.28,1)'});
+      const ex = r.nextElementSibling;
+      if(ex) ex.animate([{transform:'translateY(' + d + 'px)'},{transform:'translateY(0)'}],
+        {duration:260, easing:'cubic-bezier(.22,.72,.28,1)'});
+    });
+  }
+  $('#sortAmt').addEventListener('click', function(){
+    sortDir = sortDir === 1 ? 2 : 1;
+    this.classList.remove('asc','desc');
+    this.classList.add(sortDir === 1 ? 'asc' : 'desc');
+    flip(()=>{ const html = rowsHTML(); tb.innerHTML = html; bindRows(); syncBulk(); });
+  });
+
+  /* 骨架屏重载 */
+  $('#reloadBtn').addEventListener('click', ()=>{
+    const sk = Array.from({length:5}).map(()=> (
+      '<tr style="height:61px"><td class="ck"></td><td><div class="sk w80" style="margin-bottom:7px"></div><div class="sk w40" style="height:8px"></div></td>' +
+      '<td><div class="sk" style="width:44px"></div></td><td><div class="sk" style="width:70px;margin-left:auto"></div></td>' +
+      '<td><div class="sk" style="width:56px"></div></td><td></td></tr>'
+    )).join('');
+    tb.innerHTML = sk;
+    setTimeout(()=> render(), 700);
+  });
+
+  render();
+
+  /* ---------- 覆盖层 ---------- */
+  const scrim = $('#scrim'), drawer = $('#drawer'), modal = $('#modal');
+  let lastFocus = null;
+
+  function openLayer(el){
+    lastFocus = document.activeElement;
+    scrim.classList.add('on');
+    el.classList.add('on');
+    const f = el.querySelector('button, [href], input');
+    if(f) setTimeout(()=> f.focus(), 260);
+  }
+  function closeLayers(){
+    scrim.classList.remove('on');
+    drawer.classList.remove('on');
+    modal.classList.remove('on');
+    if(lastFocus) lastFocus.focus();
+  }
+  $('#openDrawer').addEventListener('click', ()=> openLayer(drawer));
+  $('#openModal').addEventListener('click', ()=>{
+    openLayer(modal);
+    setTimeout(()=> $('#mCancel').focus(), 260);
+  });
+  scrim.addEventListener('click', closeLayers);
+  $$('[data-close]').forEach(b=> b.addEventListener('click', closeLayers));
+  document.addEventListener('keydown', e=>{ if(e.key === 'Escape') closeLayers(); });
+
+  /* ---------- Toast ---------- */
+  const toastBox = $('#toasts');
+  const icons = {
+    ok:'<svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg>',
+    err:'<svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg>',
+    info:'<svg viewBox="0 0 12 12"><path d="M6 3v3.5M6 9h.01"/></svg>'
+  };
+  function toast(kind, title, desc){
+    const el = document.createElement('div');
+    el.className = 'toast ' + kind;
+    el.innerHTML = '<div class="ti">' + icons[kind] + '</div><div><b>' + title + '</b>' +
+      (desc ? '<span>' + desc + '</span>' : '') + '</div><div class="x">✕</div>';
+    toastBox.appendChild(el);
+    while(toastBox.children.length > 3) toastBox.removeChild(toastBox.firstChild);
+    requestAnimationFrame(()=> requestAnimationFrame(()=> el.classList.add('on')));
+    const kill = ()=>{
+      el.classList.add('out');
+      setTimeout(()=> el.remove(), 220);
+    };
+    $('.x', el).addEventListener('click', kill);
+    setTimeout(kill, 3500);
+  }
+  $$('[data-toast]').forEach(b=> b.addEventListener('click', ()=>{
+    const k = b.dataset.toast;
+    if(k === 'ok') toast('ok','保存成功','合同信息已更新');
+    if(k === 'err') toast('err','邮件发送失败','SMTP 连接超时，请检查发信配置');
+    if(k === 'info') toast('info','提醒已发送','共 6 位责任人，3 秒内送达');
+  }));
+
+  /* ---------- Tab 滑块 ---------- */
+  const seg = $('#seg'), ind = $('#segInd'), paneBox = $('#paneBox');
+  const panes = [
+    '<div class="tabpane"><div style="font-size:12.5px;font-weight:600;margin-bottom:4px">冀中能源峰峰集团有限公司</div><div class="muted" style="line-height:1.9">国有企业 · 煤化工 · 邯郸峰峰矿区 · A 级客户<br>责任人 马立亚 · 最近跟进 11-18</div></div>',
+    '<div class="tabpane"><div style="font-size:12.5px;line-height:2">刘建军 · 采购部经理 · 138 3200 4512<br>张丽 · 采购主管 · 139 3100 8877<br>王强 · 仓储科科长 · 137 0310 2266</div></div>',
+    '<div class="tabpane"><div style="font-size:12.5px;line-height:2">11-18 电话 · 确认 12 月订单量 420 吨<br>11-06 走访 · 年度合同续签沟通<br>10-28 邮件 · 寄送对账单</div></div>',
+    '<div class="tabpane"><div style="font-size:12.5px;line-height:2">SH-2026-0003 液碱采购框架 · ¥3,860,000 · 临期<br>SH-2025-0102 工业盐供货 · ¥620,000 · 履行中<br>SH-2024-0088 运输补充协议 · 已归档</div></div>'
+  ];
+  function moveInd(el){
+    ind.style.width = el.offsetWidth + 'px';
+    ind.style.transform = 'translateX(' + el.offsetLeft + 'px)';
+  }
+  $$('a', seg).forEach(a=> a.addEventListener('click', ()=>{
+    $$('a', seg).forEach(x=> x.classList.remove('on'));
+    a.classList.add('on');
+    moveInd(a);
+    paneBox.innerHTML = panes[Number(a.dataset.pane)];
+  }));
+  window.addEventListener('load', ()=> moveInd($('a.on', seg)));
+  setTimeout(()=> moveInd($('a.on', seg)), 60);
+
+  /* ---------- 迷你侧栏 ---------- */
+  $('#miniNav').addEventListener('click', e=>{
+    const mi = e.target.closest('.mi'); if(!mi) return;
+    $$('.mi', $('#miniNav')).forEach(x=> x.classList.remove('on'));
+    mi.classList.add('on');
+    $('#miniLabel').textContent = '当前：' + mi.textContent.replace(/\d+$/,'').trim();
+  });
+
+  /* ---------- 入场 stagger ---------- */
+  function playIn(){
+    const cards = $$('.stag', $('#stage'));
+    cards.forEach((c,i)=>{
+      c.animate(
+        [{opacity:0, transform:'translateY(6px)'},{opacity:1, transform:'none'}],
+        {duration:240, delay:i*40, easing:'cubic-bezier(.22,.72,.28,1)', fill:'backwards'}
+      );
+    });
+  }
+  $('#replayIn').addEventListener('click', playIn);
+  setTimeout(playIn, 300);
+
+  /* ---------- 上传 ---------- */
+  const drop = $('#drop'), upfile = $('#upfile'), upBar = $('#upBar'), upPct = $('#upPct');
+  drop.addEventListener('click', ()=>{
+    upfile.classList.add('on');
+    let p = 0;
+    upBar.style.width = '0%'; upPct.textContent = '0%';
+    const t = setInterval(()=>{
+      p += Math.random()*18 + 6;
+      if(p >= 100){
+        p = 100; clearInterval(t);
+        upBar.style.background = 'linear-gradient(90deg,#1D7A52,#3C9A6E)';
+        setTimeout(()=>{ toast('ok','上传完成','扫描件-签字盖章版.pdf 2.4 MB'); }, 180);
+      }
+      upBar.style.width = p + '%';
+      upPct.textContent = Math.round(p) + '%';
+    }, 110);
+  });
+
+  /* ---------- 进入视口时播放（只播一次） ---------- */
+  const stateSec = document.getElementById('state');
+  const boot = ()=>{ fillBars(); replayNums(); };
+  if('IntersectionObserver' in window && stateSec){
+    const io = new IntersectionObserver(es=>{
+      es.forEach(e=>{ if(e.isIntersecting){ boot(); io.disconnect(); } });
+    }, {threshold:.25});
+    io.observe(stateSec);
+  } else { setTimeout(boot, 600); }
+
+  /* ---------- 骨架屏 ---------- */
+  const skBox = $('#skBox');
+  const skHTML = skBox.innerHTML;
+  const realHTML =
+    '<div class="skrow"><div style="width:26px;height:26px;border-radius:50%;background:var(--canvas-2);color:var(--ink-3);font:600 10px/26px var(--fm);text-align:center">王</div><div style="flex:1"><div style="font-size:12.5px;font-weight:600">王海涛</div><div class="muted">供销部 · 8 份合同</div></div></div>' +
+    '<div class="skrow"><div style="width:26px;height:26px;border-radius:50%;background:var(--canvas-2);color:var(--ink-3);font:600 10px/26px var(--fm);text-align:center">李</div><div style="flex:1"><div style="font-size:12.5px;font-weight:600">李静</div><div class="muted">安环部 · 5 份合同</div></div></div>' +
+    '<div class="skrow"><div style="width:26px;height:26px;border-radius:50%;background:var(--canvas-2);color:var(--ink-3);font:600 10px/26px var(--fm);text-align:center">马</div><div style="flex:1"><div style="font-size:12.5px;font-weight:600">马立亚</div><div class="muted">供销部 · 12 份合同</div></div></div>';
+  $('#skBtn').addEventListener('click', ()=>{
+    skBox.innerHTML = skHTML;
+    setTimeout(()=>{ skBox.innerHTML = realHTML; skBox.firstElementChild.animate(
+      [{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:200,easing:'cubic-bezier(.22,.72,.28,1)'}
+    ); }, 420);
+  });
+})();
+</script>
+</body>
+</html>

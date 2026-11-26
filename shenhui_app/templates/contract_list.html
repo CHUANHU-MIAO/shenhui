@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}合同管理{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><b>合同台账</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>合同台账</h1>
+    <div class="sub">共 <b>{{ total }}</b> 份合同</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('contracts.contract_dashboard') }}">统计看板</a>
+    {% if current_user.has_permission('contract','edit') %}
+    <a class="btn ghost" href="{{ url_for('contracts.import_contracts') }}">CSV 导入</a>
+    {% endif %}
+    <a class="btn ghost" href="{{ url_for('contracts.export_contracts', **filters) }}">导出 Excel</a>
+    {% if ai_ready and current_user.has_permission('contract','edit') %}
+    <a class="btn gold" href="{{ url_for('contracts.ai_recognize_page') }}">AI 识别合同</a>
+    {% endif %}
+    {% if current_user.has_permission('contract','edit') %}
+    <a class="btn" href="{{ url_for('contracts.new_contract') }}" onclick="shOpen('{{ url_for('contracts.new_contract') }}?embed=1','登记合同');return false">+ 登记合同</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card tight">
+  <form method="get" class="form-grid cols-4 filter">
+    <div class="field"><label>关键词</label><input name="q" value="{{ filters.get('q','') }}" placeholder="编号 / 名称 / 对方单位"></div>
+    <div class="field"><label>状态</label><select name="status">
+      <option value="">全部状态</option>
+      {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}
+      <option value="{{ v }}" {{ 'selected' if filters.get('status')==v }}>{{ l }}</option>{% endfor %}
+    </select></div>
+    <div class="field"><label>责任人</label><select name="owner_id"><option value="">全部</option>
+      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if filters.get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}
+    </select></div>
+    <div class="field"><label>地区</label><input name="region" value="{{ filters.get('region','') }}" placeholder="如 邯郸"></div>
+    <div class="field"><label>到期日 — 起</label><input type="date" name="date_from" value="{{ filters.get('date_from','') }}"></div>
+    <div class="field"><label>到期日 — 止</label><input type="date" name="date_to" value="{{ filters.get('date_to','') }}"></div>
+    <div class="form-actions" style="grid-column:1/-1;margin-top:2px;padding-top:12px">
+      <button class="btn sm" type="submit">筛选</button>
+      <a class="btn ghost sm" href="{{ url_for('contracts.list_contracts') }}">重置</a>
+    </div>
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      {% macro th(key, label, cls='', style='') %}<th class="{{ cls }}" style="{{ style }}"><a href="{{ url_for('contracts.list_contracts', sort=key, order='desc' if sort==key and order=='asc' else 'asc', **base_args) }}" style="color:inherit">{{ label }}{% if sort==key %} <span style="color:var(--gold)">{{ '↑' if order=='asc' else '↓' }}</span>{% endif %}</a></th>{% endmacro %}
+      {{ th('contract_no','编号','','width:96px') }}
+      <th style="min-width:190px">合同名称 / 对方单位</th>
+      <th style="width:76px">类型</th>
+      {{ th('amount','金额（元）','right','width:96px') }}
+      {{ th('end_date','到期日','','width:96px') }}
+      <th style="width:84px">剩余</th>
+      <th style="width:76px">状态</th>
+      <th style="width:72px">责任人</th>
+      <th style="width:66px">扫描件</th>
+      <th style="width:84px"></th>
+    </tr></thead>
+    <tbody>
+      {% for c in contracts %}
+      {% set d = c.remaining_days %}
+      <tr>
+        <td class="mono nowrap">{{ c.contract_no }}</td>
+        <td>
+          <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
+          <div class="muted small" style="margin-top:1px">{{ c.counterparty or (c.customer.name if c.customer else '—') }}</div>
+        </td>
+        <td class="nowrap">{{ c.type or '—' }}</td>
+        <td class="right num" style="font-family:var(--fm);font-weight:600;color:var(--ink)">{{ '{:,.0f}'.format(c.amount or 0) }}</td>
+        <td class="mono nowrap">{{ c.end_date or '长期' }}</td>
+        <td class="nowrap">
+          {% if c.status in ('archived', 'terminated') %}<span class="muted small">—</span>
+          {% elif d is none %}<span class="muted small">—</span>
+          {% elif d < 0 %}<span class="badge danger">{{ -d }} 天前</span>
+          {% elif d <= 10 %}<span class="badge danger">剩 {{ d }} 天</span>
+          {% elif d <= 30 %}<span class="badge gold">剩 {{ d }} 天</span>
+          {% else %}<span class="badge ok">剩 {{ d }} 天</span>{% endif %}
+        </td>
+        <td>
+          <span class="badge {{ 'danger' if c.display_status=='已到期' else ('warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '') }}">{{ c.display_status }}</span>
+        </td>
+        <td class="nowrap">{{ c.owner_name or (c.owner.real_name if c.owner else '—') }}</td>
+        <td>
+          {% if c.id in attachment_ids %}<span class="badge">已上传</span>
+          {% else %}<span class="muted small">—</span>{% endif %}
+        </td>
+        <td class="actions nowrap">
+          <a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">详情</a>
+          {% if current_user.has_permission('contract','edit') %}<a href="{{ url_for('contracts.edit_contract', cid=c.id) }}" onclick="shOpen('{{ url_for('contracts.edit_contract', cid=c.id) }}?embed=1','编辑合同');return false">编辑</a>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="11"><div class="empty" style="margin:16px 0">没有符合条件的合同</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="pager" style="padding:12px 16px;margin:0;border-top:1px solid var(--line-2);background:#FCFDFE">
+    <span>第 {{ page.page }} / {{ page.pages or 1 }} 页 · 共 {{ total }} 条</span>
+    {% if page.has_prev %}<a class="btn ghost sm" href="{{ url_for('contracts.list_contracts', page=page.prev_num, **filters) }}">上一页</a>{% endif %}
+    {% if page.has_next %}<a class="btn ghost sm" href="{{ url_for('contracts.list_contracts', page=page.next_num, **filters) }}">下一页</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}扩展功能{% endblock %}
+{% block crumb %}<span>扩展功能</span><i>/</i><b>功能总览</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>扩展功能</h1>
+    <div class="sub">二期规划 · 共 <b>{{ features|length }}</b> 个模块，均可从左侧导航直接进入</div>
+  </div>
+</div>
+
+<div class="lab-cards">
+  {% for f in features %}
+  <a class="lab-card" href="{{ url_for('lab.feature', key=f.key) }}">
+    <div class="lc-top">
+      <span class="lc-no">{{ f.no }}</span>
+      <span class="lab-badge">{{ f.status }}</span>
+    </div>
+    <h3>{{ f.name }}</h3>
+    <p>{{ f.headline }}</p>
+    <div class="lc-foot">
+      <span>{{ f.abilities|length }} 项规划能力</span>
+      <span class="lc-go">查看说明 →</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2>关于扩展功能</h2>
+  <p class="muted small" style="margin:0;line-height:1.8">
+    本页四个模块为二期规划，当前仅提供功能说明与示意样张，不产生任何数据写入。
+    一期已交付的合同管理、时效档案、客户维护与系统底座不受影响；扩展功能上线后沿用现有的
+    部门权限矩阵与本地数据留存策略，不改变部署方式。
+  </p>
+</div>
+{% endblock %}

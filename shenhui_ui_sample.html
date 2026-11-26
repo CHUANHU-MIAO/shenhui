@@ -1,0 +1,1793 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>金方砖综合业务管理平台 · 界面样式示例 V1</title>
+<style>
+/* ============================================================
+   金方砖 · 界面样式示例 V1
+   说明：纯静态样式演示，不依赖任何外部字体/CDN，可直接内网打开
+   ============================================================ */
+:root{
+  --ink:#0F1E36; --ink-2:#33425C; --ink-3:#6B7A93; --ink-4:#98A5B8;
+  --paper:#FFFFFF; --canvas:#F4F6FA; --canvas-2:#EEF1F7;
+  --line:#E4E9F1; --line-2:#EFF2F7;
+  --gold:#B0863C; --gold-2:#D8B478; --gold-bg:#FBF4E7;
+  --ok:#1D7A52; --ok-bg:#E9F4EE;
+  --warn:#A9700E; --warn-bg:#FCF2DE;
+  --danger:#B0392F; --danger-bg:#FBEBE9;
+  --info:#2A5AA8; --info-bg:#EAF1FB;
+  --r-s:6px; --r-m:10px; --r-l:14px; --r-xl:20px;
+  --sh-1:0 1px 2px rgba(15,30,54,.05);
+  --sh-2:0 1px 2px rgba(15,30,54,.04), 0 10px 30px -14px rgba(15,30,54,.26);
+  --sh-3:0 24px 60px -20px rgba(15,30,54,.35);
+  --ff:"Microsoft YaHei","PingFang SC","Hiragino Sans GB","Segoe UI",system-ui,sans-serif;
+  --fm:"Cascadia Mono","SFMono-Regular",Consolas,"Courier New",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--canvas); color:var(--ink); font:14px/1.6 var(--ff);
+  -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+}
+a{color:inherit;text-decoration:none}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+
+/* ---------------- 文档外壳 ---------------- */
+.docbar{
+  position:sticky; top:0; z-index:60; background:rgba(255,255,255,.86);
+  backdrop-filter:saturate(180%) blur(12px); border-bottom:1px solid var(--line);
+}
+.docbar-in{
+  max-width:1200px; margin:0 auto; padding:0 28px; height:62px;
+  display:flex; align-items:center; gap:28px;
+}
+.docbar-brand{font-size:15px;font-weight:700;letter-spacing:.5px;color:var(--ink);white-space:nowrap}
+.docbar-brand em{
+  font-style:normal; display:inline-block; margin-left:10px; padding:2px 7px;
+  font:600 11px/1.5 var(--fm); color:var(--gold); background:var(--gold-bg);
+  border-radius:4px; vertical-align:2px; letter-spacing:.5px;
+}
+.docbar-nav{display:flex; gap:2px; margin-left:auto; flex-wrap:wrap}
+.docbar-nav a{
+  font-size:12.5px; color:var(--ink-3); padding:6px 11px; border-radius:6px;
+  transition:.16s;
+}
+.docbar-nav a:hover{color:var(--ink); background:var(--canvas-2)}
+.doc{max-width:1200px; margin:0 auto; padding:0 28px 100px}
+
+/* ---------------- 封面 ---------------- */
+.hero{
+  padding:74px 0 46px; border-bottom:1px solid var(--line); position:relative; overflow:hidden;
+}
+.hero::after{
+  content:""; position:absolute; right:-120px; top:-160px; width:420px; height:420px;
+  background:radial-gradient(circle,rgba(176,134,60,.14),transparent 62%);
+  pointer-events:none;
+}
+.hero .kicker{
+  font:600 11px/1 var(--fm); letter-spacing:.28em; color:var(--gold); text-transform:uppercase;
+}
+.hero h1{
+  margin:18px 0 0; font-size:40px; line-height:1.25; font-weight:700;
+  letter-spacing:-.5px; color:var(--ink);
+}
+.hero h1 span{color:var(--ink-4); font-weight:400}
+.hero p{max-width:660px; margin:18px 0 0; color:var(--ink-3); font-size:14.5px; line-height:1.9}
+.hero-meta{display:flex; gap:36px; margin-top:34px; flex-wrap:wrap}
+.hero-meta div{font-size:12px; color:var(--ink-4)}
+.hero-meta b{display:block; font:600 15px/1.6 var(--ff); color:var(--ink-2); margin-top:2px}
+
+/* ---------------- 章节 ---------------- */
+.sec{padding:56px 0 0}
+.sec-head{display:flex; align-items:flex-end; gap:16px; margin-bottom:24px}
+.sec-no{
+  font:600 12px/1 var(--fm); color:var(--gold); letter-spacing:.12em;
+  padding-bottom:6px; border-bottom:2px solid var(--gold-2); min-width:34px;
+}
+.sec-head h2{margin:0; font-size:22px; letter-spacing:-.2px; font-weight:700}
+.sec-head p{margin:0 0 3px; color:var(--ink-3); font-size:13px}
+.sec-head .sp{margin-left:auto}
+
+.lead{max-width:760px; color:var(--ink-3); font-size:13.5px; line-height:1.95; margin:0 0 26px}
+.lead b{color:var(--ink-2); font-weight:600}
+
+/* ---------------- 原则卡 ---------------- */
+.grid-4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pcard{
+  background:var(--paper); border:1px solid var(--line); border-radius:var(--r-m);
+  padding:20px 20px 22px; box-shadow:var(--sh-1); position:relative; overflow:hidden;
+}
+.pcard::before{
+  content:""; position:absolute; left:0; top:0; width:100%; height:2px;
+  background:linear-gradient(90deg,var(--gold),rgba(216,180,120,0));
+}
+.pcard h3{margin:12px 0 6px; font-size:14.5px}
+.pcard p{margin:0; font-size:12.5px; color:var(--ink-3); line-height:1.8}
+.pcard .tag{font:600 10.5px/1 var(--fm); letter-spacing:.18em; color:var(--gold)}
+
+/* ---------------- 色板 ---------------- */
+.swatches{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.sw{border-radius:var(--r-m); overflow:hidden; border:1px solid var(--line); background:#fff}
+.sw .chip{height:74px}
+.sw .txt{padding:9px 11px 11px}
+.sw .txt b{display:block; font-size:12px; font-weight:600}
+.sw .txt code{font:11px/1.6 var(--fm); color:var(--ink-3)}
+.sw .txt small{display:block; font-size:10.5px; color:var(--ink-4); margin-top:3px; line-height:1.5}
+
+/* ---------------- 字阶 ---------------- */
+.typespec{background:#fff;border:1px solid var(--line);border-radius:var(--r-m);overflow:hidden}
+.tr{display:flex; align-items:baseline; gap:20px; padding:16px 22px; border-bottom:1px solid var(--line-2)}
+.tr:last-child{border-bottom:none}
+.tr .meta{width:150px; flex:0 0 150px; font:11px/1.7 var(--fm); color:var(--ink-4); letter-spacing:.02em}
+.tr .demo{flex:1; min-width:0; color:var(--ink)}
+
+/* ---------------- 语义色 ---------------- */
+.sem{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.semcard{border-radius:var(--r-m); padding:14px 16px; border:1px solid transparent}
+.semcard b{display:block; font-size:13px; font-weight:600}
+.semcard span{font-size:11.5px; opacity:.78; display:block; margin-top:3px; line-height:1.6}
+
+/* ---------------- 浏览器框 ---------------- */
+.browser{
+  border:1px solid var(--line); border-radius:var(--r-l); overflow:hidden;
+  box-shadow:var(--sh-2); background:#fff; margin-top:8px;
+}
+.browser-bar{
+  height:38px; background:#F7F9FC; border-bottom:1px solid var(--line);
+  display:flex; align-items:center; gap:8px; padding:0 14px;
+}
+.browser-bar i{width:9px;height:9px;border-radius:50%;background:#DDE3EC;display:block}
+.browser-bar .url{
+  margin-left:12px; flex:1; height:22px; background:#fff; border:1px solid var(--line);
+  border-radius:5px; font:11px/21px var(--fm); color:var(--ink-4); padding:0 10px;
+  overflow:hidden; white-space:nowrap;
+}
+.caption{font-size:12px; color:var(--ink-4); margin:12px 2px 0; line-height:1.7}
+.caption b{color:var(--ink-3); font-weight:600}
+
+/* ============================================================
+   应用界面样式
+   ============================================================ */
+.app{display:flex; background:var(--canvas); font-size:13px; line-height:1.55}
+.app.h760{height:auto}
+.app.hauto{min-height:640px}
+
+/* 侧栏 */
+.side{
+  width:226px; flex:0 0 226px; color:#C9D3E4; display:flex; flex-direction:column;
+  background:linear-gradient(175deg,#0C1930 0%,#12243F 58%,#0E1E37 100%);
+  position:relative;
+}
+.side::after{
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:radial-gradient(420px 220px at 12% 0%,rgba(176,134,60,.16),transparent 70%);
+}
+.brand{padding:22px 20px 18px; position:relative; z-index:1}
+.brand b{display:block; font-size:16.5px; color:#fff; letter-spacing:3px; font-weight:700}
+.brand span{
+  display:block; margin-top:7px; font-size:10.5px; letter-spacing:1.4px;
+  color:rgba(216,180,120,.9); font-weight:400;
+}
+.nav{padding:6px 10px 16px; flex:1; position:relative; z-index:1; overflow:hidden}
+.nav .grp{
+  padding:16px 10px 7px; font-size:10px; letter-spacing:.16em;
+  color:rgba(201,211,228,.42); font-weight:600;
+}
+.nav a{
+  display:flex; align-items:center; gap:10px; padding:9px 11px; border-radius:8px;
+  color:#C2CDDF; font-size:13px; margin-bottom:2px; position:relative; transition:.16s;
+}
+.nav a svg{width:16px;height:16px;flex:0 0 16px;opacity:.62}
+.nav a:hover{background:rgba(255,255,255,.055); color:#fff}
+.nav a.on{background:linear-gradient(90deg,rgba(176,134,60,.24),rgba(176,134,60,.06)); color:#fff; font-weight:600}
+.nav a.on::before{
+  content:""; position:absolute; left:-10px; top:8px; bottom:8px; width:2px;
+  background:var(--gold-2); border-radius:0 2px 2px 0;
+}
+.nav a.on svg{opacity:1; color:var(--gold-2)}
+.nav a .cnt{
+  margin-left:auto; font:600 10.5px/1 var(--fm); padding:3px 6px; border-radius:20px;
+  background:rgba(255,255,255,.1); color:#D6DFEE;
+}
+.nav a .cnt.hot{background:rgba(176,57,47,.85); color:#fff}
+.side-foot{
+  padding:14px 20px 18px; border-top:1px solid rgba(255,255,255,.08);
+  font-size:10.5px; line-height:1.8; color:rgba(201,211,228,.42); position:relative; z-index:1;
+}
+
+/* 主区 */
+.main{flex:1; min-width:0; display:flex; flex-direction:column; background:var(--canvas)}
+.topbar{
+  height:56px; flex:0 0 56px; background:rgba(255,255,255,.9); border-bottom:1px solid var(--line);
+  display:flex; align-items:center; gap:16px; padding:0 22px; position:relative;
+}
+.crumb{display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--ink-3)}
+.crumb b{color:var(--ink); font-weight:600}
+.crumb i{color:var(--ink-4); font-style:normal; font-size:11px}
+.search{
+  margin-left:auto; display:flex; align-items:center; gap:8px; width:250px; height:32px;
+  border:1px solid var(--line); border-radius:8px; padding:0 10px; background:#fff; color:var(--ink-4);
+}
+.search span{font-size:12px}
+.search kbd{
+  margin-left:auto; font:10px/1 var(--fm); padding:3px 5px; border:1px solid var(--line);
+  border-radius:4px; color:var(--ink-4); background:#FAFBFD;
+}
+.icobtn{
+  width:32px;height:32px;border:1px solid var(--line); border-radius:8px; background:#fff;
+  display:flex;align-items:center;justify-content:center; color:var(--ink-3); position:relative;
+}
+.icobtn .dot{position:absolute;top:7px;right:7px;width:6px;height:6px;border-radius:50%;background:var(--danger);border:1.5px solid #fff}
+.me{display:flex; align-items:center; gap:9px; padding-left:14px; border-left:1px solid var(--line)}
+.avatar{
+  width:30px;height:30px;border-radius:50%; background:linear-gradient(140deg,#1B3155,#0E1E36);
+  color:#E8D3A9; font-size:12px; font-weight:600; display:flex;align-items:center;justify-content:center;
+  letter-spacing:0;
+}
+.me .who{line-height:1.35}
+.me .who b{display:block;font-size:12px;font-weight:600}
+.me .who span{font-size:10.5px;color:var(--ink-4)}
+
+.content{padding:22px 24px 40px; flex:1; min-width:0; overflow:hidden}
+.page-head{display:flex; align-items:flex-start; gap:16px; margin-bottom:18px}
+.page-head h1{margin:0; font-size:20px; font-weight:700; letter-spacing:-.2px}
+.page-head .sub{margin-top:5px; font-size:12px; color:var(--ink-4)}
+.page-head .sub b{color:var(--ink-2)}
+.page-head .act{margin-left:auto; display:flex; gap:8px; align-items:center}
+
+/* 按钮 */
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  height:32px; padding:0 13px; border-radius:8px; font-size:12.5px; font-weight:600;
+  border:1px solid var(--line); background:#fff; color:var(--ink-2); cursor:pointer;
+  transition:.16s; white-space:nowrap;
+}
+.btn:hover{border-color:#C9D2E0; background:#FBFCFE}
+.btn.pri{
+  background:linear-gradient(180deg,#1B3358,#12243F); border-color:#12243F; color:#fff;
+  box-shadow:0 1px 2px rgba(15,30,54,.18), inset 0 1px 0 rgba(255,255,255,.12);
+}
+.btn.pri:hover{background:linear-gradient(180deg,#22406C,#16294A)}
+.btn.gold{background:linear-gradient(180deg,#C2974A,#A87D34); border-color:#A87D34; color:#fff}
+.btn.gold:hover{background:linear-gradient(180deg,#CBA05A,#B0863C)}
+.btn.sm{height:26px; padding:0 9px; font-size:11.5px; border-radius:6px}
+.btn.ghost{background:transparent}
+.btn.ghost:hover{background:#fff}
+.btn.tx{border:none;background:none;color:var(--ink-2);padding:0 4px;height:auto;font-weight:500}
+.btn.tx:hover{color:var(--gold);background:none}
+.btn svg{width:14px;height:14px}
+
+/* 卡片 */
+.card{
+  background:var(--paper); border:1px solid var(--line); border-radius:var(--r-m);
+  box-shadow:var(--sh-1); overflow:hidden;
+}
+.card-hd{
+  display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid var(--line-2);
+}
+.card-hd h3{margin:0; font-size:13.5px; font-weight:600}
+.card-hd .hint{font-size:11.5px; color:var(--ink-4)}
+.card-hd .r{margin-left:auto; display:flex; gap:6px; align-items:center}
+.card-bd{padding:16px 18px}
+.card-bd.tight{padding:0}
+
+/* 统计卡 */
+.stats{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px}
+.stat{
+  background:#fff; border:1px solid var(--line); border-radius:var(--r-m); padding:16px 18px 15px;
+  box-shadow:var(--sh-1); position:relative; overflow:hidden;
+}
+.stat .top{display:flex; align-items:flex-start; gap:10px}
+.stat .lbl{font-size:12px; color:var(--ink-3); letter-spacing:.02em}
+.stat .ico{
+  margin-left:auto; width:28px; height:28px; border-radius:8px; display:flex;
+  align-items:center; justify-content:center; background:var(--canvas-2); color:var(--ink-3);
+}
+.stat .ico svg{width:15px;height:15px}
+.stat .v{margin-top:10px; font-size:29px; font-weight:600; letter-spacing:-1px; line-height:1.1; color:var(--ink)}
+.stat .v small{font-size:13px; font-weight:500; color:var(--ink-4); letter-spacing:0; margin-left:4px}
+.stat .ft{
+  margin-top:9px; font-size:11.5px; color:var(--ink-4); display:flex; align-items:center; gap:6px;
+  padding-top:9px; border-top:1px dashed var(--line);
+}
+.stat .ft b{color:var(--warn); font-weight:600}
+.stat .ft b.up{color:var(--ok)}
+.stat .ft b.dn{color:var(--danger)}
+.stat.v-danger .ico{background:var(--danger-bg); color:var(--danger)}
+.stat.v-warn .ico{background:var(--warn-bg); color:var(--warn)}
+.stat.v-ok .ico{background:var(--ok-bg); color:var(--ok)}
+.stat.v-gold .ico{background:var(--gold-bg); color:var(--gold)}
+
+/* 待办列表 */
+.todo-grp{
+  display:flex; align-items:center; gap:8px; padding:10px 18px 8px;
+  font-size:11px; font-weight:600; letter-spacing:.08em; color:var(--ink-4);
+  background:linear-gradient(180deg,#FBFCFE,#fff);
+}
+.todo-grp .ln{flex:1;height:1px;background:var(--line-2)}
+.todo{
+  display:flex; align-items:center; gap:13px; padding:11px 18px;
+  border-bottom:1px solid var(--line-2); position:relative; transition:.16s;
+}
+.todo:last-child{border-bottom:none}
+.todo:hover{background:#FBFCFE}
+.todo::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:transparent}
+.todo.d::before{background:var(--danger)}
+.todo.w::before{background:var(--gold-2)}
+.seq{
+  width:24px;height:24px;flex:0 0 24px;border-radius:6px; background:var(--canvas-2);
+  color:var(--ink-3); font:600 11px/24px var(--fm); text-align:center;
+}
+.todo .bd{flex:1; min-width:0}
+.todo .bd b{display:block; font-size:12.5px; font-weight:600; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.todo .bd .mt{font-size:11px; color:var(--ink-4); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.left{
+  font:600 12px/1 var(--fm); padding:6px 9px; border-radius:6px; white-space:nowrap;
+  background:var(--canvas-2); color:var(--ink-3);
+}
+.left.d{background:var(--danger-bg); color:var(--danger)}
+.left.w{background:var(--warn-bg); color:var(--warn)}
+.left.o{background:var(--gold-bg); color:var(--gold)}
+
+/* 状态胶囊 */
+.pill{
+  display:inline-flex; align-items:center; gap:5px; height:21px; padding:0 8px;
+  border-radius:20px; font-size:11px; font-weight:600; white-space:nowrap;
+  background:var(--canvas-2); color:var(--ink-3);
+}
+.pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.9}
+.pill.nodot::before{display:none}
+.pill.ok{background:var(--ok-bg); color:var(--ok)}
+.pill.warn{background:var(--warn-bg); color:var(--warn)}
+.pill.danger{background:var(--danger-bg); color:var(--danger)}
+.pill.info{background:var(--info-bg); color:var(--info)}
+.pill.gold{background:var(--gold-bg); color:#8A6626}
+.pill.plain{background:#fff; border:1px solid var(--line); color:var(--ink-3)}
+
+/* 表格 */
+.tbl{width:100%; border-collapse:separate; border-spacing:0; font-size:12.5px}
+.tbl th{
+  text-align:left; font-size:10.5px; font-weight:600; letter-spacing:.09em; color:var(--ink-4);
+  background:#F8FAFD; padding:9px 12px; border-bottom:1px solid var(--line); white-space:nowrap;
+  position:sticky; top:0; z-index:2;
+}
+.tbl td{padding:10px 12px; border-bottom:1px solid var(--line-2); vertical-align:middle; color:var(--ink-2)}
+.tbl tbody tr:last-child td{border-bottom:none}
+.tbl tbody tr{transition:.14s}
+.tbl tbody tr:hover td{background:#FAFBFE}
+.tbl .name{font-size:12.5px; font-weight:600; color:var(--ink); display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px}
+.tbl .sub{font-size:11px; color:var(--ink-4); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px}
+.tbl .r{text-align:right}
+.tbl .c{text-align:center}
+.tbl .mono{font-family:var(--fm); font-size:11.5px; color:var(--ink-3); white-space:nowrap}
+.tbl td.nw{white-space:nowrap}
+.tbl td:last-child{white-space:nowrap}
+.ct td:nth-child(4),.ct th:nth-child(4){white-space:nowrap}
+.tbl td.num{font-family:var(--fm); font-size:12px; color:var(--ink); font-weight:600}
+.tbl tr.row-d td:first-child{box-shadow:inset 2px 0 0 var(--danger)}
+.tbl tr.row-w td:first-child{box-shadow:inset 2px 0 0 var(--gold-2)}
+.tbl .ck{width:34px; text-align:center}
+.ckb{
+  width:14px;height:14px;border:1.5px solid #CBD4E1;border-radius:4px;background:#fff;display:inline-block;vertical-align:-2px;
+}
+.ckb.on{background:var(--ink);border-color:var(--ink);position:relative}
+.ckb.on::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid #fff;border-width:0 1.5px 1.5px 0;transform:rotate(42deg)}
+.tbl-wrap{overflow:hidden}
+
+/* 筛选条 */
+.filter{
+  display:grid; grid-template-columns:1.6fr 1fr 1fr 1fr auto; gap:10px; align-items:end;
+  padding:14px 18px; background:#fff; border:1px solid var(--line); border-radius:var(--r-m);
+  box-shadow:var(--sh-1); margin-bottom:12px;
+}
+.fld{display:flex; flex-direction:column; gap:5px; min-width:0}
+.fld label{font-size:10.5px; font-weight:600; color:var(--ink-4); letter-spacing:.06em}
+.inp{
+  height:32px; border:1px solid var(--line); border-radius:7px; background:#fff; padding:0 10px;
+  font:13px/30px var(--ff); color:var(--ink); width:100%;
+}
+.inp::placeholder{color:#B3BECD}
+.inp:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px rgba(176,134,60,.13)}
+.inp.err{border-color:#DDA9A3; box-shadow:0 0 0 3px rgba(176,57,47,.09)}
+.sel{
+  height:32px; border:1px solid var(--line); border-radius:7px; background:#fff; padding:0 28px 0 10px;
+  font:13px/30px var(--ff); color:var(--ink); width:100%; appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2398A5B8' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 10px center;
+}
+
+/* 表格底栏 */
+.tbl-ft{
+  display:flex; align-items:center; gap:12px; padding:11px 18px; border-top:1px solid var(--line-2);
+  font-size:11.5px; color:var(--ink-4); background:#FCFDFE;
+}
+.tbl-ft .sel-info b{color:var(--ink-2)}
+.pager{margin-left:auto; display:flex; align-items:center; gap:4px}
+.pager a{
+  min-width:26px;height:26px;padding:0 7px; border:1px solid var(--line); border-radius:6px;
+  display:flex;align-items:center;justify-content:center; font-size:11.5px; color:var(--ink-2); background:#fff;
+}
+.pager a.on{background:var(--ink); border-color:var(--ink); color:#fff; font-weight:600}
+.pager span{padding:0 6px; color:var(--ink-4)}
+
+/* 详情页 */
+.dhead{
+  background:#fff; border:1px solid var(--line); border-radius:var(--r-m); padding:18px 20px;
+  box-shadow:var(--sh-1); margin-bottom:14px; display:flex; align-items:flex-start; gap:16px;
+}
+.dhead h1{margin:0; font-size:19px; font-weight:700; letter-spacing:-.2px}
+.dhead .meta{display:flex; align-items:center; gap:10px; margin-top:7px; font-size:11.5px; color:var(--ink-4); flex-wrap:wrap}
+.dhead .meta .sep{width:1px;height:10px;background:var(--line)}
+.dhead .act{margin-left:auto; display:flex; gap:8px; align-items:center}
+.cols{display:grid; grid-template-columns:1.55fr 1fr; gap:14px; align-items:start
+
+}
+.dl{display:grid; grid-template-columns:104px 1fr 104px 1fr; gap:0}
+.dl dt{
+  padding:10px 0; font-size:12px; color:var(--ink-4); border-bottom:1px solid var(--line-2);
+}
+.dl dd{
+  margin:0; padding:10px 0; font-size:12.5px; color:var(--ink); border-bottom:1px solid var(--line-2);
+  font-weight:500;
+}
+.dl .full{grid-column:2/-1}
+
+/* 状态流转 */
+.steps{display:flex; align-items:center; gap:0; padding:6px 0 2px; flex-wrap:wrap; row-gap:12px}
+.step{display:flex; align-items:center; gap:7px; font-size:11.5px; color:var(--ink-4); white-space:nowrap; flex:0 0 auto}
+.step .b{
+  width:20px;height:20px;border-radius:50%; border:1.5px solid var(--line); background:#fff;
+  display:flex;align-items:center;justify-content:center; font:600 10px/1 var(--fm); color:var(--ink-4);
+}
+.step.done{color:var(--ink-2)}
+.step.done .b{background:var(--ok); border-color:var(--ok); color:#fff}
+.step.now{color:var(--ink); font-weight:600}
+.step.now .b{background:var(--ink); border-color:var(--ink); color:#fff; box-shadow:0 0 0 3px rgba(15,30,54,.1)}
+.steps .ln{flex:0 0 24px;width:24px;height:1.5px;background:var(--line);margin:0 7px}
+.steps .ln.done{background:var(--ok)}
+
+/* 到期进度 */
+.bar{height:6px;border-radius:20px;background:var(--canvas-2);overflow:hidden;position:relative}
+.bar i{display:block;height:100%;border-radius:20px;background:linear-gradient(90deg,#2A5AA8,#4C7CC4)}
+.bar i.warn{background:linear-gradient(90deg,#C08A24,#D8A044)}
+.bar i.danger{background:linear-gradient(90deg,#A93529,#C8564A)}
+.bar i.ok{background:linear-gradient(90deg,#1D7A52,#3C9A6E)}
+.bar i.gold{background:linear-gradient(90deg,#A87D34,#C99F55)}
+.legend{display:flex; justify-content:space-between; font-size:10.5px; color:var(--ink-4); margin-top:6px}
+
+/* 时间轴 */
+.tl{position:relative; padding-left:18px}
+.tl::before{content:"";position:absolute;left:4px;top:5px;bottom:5px;width:1px;background:var(--line)}
+.tl-i{position:relative; padding:0 0 14px}
+.tl-i:last-child{padding-bottom:0}
+.tl-i::before{
+  content:"";position:absolute;left:-17px;top:5px;width:7px;height:7px;border-radius:50%;
+  background:#fff;border:1.5px solid #C6D0DE;
+}
+.tl-i.on::before{border-color:var(--gold);background:var(--gold)}
+.tl-i b{font-size:12px;font-weight:600;color:var(--ink);display:block}
+.tl-i span{font-size:11px;color:var(--ink-4);display:block;margin-top:1px}
+
+/* 附件行 */
+.file{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line-2)}
+.file:last-child{border-bottom:none}
+.file .fi{
+  width:28px;height:32px;border-radius:4px;background:var(--canvas-2); color:var(--ink-3);
+  font:600 8.5px/32px var(--fm); text-align:center; letter-spacing:.02em; flex:0 0 28px;
+  border:1px solid var(--line);
+}
+.file .fn{flex:1;min-width:0}
+.file .fn b{display:block;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.file .fn span{font-size:10.5px;color:var(--ink-4)}
+.file .fa{display:flex;gap:8px;align-items:center}
+
+/* 分段器 */
+.seg{display:inline-flex; background:var(--canvas-2); border-radius:8px; padding:2px; gap:2px}
+.seg a{padding:5px 11px; border-radius:6px; font-size:11.5px; color:var(--ink-3); font-weight:500}
+.seg a.on{background:#fff; color:var(--ink); font-weight:600; box-shadow:var(--sh-1)}
+
+/* 矩阵 */
+.mx{width:100%; border-collapse:separate; border-spacing:0; font-size:12px}
+.mx th{
+  font-size:10.5px; font-weight:600; letter-spacing:.06em; color:var(--ink-4); background:#F8FAFD;
+  padding:8px 10px; border-bottom:1px solid var(--line); text-align:center;
+}
+.mx th.grp{border-left:1px solid var(--line); color:var(--ink-2); letter-spacing:.04em}
+.mx th.first{text-align:left}
+.mx td{padding:9px 10px; border-bottom:1px solid var(--line-2); text-align:center}
+.mx td.name{text-align:left; font-weight:600; color:var(--ink); font-size:12.5px; white-space:nowrap}
+.mx td.name span{display:block;font-size:10.5px;color:var(--ink-4);font-weight:400;margin-top:1px}
+.mx td.grp{border-left:1px solid var(--line-2)}
+.sw2{
+  width:32px;height:18px;border-radius:20px;background:#DCE3ED;display:inline-block;position:relative;
+  transition:.16s; vertical-align:-4px;
+}
+.sw2::after{
+  content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;
+  box-shadow:0 1px 2px rgba(15,30,54,.2); transition:.16s;
+}
+.sw2.on{background:var(--ink)}
+.sw2.on::after{left:16px}
+
+/* 客户头部 */
+.profile{
+  background:#fff;border:1px solid var(--line);border-radius:var(--r-m); box-shadow:var(--sh-1);
+  padding:20px; display:flex; gap:16px; align-items:center; margin-bottom:14px;
+}
+.profile .av{
+  width:52px;height:52px;border-radius:12px; flex:0 0 52px;
+  background:linear-gradient(145deg,#1B3358,#0E1E36); color:#E8D3A9;
+  display:flex;align-items:center;justify-content:center; font-size:19px; font-weight:600;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14);
+}
+.profile h1{margin:0;font-size:18px;letter-spacing:-.2px}
+.profile .m{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:11.5px;color:var(--ink-4);flex-wrap:wrap}
+.tags{display:flex;gap:6px;margin-left:auto;align-items:center}
+
+/* 空状态 */
+.empty{padding:38px 20px;text-align:center;color:var(--ink-4);font-size:12px}
+.empty .ic{
+  width:40px;height:40px;margin:0 auto 10px;border-radius:12px;background:var(--canvas-2);
+  display:flex;align-items:center;justify-content:center;color:#B8C3D2;
+}
+.empty .ic svg{width:19px;height:19px}
+
+/* 右侧窄轨（示意） */
+.rail{
+  width:52px;flex:0 0 52px;background:linear-gradient(180deg,#0C1930,#12243F);
+  display:flex;flex-direction:column;align-items:center;padding:16px 0;gap:6px;
+}
+.rail .rl{
+  width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  color:rgba(201,211,228,.55);
+}
+.rail .rl.on{background:rgba(176,134,60,.2);color:var(--gold-2)}
+.rail .rl svg{width:16px;height:16px}
+
+/* 登录 */
+.login{display:flex; height:600px; background:#fff}
+.login .l{
+  width:46%; background:linear-gradient(155deg,#0B1730 0%,#12243F 55%,#0A1526 100%);
+  position:relative; overflow:hidden; padding:44px 44px 38px; display:flex; flex-direction:column;
+  color:#fff;
+}
+.login .l::before{
+  content:""; position:absolute; right:-60px; bottom:-80px; width:340px; height:340px; border-radius:50%;
+  border:1px solid rgba(216,180,120,.16);
+}
+.login .l::after{
+  content:""; position:absolute; right:10px; bottom:-40px; width:220px; height:220px; border-radius:50%;
+  border:1px solid rgba(216,180,120,.1);
+}
+.login .l .lg{display:flex;align-items:center;gap:10px;position:relative;z-index:1}
+.login .seal{
+  width:40px;height:40px;border:1.5px solid rgba(216,180,120,.65); border-radius:50%;
+  display:flex;align-items:center;justify-content:center; font-size:15px; color:#D8B478; font-weight:600;
+  letter-spacing:0;
+}
+.login .l h1{position:relative;z-index:1;margin:auto 0 0;font-size:26px;letter-spacing:4px;line-height:1.5;font-weight:700}
+.login .l .sb{position:relative;z-index:1;margin:14px 0 0;font-size:11px;letter-spacing:2.6px;color:rgba(216,180,120,.85)}
+.login .l ul{position:relative;z-index:1;list-style:none;margin:30px 0 0;padding:0;display:flex;flex-direction:column;gap:9px}
+.login .l li{font-size:11.5px;color:rgba(201,211,228,.7);display:flex;gap:8px;align-items:center}
+.login .l li::before{content:"";width:4px;height:4px;border-radius:50%;background:rgba(216,180,120,.8)}
+.login .r{flex:1; display:flex; flex-direction:column; justify-content:center; padding:0 64px}
+.login .r h2{margin:0;font-size:21px;letter-spacing:-.2px}
+.login .r p{margin:8px 0 26px;font-size:12.5px;color:var(--ink-4)}
+.login .r .fld{margin-bottom:14px}
+.login .r .inp{height:38px;font-size:13px}
+.login .r .btn.pri{width:100%;height:40px;margin-top:6px;font-size:13.5px}
+.login .r .tip{margin-top:18px;font-size:11px;color:var(--ink-4);display:flex;justify-content:space-between}
+
+/* 组件展示格 */
+.cgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.cbox{background:#fff;border:1px solid var(--line);border-radius:var(--r-m);padding:16px 18px;box-shadow:var(--sh-1)}
+.cbox .ch{font-size:10.5px;font-weight:600;letter-spacing:.08em;color:var(--ink-4);margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stack{display:flex;flex-direction:column;gap:8px}
+
+/* 提示条 */
+.banner{
+  display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:8px;font-size:12px;line-height:1.7;
+  background:var(--info-bg);color:#22508F;border:1px solid #D3E0F4;
+}
+.banner.gold{background:var(--gold-bg);color:#7C5A22;border-color:#EFDFC2}
+.banner svg{width:15px;height:15px;flex:0 0 15px;margin-top:2px}
+
+/* 注释块 */
+.note{
+  display:flex;gap:12px;padding:13px 16px;background:#fff;border:1px solid var(--line);
+  border-left:2px solid var(--gold); border-radius:0 var(--r-s) var(--r-s) 0; margin-top:14px;
+  font-size:12.5px; color:var(--ink-3); line-height:1.85;
+}
+.note b{color:var(--ink-2); font-weight:600}
+.note .t{flex:0 0 auto; font:600 10px/1.9 var(--fm); letter-spacing:.14em; color:var(--gold)}
+
+footer{margin-top:70px;padding-top:22px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-4);display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+
+@media (max-width:1080px){
+  .grid-4,.swatches,.sem{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cols{grid-template-columns:1fr}
+  .cgrid{grid-template-columns:1fr}
+  .docbar-nav{display:none}
+  .filter{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+
+<header class="docbar">
+  <div class="docbar-in">
+    <div class="docbar-brand">金方砖 · 界面样式示例<em>V1</em></div>
+    <nav class="docbar-nav">
+      <a href="#principle">设计原则</a>
+      <a href="#palette">色彩</a>
+      <a href="#type">字体</a>
+      <a href="#shell">工作台</a>
+      <a href="#contract">合同</a>
+      <a href="#expiry">时效</a>
+      <a href="#customer">客户</a>
+      <a href="#perm">权限</a>
+      <a href="#login">登录</a>
+      <a href="#kit">组件</a>
+    </nav>
+  </div>
+</header>
+
+<main class="doc">
+
+  <!-- ============ 封面 ============ -->
+  <section class="hero">
+    <div class="kicker">Interface Sample / 2026 · V1</div>
+    <h1>把「卷宗」做成系统<br><span>而不只是把表格搬上屏幕</span></h1>
+    <p>这套样式基于已落地的五个模块（工作台、合同、时效文件、客户、部门与权限）设计。核心思路是：<b>让"快到期"这件事在任何一个页面上都藏不住</b>——用统一的剩余天数色谱贯穿所有列表、详情与首页待办，配合更克制的排版与更明确的层级，让 40 岁以上的业务人员在内网小屏上也能一眼读到重点。</p>
+    <div class="hero-meta">
+      <div>模块覆盖<b>5 个已实现模块</b></div>
+      <div>视觉基调<b>墨蓝 · 铜金 · 冷白</b></div>
+      <div>依赖<b>纯 HTML / CSS，零外部资源</b></div>
+      <div>目标分辨率<b>1366×768 起</b></div>
+    </div>
+  </section>
+
+  <!-- ============ 01 设计原则 ============ -->
+  <section class="sec" id="principle">
+    <div class="sec-head">
+      <div class="sec-no">01</div>
+      <h2>三条设计原则</h2>
+      <p>所有页面决策都回到这三条</p>
+    </div>
+    <div class="grid-4">
+      <div class="pcard">
+        <div class="tag">P1</div>
+        <h3>预警先于信息</h3>
+        <p>过期、紧急、临期三类状态在任何列表里都带左侧色轨和胶囊标签，不依赖用户自己去算日期。</p>
+      </div>
+      <div class="pcard">
+        <div class="tag">P2</div>
+        <h3>一屏办完一件事</h3>
+        <p>列表页不跳页完成筛选、排序、批量操作；详情页把「状态流转」放在信息旁，而不是藏进弹窗。</p>
+      </div>
+      <div class="pcard">
+        <div class="tag">P3</div>
+        <h3>克制的档案感</h3>
+        <p>墨蓝与铜金保留档案气质，但去掉满屏 1px 边框与米黄底色，改用留白、圆角与细阴影分层。</p>
+      </div>
+      <div class="pcard">
+        <div class="tag">P4</div>
+        <h3>数字必须好读</h3>
+        <p>金额、剩余天数、编号统一等宽数字（tabular），右对齐，字重 600，避免逐位对不齐。</p>
+      </div>
+    </div>
+    <div class="note">
+      <div class="t">对照</div>
+      <div>现有版本是「深藏青 + 金 + 米白」的档案政务风，方向是对的，但<b>圆角 2px、卡片全边框、表头米黄底</b>让它偏像十年前的 OA。本方案保留同一套色彩基因，把圆角提到 10px、边框降到 1 条极浅的冷灰线、表头改为冷白底 + 小字距大写式标签，整体会立刻"新"一档，而不用改任何业务逻辑。</div>
+    </div>
+  </section>
+
+  <!-- ============ 02 色彩 ============ -->
+  <section class="sec" id="palette">
+    <div class="sec-head">
+      <div class="sec-no">02</div>
+      <h2>色彩</h2>
+      <p>主色只用于"结构与动作"，语义色只用于"状态"</p>
+    </div>
+    <div class="swatches" style="margin-bottom:18px">
+      <div class="sw">
+        <div class="chip" style="background:#0F1E36"></div>
+        <div class="txt"><b>墨蓝 Ink</b><code>#0F1E36</code><small>侧栏、主按钮、标题</small></div>
+      </div>
+      <div class="sw">
+        <div class="chip" style="background:#1B3358"></div>
+        <div class="txt"><b>深蓝 Navy</b><code>#1B3358</code><small>渐变端点、悬停态</small></div>
+      </div>
+      <div class="sw">
+        <div class="chip" style="background:#B0863C"></div>
+        <div class="txt"><b>铜金 Gold</b><code>#B0863C</code><small>强调、焦点环、选中</small></div>
+      </div>
+      <div class="sw">
+        <div class="chip" style="background:#F4F6FA;border-bottom:1px solid #E4E9F1"></div>
+        <div class="txt"><b>画布 Canvas</b><code>#F4F6FA</code><small>页面底色</small></div>
+      </div>
+      <div class="sw">
+        <div class="chip" style="background:#FFFFFF;border-bottom:1px solid #E4E9F1"></div>
+        <div class="txt"><b>纸面 Paper</b><code>#FFFFFF</code><small>卡片、表格</small></div>
+      </div>
+      <div class="sw">
+        <div class="chip" style="background:#E4E9F1"></div>
+        <div class="txt"><b>界线 Line</b><code>#E4E9F1</code><small>1px 分隔</small></div>
+      </div>
+    </div>
+
+    <div class="sem">
+      <div class="semcard" style="background:var(--ok-bg);color:#155F40;border-color:#CFE7DA">
+        <b>正常 / 履行中</b><span>#1D7A52 · 剩余 &gt; 30 天</span>
+      </div>
+      <div class="semcard" style="background:var(--warn-bg);color:#7C5209;border-color:#EEDCB4">
+        <b>预警 / 临期</b><span>#A9700E · 剩余 3–10 天</span>
+      </div>
+      <div class="semcard" style="background:var(--danger-bg);color:#8C2B23;border-color:#EBC7C2">
+        <b>紧急 / 已过期</b><span>#B0392F · 剩余 ≤ 3 天或已过</span>
+      </div>
+      <div class="semcard" style="background:var(--info-bg);color:#22508F;border-color:#D3E0F4">
+        <b>待处理 / 待签署</b><span>#2A5AA8 · 流程未启动</span>
+      </div>
+    </div>
+    <div class="note">
+      <div class="t">关键</div>
+      <div>现在系统里「临期」「待续签」「紧急」「预警」四个词散落在合同和时效两个模块，颜色也各不相同。<b>建议统一成一把四级尺：正常 → 临期(30天) → 预警(10天) → 紧急(3天)，外加"已过期"红色。</b>只要这把尺子所有页面一致，用户就不需要每次重新判断。</div>
+    </div>
+  </section>
+
+  <!-- ============ 03 字体 ============ -->
+  <section class="sec" id="type">
+    <div class="sec-head">
+      <div class="sec-no">03</div>
+      <h2>字体与数字</h2>
+      <p>全套系统只用微软雅黑 + 等宽数字，内网零加载成本</p>
+    </div>
+    <div class="typespec">
+      <div class="tr"><div class="meta">STAT / 29px · 600</div><div class="demo num" style="font-size:29px;font-weight:600;letter-spacing:-1px">268</div></div>
+      <div class="tr"><div class="meta">H1 / 20px · 700</div><div class="demo" style="font-size:20px;font-weight:700">合同台账</div></div>
+      <div class="tr"><div class="meta">H2 / 13.5px · 600</div><div class="demo" style="font-size:13.5px;font-weight:600">待办卷宗</div></div>
+      <div class="tr"><div class="meta">BODY / 12.5px · 400</div><div class="demo" style="font-size:12.5px;color:var(--ink-2)">2026 年度液碱（32%）采购框架协议 · 冀中能源峰峰集团</div></div>
+      <div class="tr"><div class="meta">META / 11px · 400</div><div class="demo" style="font-size:11px;color:var(--ink-4)">更新于 11-24 09:12 · 责任人 王海涛</div></div>
+      <div class="tr"><div class="meta">TH / 10.5px · 600 / +0.09em</div><div class="demo" style="font-size:10.5px;font-weight:600;letter-spacing:.09em;color:var(--ink-4)">合同名称 / 对方单位</div></div>
+      <div class="tr"><div class="meta">NUM / 12px · 600 · mono</div><div class="demo num" style="font-family:var(--fm);font-size:12px;font-weight:600">¥ 3,860,000.00　剩 12 天</div></div>
+    </div>
+    <div class="note">
+      <div class="t">为何</div>
+      <div>正文降到 12.5px、表头降到 10.5px，不是为了"变小"，而是<b>拉开层级</b>：现在正文、表格、按钮全都是 13px 左右，视觉上糊成一片。标题 700、卡片标题 600、正文 400 三档字重配合上表字号，一屏之内的主次关系就出来了。</div>
+    </div>
+  </section>
+
+  <!-- ============ 04 工作台（完整外壳） ============ -->
+  <section class="sec" id="shell">
+    <div class="sec-head">
+      <div class="sec-no">04</div>
+      <h2>工作台 · 完整外壳</h2>
+      <p>侧栏 226px + 顶栏 56px，内容区 8px 栅格</p>
+    </div>
+    <p class="lead">工作台是每天上班第一个页面，所以它要回答三个问题：<b>今天有多少事要处理、哪几件已经在烧、我负责的东西现在什么状态</b>。左边四张统计卡给总量，中间待办按业务类型分组并带序号，右侧窄栏放提醒窗口的分布和最近变更。</p>
+
+    <div class="browser">
+      <div class="browser-bar">
+        <i></i><i></i><i></i>
+        <div class="url">http://192.168.1.20:8080/　·　工作台 / 今日概览</div>
+      </div>
+      <div class="app h760">
+        <!-- 侧栏 -->
+        <aside class="side">
+          <div class="brand"><b>金方砖</b><span>综合业务管理平台</span></div>
+          <nav class="nav">
+            <div class="grp">业务模块</div>
+            <a class="on" href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              工作台
+            </a>
+            <a href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
+              合同管理 <span class="cnt">12</span>
+            </a>
+            <a href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+              时效文件 <span class="cnt hot">7</span>
+            </a>
+            <a href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg>
+              客户维护
+            </a>
+            <div class="grp">账户</div>
+            <a href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
+              修改密码
+            </a>
+            <div class="grp">管理</div>
+            <a href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg>
+              部门与权限
+            </a>
+            <a href="#">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg>
+              系统设置
+            </a>
+          </nav>
+          <div class="side-foot">内网专机 · 数据自持<br>V1.1 · 首期</div>
+        </aside>
+
+        <!-- 主区 -->
+        <div class="main">
+          <div class="topbar">
+            <div class="crumb"><span>工作台</span><i>/</i><b>今日概览</b></div>
+            <div class="search">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <span>搜索合同 / 客户 / 文件</span><kbd>Ctrl K</kbd>
+            </div>
+            <div class="icobtn">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 10-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10.5 21a2 2 0 003 0"/></svg>
+              <span class="dot"></span>
+            </div>
+            <div class="me">
+              <div class="avatar">马</div>
+              <div class="who"><b>马立亚</b><span>超级管理员</span></div>
+            </div>
+          </div>
+
+          <div class="content">
+            <div class="page-head">
+              <div>
+                <h1>今日概览</h1>
+                <div class="sub">2026 年 11 月 25 日 星期三 · 共 <b>19</b> 条事项进入提醒窗口</div>
+              </div>
+              <div class="act">
+                <a class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>登记合同</a>
+                <a class="btn pri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 16v3h16v-3"/><path d="M12 4v10M7.5 9.5L12 14l4.5-4.5"/></svg>导出月报</a>
+              </div>
+            </div>
+
+            <div class="stats">
+              <div class="stat">
+                <div class="top"><span class="lbl">在档合同</span>
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></span>
+                </div>
+                <div class="v num">268</div>
+                <div class="ft">本月新登记 <b class="up">+18</b></div>
+              </div>
+              <div class="stat v-warn">
+                <div class="top"><span class="lbl">30 天内合同待办</span>
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+                </div>
+                <div class="v num">12</div>
+                <div class="ft">其中已过期 <b class="dn">3</b></div>
+              </div>
+              <div class="stat v-ok">
+                <div class="top"><span class="lbl">时效文件有效</span>
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/></svg></span>
+                </div>
+                <div class="v num">156</div>
+                <div class="ft">紧急 <b class="dn">4</b> · 预警 <b>6</b></div>
+              </div>
+              <div class="stat v-gold">
+                <div class="top"><span class="lbl">客户档案</span>
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/></svg></span>
+                </div>
+                <div class="v num">84</div>
+                <div class="ft">数据盘占用 <b>214 MB</b></div>
+              </div>
+            </div>
+
+            <div class="cols">
+              <div class="card">
+                <div class="card-hd">
+                  <h3>待办卷宗</h3>
+                  <span class="hint">19 条 · 按到期日排序</span>
+                  <div class="r"><a class="btn sm ghost" href="#">全部标为已处理</a></div>
+                </div>
+                <div class="card-bd tight">
+                  <div class="todo-grp"><span>时效文件</span><span class="ln"></span><span>7</span></div>
+                  <div class="todo d">
+                    <div class="seq">01</div>
+                    <div class="bd"><b>危险化学品经营许可证</b><div class="mt">发证：邯郸市应急管理局 · 责任人 王海涛</div></div>
+                    <span class="pill danger">已过期</span>
+                    <span class="left d">-6 天</span>
+                  </div>
+                  <div class="todo d">
+                    <div class="seq">02</div>
+                    <div class="bd"><b>排污许可证（正本）</b><div class="mt">发证：邯郸市生态环境局 · 责任人 李静</div></div>
+                    <span class="pill danger">紧急</span>
+                    <span class="left d">剩 2 天</span>
+                  </div>
+                  <div class="todo w">
+                    <div class="seq">03</div>
+                    <div class="bd"><b>ISO 9001 质量管理体系认证</b><div class="mt">发证：中质协认证中心 · 责任人 马立亚</div></div>
+                    <span class="pill warn">预警</span>
+                    <span class="left w">剩 9 天</span>
+                  </div>
+                  <div class="todo">
+                    <div class="seq">04</div>
+                    <div class="bd"><b>压力容器定期检验报告</b><div class="mt">发证：河北省特检院 · 责任人 张岩</div></div>
+                    <span class="pill ok">正常</span>
+                    <span class="left">剩 26 天</span>
+                  </div>
+
+                  <div class="todo-grp"><span>合同</span><span class="ln"></span><span>12</span></div>
+                  <div class="todo d">
+                    <div class="seq">05</div>
+                    <div class="bd"><b>危险化学品运输服务协议</b><div class="mt">SH-2025-0361 · 河北安捷物流 · ¥ 486,000</div></div>
+                    <span class="pill danger">已到期</span>
+                    <span class="left d">-11 天</span>
+                  </div>
+                  <div class="todo w">
+                    <div class="seq">06</div>
+                    <div class="bd"><b>污水处理站运维外包合同</b><div class="mt">SH-2025-0298 · 邯郸碧水环保 · ¥ 1,240,000</div></div>
+                    <span class="pill warn">待续签</span>
+                    <span class="left w">剩 5 天</span>
+                  </div>
+                  <div class="todo" style="border-bottom:none">
+                    <div class="seq">07</div>
+                    <div class="bd"><b>2026 年度液碱（32%）采购框架协议</b><div class="mt">SH-2026-0003 · 冀中能源峰峰集团 · ¥ 3,860,000</div></div>
+                    <span class="pill info">临期</span>
+                    <span class="left o">剩 22 天</span>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:11px;border-top:1px solid var(--line-2);background:#FCFDFE;font-size:11.5px;color:var(--ink-3)">
+                    <a href="#" style="font-weight:600">查看全部 19 条待办</a>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-hd"><h3>提醒窗口分布</h3><span class="hint">设置值 10 / 3 天</span></div>
+                  <div class="card-bd">
+                    <div style="margin-bottom:14px">
+                      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>已过期</span><b class="num" style="color:var(--danger)">3</b></div>
+                      <div class="bar"><i class="danger" style="width:100%"></i></div>
+                    </div>
+                    <div style="margin-bottom:14px">
+                      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>3 天内</span><b class="num" style="color:var(--danger)">4</b></div>
+                      <div class="bar"><i class="danger" style="width:66%"></i></div>
+                    </div>
+                    <div style="margin-bottom:14px">
+                      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>10 天内</span><b class="num" style="color:var(--warn)">6</b></div>
+                      <div class="bar"><i class="warn" style="width:45%"></i></div>
+                    </div>
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin-bottom:6px"><span>30 天内</span><b class="num" style="color:var(--ink-2)">6</b></div>
+                      <div class="bar"><i style="width:30%"></i></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-hd"><h3>最近变更</h3></div>
+                  <div class="card-bd">
+                    <div class="tl">
+                      <div class="tl-i on"><b>SH-2026-0003 状态变更</b><span>待签署 → 履行中 · 马立亚 · 09:12</span></div>
+                      <div class="tl-i"><b>新增客户「河北美临多维粮油」</b><span>王海涛 · 昨天 16:40</span></div>
+                      <div class="tl-i"><b>上传扫描件 3 份</b><span>李静 · 昨天 11:05</span></div>
+                      <div class="tl-i"><b>权限矩阵调整：生产部</b><span>马立亚 · 11-23 15:22</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card" style="margin-top:14px">
+                  <div class="card-hd"><h3>本机运行状态</h3><span class="hint">数据自持</span></div>
+                  <div class="card-bd" style="padding-top:8px">
+                    <div style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:11.5px;color:var(--ink-3)">
+                      <i style="width:6px;height:6px;border-radius:50%;background:var(--ok);display:block"></i><span>数据库连通</span><b class="num" style="margin-left:auto;font-size:11px;font-weight:600;color:var(--ink-2)">shenhui.db 12.4 MB</b>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:11.5px;color:var(--ink-3);border-top:1px solid var(--line-2)">
+                      <i style="width:6px;height:6px;border-radius:50%;background:var(--ok);display:block"></i><span>昨日备份完成</span><b class="num" style="margin-left:auto;font-size:11px;font-weight:600;color:var(--ink-2)">02:00 · 218 MB</b>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption"><b>要点：</b>侧栏入口带未读计数（合同 12 / 时效 7，紧急用红底）；顶栏加全局搜索，一个输入框同时搜合同号、客户名和文件名称；待办行左侧 2px 色轨说明严重度，右侧"剩 N 天"再用一次色标，双重冗余保证不会漏看。</p>
+  </section>
+
+  <!-- ============ 05 合同台账 ============ -->
+  <section class="sec" id="contract">
+    <div class="sec-head">
+      <div class="sec-no">05</div>
+      <h2>合同台账 · 列表页</h2>
+      <p>筛选、排序、批量、分页全部在一屏内</p>
+    </div>
+    <p class="lead">现有列表有 10 列但信息平均分配，扫一眼找不到重点。新方案把<b>「合同名称 + 对方单位」合并成主列</b>（两行排版），把「剩 N 天」单独成列并染色，金额右对齐等宽。编号、类型这类可扫可不看的降到次级灰。筛选条从 4 列改成一行 5 格，按钮不再下沉一行。</p>
+
+    <div class="browser">
+      <div class="browser-bar"><i></i><i></i><i></i><div class="url">/contracts　·　合同管理 / 合同台账</div></div>
+      <div class="app hauto">
+        <div class="rail">
+          <div class="rl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+          <div class="rl on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg></div>
+          <div class="rl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div>
+          <div class="rl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/></svg></div>
+        </div>
+        <div class="main">
+          <div class="topbar">
+            <div class="crumb"><span>合同管理</span><i>/</i><b>合同台账</b></div>
+            <div class="search"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>搜索合同 / 客户 / 文件</span><kbd>Ctrl K</kbd></div>
+            <div class="me"><div class="avatar">马</div><div class="who"><b>马立亚</b><span>超级管理员</span></div></div>
+          </div>
+          <div class="content" style="background:var(--canvas)">
+            <div class="page-head">
+              <div>
+                <h1>合同台账</h1>
+                <div class="sub">共 <b>268</b> 份 · 在履行 <b>191</b> · 本月新增 <b>18</b></div>
+              </div>
+              <div class="act">
+                <a class="btn sm">统计看板</a>
+                <a class="btn sm">CSV 导入</a>
+                <a class="btn sm">导出 Excel</a>
+                <a class="btn pri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>登记合同</a>
+              </div>
+            </div>
+
+            <div class="filter">
+              <div class="fld"><label>关键词</label><input class="inp" placeholder="编号 / 名称 / 对方单位"></div>
+              <div class="fld"><label>状态</label><select class="sel"><option>全部状态</option><option>待签署</option><option selected>履行中</option></select></div>
+              <div class="fld"><label>责任人</label><select class="sel"><option>全部</option><option>王海涛</option><option>李静</option></select></div>
+              <div class="fld"><label>到期日区间</label><input class="inp" placeholder="2026-01-01 至 2026-12-31"></div>
+              <div style="display:flex;gap:6px">
+                <a class="btn pri">筛选</a>
+                <a class="btn">重置</a>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="tbl-wrap">
+                <table class="tbl ct">
+                  <thead>
+                    <tr>
+                      <th class="ck"><span class="ckb"></span></th>
+                      <th style="width:104px">编号 ↕</th>
+                      <th>合同名称 / 对方单位 ↕</th>
+                      <th style="width:96px">类型</th>
+                      <th class="r" style="width:118px">金额（元）↕</th>
+                      <th style="width:104px">到期日 ↕</th>
+                      <th style="width:84px">剩余</th>
+                      <th style="width:88px">状态</th>
+                      <th style="width:78px">责任人</th>
+                      <th style="width:74px">扫描件</th>
+                      <th style="width:112px"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="row-d">
+                      <td class="ck"><span class="ckb"></span></td>
+                      <td class="mono">SH-2025-0361</td>
+                      <td><span class="name">危险化学品运输服务协议</span><span class="sub">河北安捷物流有限公司</span></td>
+                      <td>运输服务</td>
+                      <td class="r num">486,000</td>
+                      <td class="mono">2025-12-14</td>
+                      <td><span class="pill danger">-11 天</span></td>
+                      <td><span class="pill danger">已到期</span></td>
+                      <td>王海涛</td>
+                      <td><span class="pill plain nodot">3 份</span></td>
+                      <td><a class="btn tx sm" href="#">详情</a><a class="btn tx sm" href="#">续签</a></td>
+                    </tr>
+                    <tr class="row-w">
+                      <td class="ck"><span class="ckb"></span></td>
+                      <td class="mono">SH-2025-0298</td>
+                      <td><span class="name">污水处理站运维外包合同</span><span class="sub">邯郸碧水环保工程有限公司</span></td>
+                      <td>服务外包</td>
+                      <td class="r num">1,240,000</td>
+                      <td class="mono">2025-11-30</td>
+                      <td><span class="pill warn">5 天</span></td>
+                      <td><span class="pill warn">待续签</span></td>
+                      <td>李静</td>
+                      <td><span class="pill plain nodot">1 份</span></td>
+                      <td><a class="btn tx sm" href="#">详情</a><a class="btn tx sm" href="#">续签</a></td>
+                    </tr>
+                    <tr class="row-w">
+                      <td class="ck"><span class="ckb on"></span></td>
+                      <td class="mono">SH-2026-0003</td>
+                      <td><span class="name">2026 年度液碱（32%）采购框架协议</span><span class="sub">冀中能源峰峰集团有限公司</span></td>
+                      <td>采购</td>
+                      <td class="r num">3,860,000</td>
+                      <td class="mono">2026-12-31</td>
+                      <td><span class="pill gold">22 天</span></td>
+                      <td><span class="pill info">临期</span></td>
+                      <td>马立亚</td>
+                      <td><span class="pill plain nodot">5 份</span></td>
+                      <td><a class="btn tx sm" href="#">详情</a></td>
+                    </tr>
+                    <tr>
+                      <td class="ck"><span class="ckb"></span></td>
+                      <td class="mono">SH-2026-0011</td>
+                      <td><span class="name">建设工程质量检测技术服务合同</span><span class="sub">邯郸市建设工程质量检测中心</span></td>
+                      <td>技术服务</td>
+                      <td class="r num">268,000</td>
+                      <td class="mono">2027-06-30</td>
+                      <td><span class="pill ok">217 天</span></td>
+                      <td><span class="pill ok">履行中</span></td>
+                      <td>张岩</td>
+                      <td><span class="pill plain nodot">2 份</span></td>
+                      <td><a class="btn tx sm" href="#">详情</a></td>
+                    </tr>
+                    <tr>
+                      <td class="ck"><span class="ckb"></span></td>
+                      <td class="mono">SH-2026-0014</td>
+                      <td><span class="name">厂区消防设施维保服务合同</span><span class="sub">河北安泰消防工程有限公司</span></td>
+                      <td>维保</td>
+                      <td class="r num">156,000</td>
+                      <td class="mono">2027-03-15</td>
+                      <td><span class="pill ok">110 天</span></td>
+                      <td><span class="pill ok">履行中</span></td>
+                      <td>王海涛</td>
+                      <td><span style="color:#B8C3D2">—</span></td>
+                      <td><a class="btn tx sm" href="#">详情</a></td>
+                    </tr>
+                    <tr>
+                      <td class="ck"><span class="ckb"></span></td>
+                      <td class="mono">SH-2026-0019</td>
+                      <td><span class="name">工业盐年度供货合同</span><span class="sub">河北盐业集团邯郸分公司</span></td>
+                      <td>采购</td>
+                      <td class="r num">890,000</td>
+                      <td class="mono">2027-01-20</td>
+                      <td><span class="pill ok">56 天</span></td>
+                      <td><span class="pill">待签署</span></td>
+                      <td>马立亚</td>
+                      <td><span style="color:#B8C3D2">—</span></td>
+                      <td><a class="btn tx sm" href="#">详情</a></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="tbl-ft">
+                <div class="sel-info">已选 <b>1</b> 项　·　<a href="#" style="color:var(--info)">批量导出</a>　<a href="#" style="color:var(--info)">批量变更责任人</a></div>
+                <div class="pager">
+                  <a href="#">‹</a><a class="on" href="#">1</a><a href="#">2</a><a href="#">3</a><span>…</span><a href="#">27</a><a href="#">›</a>
+                  <span>每页 10 条</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption"><b>要点：</b>续签是合同里最高频的动作，所以直接提到行尾，不用进详情；"剩余天数"用色块而不是纯文字，扫视时能形成一条竖直的红色警戒线。</p>
+  </section>
+
+  <!-- ============ 06 合同详情 ============ -->
+  <section class="sec" id="detail">
+    <div class="sec-head">
+      <div class="sec-no">06</div>
+      <h2>合同详情 · 状态流转</h2>
+      <p>把流程做成可见的进度，而不是几个按钮</p>
+    </div>
+    <p class="lead">原详情页用一排「转为XX」按钮表达状态流转，用户看不出当前处在哪一步、下一步意味着什么。改成横向步骤条后，<b>已走过的打勾、当前的高亮、可跳转的用按钮</b>，同时把到期进度做成一条时间条，距离到期还剩多少一目了然。</p>
+
+    <div class="browser">
+      <div class="browser-bar"><i></i><i></i><i></i><div class="url">/contracts/128　·　合同管理 / 合同详情</div></div>
+      <div class="app hauto">
+        <div class="rail">
+          <div class="rl on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></div>
+        </div>
+        <div class="main">
+          <div class="topbar">
+            <div class="crumb"><span>合同管理</span><i>/</i><span>合同台账</span><i>/</i><b>详情</b></div>
+            <div class="me"><div class="avatar">马</div><div class="who"><b>马立亚</b><span>超级管理员</span></div></div>
+          </div>
+          <div class="content">
+            <div class="dhead">
+              <div>
+                <h1>2026 年度液碱（32%）采购框架协议</h1>
+                <div class="meta">
+                  <span class="mono" style="font-family:var(--fm)">SH-2026-0003</span><span class="sep"></span>
+                  <span>冀中能源峰峰集团有限公司</span><span class="sep"></span>
+                  <span>¥ 3,860,000.00</span><span class="sep"></span>
+                  <span>责任人 马立亚</span>
+                </div>
+              </div>
+              <div class="act">
+                <span class="pill info">临期 · 剩 22 天</span>
+                <a class="btn sm">编辑</a>
+                <a class="btn sm pri">发起续签</a>
+              </div>
+            </div>
+
+            <div class="cols">
+              <div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-hd"><h3>状态流转</h3><span class="hint">当前：履行中</span></div>
+                  <div class="card-bd">
+                    <div class="steps">
+                      <div class="step done"><span class="b">✓</span>待签署</div>
+                      <div class="ln done"></div>
+                      <div class="step now"><span class="b">2</span>履行中</div>
+                      <div class="ln"></div>
+                      <div class="step"><span class="b">3</span>已归档</div>
+                      <div class="ln"></div>
+                      <div class="step"><span class="b">×</span>已终止</div>
+                    </div>
+                    <div style="display:flex;gap:8px;margin-top:18px;padding-top:14px;border-top:1px solid var(--line-2)">
+                      <a class="btn sm gold">转为已归档</a>
+                      <a class="btn sm">转为已终止</a>
+                      <a class="btn tx sm" style="color:var(--danger);margin-left:auto">作废本合同</a>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-hd"><h3>卷宗信息</h3><div class="r"><a class="btn tx sm">编辑</a></div></div>
+                  <div class="card-bd">
+                    <dl class="dl">
+                      <dt>合同类型</dt><dd>采购框架</dd>
+                      <dt>签订日期</dt><dd class="num">2026-01-05</dd>
+                      <dt>生效日期</dt><dd class="num">2026-01-10</dd>
+                      <dt>到期日期</dt><dd class="num">2026-12-31</dd>
+                      <dt>归属部门</dt><dd>供销部</dd>
+                      <dt>业务地区</dt><dd>邯郸</dd>
+                      <dt>关联客户</dt><dd><a href="#" style="color:var(--info);font-weight:600">冀中能源峰峰集团有限公司</a></dd>
+                      <dt>扫描件</dt><dd>5 份</dd>
+                      <dt>备注</dt><dd class="full" style="color:var(--ink-3);font-weight:400">年度框架协议，按月度订单执行；单价随液碱出厂价联动，需每季度复核一次。</dd>
+                    </dl>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-hd"><h3>到期进度</h3><span class="hint">共 355 天</span></div>
+                  <div class="card-bd">
+                    <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:10px">
+                      <span class="num" style="font-size:26px;font-weight:600;letter-spacing:-.5px">22</span>
+                      <span style="font-size:12px;color:var(--ink-4)">天后到期</span>
+                      <span class="pill gold" style="margin-left:auto">临期</span>
+                    </div>
+                    <div class="bar"><i class="gold" style="width:93.8%"></i></div>
+                    <div class="legend"><span>2026-01-10 生效</span><span>2026-12-31 到期</span></div>
+                    <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line-2);font-size:11.5px;color:var(--ink-3);line-height:1.8">
+                      已在 10 天窗口发送提醒 <b style="color:var(--ink-2)">2</b> 次，收件人 马立亚。
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-hd"><h3>扫描件 / 附件</h3><div class="r"><a class="btn sm ghost">上传</a></div></div>
+                  <div class="card-bd" style="padding-top:6px">
+                    <div class="file">
+                      <div class="fi">PDF</div>
+                      <div class="fn"><b>液碱采购框架协议-签字盖章版.pdf</b><span>2.4 MB · 2026-01-08</span></div>
+                      <div class="fa"><a class="btn tx sm">预览</a></div>
+                    </div>
+                    <div class="file">
+                      <div class="fi">PDF</div>
+                      <div class="fn"><b>补充协议（单价联动）.pdf</b><span>860 KB · 2026-04-12</span></div>
+                      <div class="fa"><a class="btn tx sm">预览</a></div>
+                    </div>
+                    <div class="file">
+                      <div class="fi">IMG</div>
+                      <div class="fn"><b>对方资质证明材料.jpg</b><span>1.1 MB · 2026-01-08</span></div>
+                      <div class="fa"><a class="btn tx sm">预览</a></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-hd"><h3>状态流水</h3></div>
+                  <div class="card-bd">
+                    <div class="tl">
+                      <div class="tl-i on"><b>待签署 → 履行中</b><span>马立亚 · 01-10 09:20</span></div>
+                      <div class="tl-i"><b>创建合同</b><span>马立亚 · 01-05 14:02</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption"><b>要点：</b>到期进度条用「已消耗比例」而不是「剩余比例」，视觉上快速逼近右端天然制造紧迫感；铜金色只留给"临期"这一档，避免全页红色失去重点。</p>
+  </section>
+
+  <!-- ============ 07 时效文件 ============ -->
+  <section class="sec" id="expiry">
+    <div class="sec-head">
+      <div class="sec-no">07</div>
+      <h2>时效文件 · 预警台账</h2>
+      <p>这是全系统最需要"扫一眼就懂"的页面</p>
+    </div>
+    <p class="lead">时效模块的价值全在预警分级。原页面用徽章文字表达等级，但在 9 列表格里并不显眼。新方案在列表上方放一条<b>四级刻度尺（带数量）</b>作为筛选入口，表格内用"剩余天数 + 细进度条"双表达，颜色与刻度尺严格对应。</p>
+
+    <div class="browser">
+      <div class="browser-bar"><i></i><i></i><i></i><div class="url">/expiry　·　时效档案 / 时效文件</div></div>
+      <div class="app hauto">
+        <div class="rail">
+          <div class="rl on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></div>
+        </div>
+        <div class="main">
+          <div class="topbar">
+            <div class="crumb"><span>时效档案</span><i>/</i><b>时效文件</b></div>
+            <div class="me"><div class="avatar">马</div><div class="who"><b>马立亚</b><span>超级管理员</span></div></div>
+          </div>
+          <div class="content">
+            <div class="page-head">
+              <div><h1>时效文件</h1><div class="sub">证书、检定、验收、规程等有效期文件 · 共 <b>156</b> 份</div></div>
+              <div class="act"><a class="btn sm">导出</a><a class="btn pri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>登记文件</a></div>
+            </div>
+
+            <!-- 四级刻度尺 -->
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px">
+              <div class="stat" style="padding:13px 16px;border-left:3px solid var(--danger)">
+                <div class="lbl" style="font-size:11.5px">已过期 / 紧急</div>
+                <div class="v num" style="font-size:23px;margin-top:4px">7</div>
+                <div class="ft" style="margin-top:6px;padding-top:6px">需立即处理</div>
+              </div>
+              <div class="stat" style="padding:13px 16px;border-left:3px solid var(--warn)">
+                <div class="lbl" style="font-size:11.5px">预警（≤ 10 天）</div>
+                <div class="v num" style="font-size:23px;margin-top:4px">9</div>
+                <div class="ft" style="margin-top:6px;padding-top:6px">已发提醒</div>
+              </div>
+              <div class="stat" style="padding:13px 16px;border-left:3px solid var(--gold-2)">
+                <div class="lbl" style="font-size:11.5px">临期（≤ 30 天）</div>
+                <div class="v num" style="font-size:23px;margin-top:4px">14</div>
+                <div class="ft" style="margin-top:6px;padding-top:6px">安排换证</div>
+              </div>
+              <div class="stat" style="padding:13px 16px;border-left:3px solid var(--ok)">
+                <div class="lbl" style="font-size:11.5px">正常 / 长期</div>
+                <div class="v num" style="font-size:23px;margin-top:4px">126</div>
+                <div class="ft" style="margin-top:6px;padding-top:6px">另有 12 份已作废</div>
+              </div>
+            </div>
+
+            <div class="filter" style="grid-template-columns:1.6fr 1fr 1fr auto">
+              <div class="fld"><label>关键词</label><input class="inp" placeholder="文件名称"></div>
+              <div class="fld"><label>类别</label><select class="sel"><option>全部类别</option><option>经营许可证</option><option>检定证书</option></select></div>
+              <div class="fld"><label>预警级别</label><select class="sel"><option>全部级别</option><option>已过期</option><option>紧急</option></select></div>
+              <div style="display:flex;gap:6px"><a class="btn pri">筛选</a><a class="btn">重置</a></div>
+            </div>
+
+            <div class="card">
+              <div class="tbl-wrap">
+                <table class="tbl">
+                  <thead><tr>
+                    <th>文件名称 / 发证机构</th><th style="width:104px">类别</th><th style="width:100px">发证日</th><th style="width:100px">有效期至</th><th style="width:168px">剩余</th><th style="width:84px">责任人</th><th style="width:80px">状态</th><th style="width:70px">附件</th><th style="width:76px"></th>
+                  </tr></thead>
+                  <tbody>
+                    <tr class="row-d">
+                      <td><span class="name">危险化学品经营许可证</span><span class="sub">邯郸市应急管理局</span></td>
+                      <td>经营许可</td>
+                      <td class="mono">2023-11-19</td>
+                      <td class="mono">2026-11-19</td>
+                      <td>
+                        <div style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:11.5px;font-weight:600;color:var(--danger);width:42px">-6 天</span><div class="bar" style="flex:1"><i class="danger" style="width:100%"></i></div></div>
+                      </td>
+                      <td>王海涛</td>
+                      <td><span class="pill danger">已过期</span></td>
+                      <td><span class="pill plain nodot">1</span></td>
+                      <td><a class="btn tx sm">详情</a></td>
+                    </tr>
+                    <tr class="row-d">
+                      <td><span class="name">排污许可证（正本）</span><span class="sub">邯郸市生态环境局</span></td>
+                      <td>排污许可</td>
+                      <td class="mono">2021-11-27</td>
+                      <td class="mono">2026-11-27</td>
+                      <td><div style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:11.5px;font-weight:600;color:var(--danger);width:42px">2 天</span><div class="bar" style="flex:1"><i class="danger" style="width:96%"></i></div></div></td>
+                      <td>李静</td>
+                      <td><span class="pill danger">紧急</span></td>
+                      <td><span class="pill plain nodot">2</span></td>
+                      <td><a class="btn tx sm">详情</a></td>
+                    </tr>
+                    <tr class="row-w">
+                      <td><span class="name">安全生产许可证</span><span class="sub">河北省应急管理厅</span></td>
+                      <td>安全许可</td>
+                      <td class="mono">2023-12-05</td>
+                      <td class="mono">2026-12-05</td>
+                      <td><div style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:11.5px;font-weight:600;color:var(--warn);width:42px">10 天</span><div class="bar" style="flex:1"><i class="warn" style="width:88%"></i></div></div></td>
+                      <td>王海涛</td>
+                      <td><span class="pill warn">预警</span></td>
+                      <td><span class="pill plain nodot">1</span></td>
+                      <td><a class="btn tx sm">详情</a></td>
+                    </tr>
+                    <tr class="row-w">
+                      <td><span class="name">ISO 9001 质量管理体系认证</span><span class="sub">中质协质量保证中心</span></td>
+                      <td>体系认证</td>
+                      <td class="mono">2023-12-04</td>
+                      <td class="mono">2026-12-04</td>
+                      <td><div style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:11.5px;font-weight:600;color:var(--warn);width:42px">9 天</span><div class="bar" style="flex:1"><i class="warn" style="width:89%"></i></div></div></td>
+                      <td>马立亚</td>
+                      <td><span class="pill warn">预警</span></td>
+                      <td><span class="pill plain nodot">3</span></td>
+                      <td><a class="btn tx sm">详情</a></td>
+                    </tr>
+                    <tr>
+                      <td><span class="name">压力容器定期检验报告</span><span class="sub">河北省特种设备检验研究院</span></td>
+                      <td>检定证书</td>
+                      <td class="mono">2026-06-21</td>
+                      <td class="mono">2026-12-21</td>
+                      <td><div style="display:flex;align-items:center;gap:8px"><span class="num" style="font-size:11.5px;font-weight:600;color:var(--gold);width:42px">26 天</span><div class="bar" style="flex:1"><i class="gold" style="width:74%"></i></div></div></td>
+                      <td>张岩</td>
+                      <td><span class="pill gold">临期</span></td>
+                      <td><span class="pill plain nodot">1</span></td>
+                      <td><a class="btn tx sm">详情</a></td>
+                    </tr>
+                    <tr>
+                      <td><span class="name">特种设备使用登记证</span><span class="sub">邯郸市市场监督管理局</span></td>
+                      <td>使用登记</td>
+                      <td class="mono">2024-03-08</td>
+                      <td class="mono">长期</td>
+                      <td><span style="font-size:11.5px;color:var(--ink-4)">长期有效</span></td>
+                      <td>张岩</td>
+                      <td><span class="pill ok">正常</span></td>
+                      <td><span class="pill plain nodot">1</span></td>
+                      <td><a class="btn tx sm">详情</a></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="tbl-ft">
+                <div class="sel-info">每页 10 条 · 共 156 条</div>
+                <div class="pager"><a href="#">‹</a><a class="on" href="#">1</a><a href="#">2</a><a href="#">3</a><span>…</span><a href="#">16</a><a href="#">›</a></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="caption"><b>要点：</b>"剩余"列改成「天数 + 进度条」，进度条长度用"已消耗有效期比例"，越接近满格越危险——即使不看数字也能判断。刻度尺四张卡同时是筛选入口。</p>
+  </section>
+
+  <!-- ============ 08 客户档案 ============ -->
+  <section class="sec" id="customer">
+    <div class="sec-head">
+      <div class="sec-no">08</div>
+      <h2>客户档案 · 详情</h2>
+      <p>一个客户 = 档案 + 联系人 + 跟进 + 合同</p>
+    </div>
+    <p class="lead">原详情页把联系人、跟进、附件、合同四块内容堆成两列卡片，找起来累。新方案在顶部做一张<b>档案卡</b>（名称、编号、类型、等级、责任人、状态），下面用分段器切换「概览 / 联系人 / 跟进 / 合同 / 附件」，右侧固定一条跟进时间轴。</p>
+
+    <div class="browser">
+      <div class="browser-bar"><i></i><i></i><i></i><div class="url">/customers/36　·　客户维护 / 客户详情</div></div>
+      <div class="app hauto">
+        <div class="rail">
+          <div class="rl on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/></svg></div>
+        </div>
+        <div class="main">
+          <div class="topbar">
+            <div class="crumb"><span>客户维护</span><i>/</i><span>客户列表</span><i>/</i><b>详情</b></div>
+            <div class="me"><div class="avatar">马</div><div class="who"><b>马立亚</b><span>超级管理员</span></div></div>
+          </div>
+          <div class="content">
+            <div class="profile">
+              <div class="av">冀</div>
+              <div>
+                <h1>冀中能源峰峰集团有限公司</h1>
+                <div class="m">
+                  <span class="mono" style="font-family:var(--fm)">KH-2021-0036</span><span class="sep" style="width:1px;height:10px;background:var(--line)"></span>
+                  <span>国有企业</span><span class="sep" style="width:1px;height:10px;background:var(--line)"></span>
+                  <span>煤化工</span><span class="sep" style="width:1px;height:10px;background:var(--line)"></span>
+                  <span>邯郸 · 峰峰矿区</span><span class="sep" style="width:1px;height:10px;background:var(--line)"></span>
+                  <span>责任人 马立亚</span>
+                </div>
+              </div>
+              <div class="tags">
+                <span class="pill gold">A 级客户</span>
+                <span class="pill ok">合作中</span>
+                <a class="btn sm">编辑档案</a>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+              <div class="seg">
+                <a class="on" href="#">概览</a><a href="#">联系人 3</a><a href="#">跟进 12</a><a href="#">合同 4</a><a href="#">附件 2</a>
+              </div>
+              <span style="font-size:11.5px;color:var(--ink-4);margin-left:auto">最近跟进 11-18 · 下次跟进 12-02</span>
+            </div>
+
+            <div class="cols">
+              <div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-hd"><h3>工商与联系信息</h3></div>
+                  <div class="card-bd">
+                    <dl class="dl">
+                      <dt>信用代码</dt><dd class="mono" style="font-family:var(--fm);font-size:11.5px">91130406MA0DXXXX7K</dd>
+                      <dt>客户等级</dt><dd>A 级（战略）</dd>
+                      <dt>客户类型</dt><dd>国有企业</dd>
+                      <dt>所属行业</dt><dd>煤化工</dd>
+                      <dt>注册地址</dt><dd class="full" style="font-weight:400;color:var(--ink-2)">河北省邯郸市峰峰矿区峰峰镇电厂街 1 号</dd>
+                      <dt>备注</dt><dd class="full" style="font-weight:400;color:var(--ink-3)">年度框架客户，液碱月均需求约 400 吨；结算周期 60 天。</dd>
+                    </dl>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-hd"><h3>联系人</h3><div class="r"><a class="btn sm ghost">+ 添加</a></div></div>
+                  <div class="tbl-wrap">
+                    <table class="tbl">
+                      <thead><tr><th>姓名</th><th>职务</th><th>电话</th><th>邮箱</th><th style="width:78px">主联系人</th><th style="width:56px"></th></tr></thead>
+                      <tbody>
+                        <tr><td><b style="color:var(--ink)">刘建军</b></td><td>采购部经理</td><td class="mono">138 3200 4512</td><td class="mono">liujj@jzny.com</td><td><span class="pill gold">主</span></td><td><a class="btn tx sm">编辑</a></td></tr>
+                        <tr><td><b style="color:var(--ink)">张丽</b></td><td>采购主管</td><td class="mono">139 3100 8877</td><td class="mono">zhangl@jzny.com</td><td><span style="color:#B8C3D2">—</span></td><td><a class="btn tx sm">编辑</a></td></tr>
+                        <tr><td><b style="color:var(--ink)">王强</b></td><td>仓储科科长</td><td class="mono">137 0310 2266</td><td class="mono">—</td><td><span style="color:#B8C3D2">—</span></td><td><a class="btn tx sm">编辑</a></td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div class="card" style="margin-bottom:14px">
+                  <div class="card-hd"><h3>跟进时间轴</h3><div class="r"><a class="btn sm ghost">+ 记录</a></div></div>
+                  <div class="card-bd">
+                    <div class="tl">
+                      <div class="tl-i on"><b>电话 · 确认 12 月订单量</b><span>11-18 · 马立亚</span>
+                        <div style="font-size:11.5px;color:var(--ink-3);margin-top:4px;line-height:1.7">对方确认 12 月液碱需求 420 吨，希望单价维持不变。</div>
+                      </div>
+                      <div class="tl-i"><b>走访 · 年度合同续签沟通</b><span>11-06 · 马立亚</span>
+                        <div style="font-size:11.5px;color:var(--ink-3);margin-top:4px;line-height:1.7">提出 2026 年框架续签，对方要求增加质检报告频次。</div>
+                      </div>
+                      <div class="tl-i"><b>邮件 · 寄送对账单</b><span>10-28 · 李静</span></div>
+                    </div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-hd"><h3>关联合同</h3><span class="hint">4 份</span></div>
+                  <div class="card-bd" style="padding-top:8px">
+                    <div style="padding:8px 0;border-bottom:1px solid var(--line-2)">
+                      <div style="display:flex;gap:8px;align-items:center"><b style="font-size:12px;font-weight:600">2026 年度液碱采购框架协议</b><span class="pill info" style="margin-left:auto">临期</span></div>
+                      <div style="font-size:11px;color:var(--ink-4);margin-top:2px">SH-2026-0003 · ¥ 3,860,000 · 2026-12-31 到期</div>
+                    </div>
+                    <div style="padding:8px 0;border-bottom:1px solid var(--line-2)">
+                      <div style="display:flex;gap:8px;align-items:center"><b style="font-size:12px;font-weight:600">工业盐年度供货合同</b><span class="pill ok" style="margin-left:auto">履行中</span></div>
+                      <div style="font-size:11px;color:var(--ink-4);margin-top:2px">SH-2025-0102 · ¥ 620,000 · 2026-06-30 到期</div>
+                    </div>
+                    <div style="padding:8px 0">
+                      <div style="display:flex;gap:8px;align-items:center"><b style="font-size:12px;font-weight:600">危化品运输补充协议</b><span class="pill" style="margin-left:auto">已归档</span></div>
+                      <div style="font-size:11px;color:var(--ink-4);margin-top:2px">SH-2024-0088 · ¥ 120,000</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 09 权限矩阵 ============ -->
+  <section class="sec" id="perm">
+    <div class="sec-head">
+      <div class="sec-no">09</div>
+      <h2>部门与权限 · 矩阵</h2>
+      <p>5 个部门 × 5 个模块 × 2 个动作 = 50 个格子，必须能一眼扫</p>
+    </div>
+    <p class="lead">现在矩阵用原生复选框，50 个方格视觉噪音很大。改用<b>紧凑开关（switch）</b>并加深表头分组色块、行悬停高亮整行，配合顶部「全选本模块 / 复制上一部门」这类快捷动作，可以让配置从"逐格点"变成"批量设"。</p>
+
+    <div class="browser">
+      <div class="browser-bar"><i></i><i></i><i></i><div class="url">/admin　·　管理 / 部门与权限</div></div>
+      <div class="app hauto">
+        <div class="rail">
+          <div class="rl on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/></svg></div>
+        </div>
+        <div class="main">
+          <div class="topbar">
+            <div class="crumb"><span>管理</span><i>/</i><b>部门与权限</b></div>
+            <div class="me"><div class="avatar">马</div><div class="who"><b>马立亚</b><span>超级管理员</span></div></div>
+          </div>
+          <div class="content">
+            <div class="page-head">
+              <div><h1>部门与权限</h1><div class="sub">权限按部门授予，部门内所有人继承 · 超级管理员不受矩阵限制</div></div>
+              <div class="act"><a class="btn sm">账号清单</a><a class="btn pri">保存权限</a></div>
+            </div>
+
+            <div class="banner gold" style="margin-bottom:14px">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+              <div>「查看」控制菜单与详情页可见性，「编辑」控制新增、修改、删除与导入导出。<b>新增或删除部门时，本矩阵会自动同步一行</b>，无需手工补录。</div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <h3>权限矩阵</h3><span class="hint">部门 × 模块 × 动作</span>
+                <div class="r"><a class="btn sm ghost">复制上一部门</a><a class="btn sm ghost">全部收起</a></div>
+              </div>
+              <div class="tbl-wrap" style="overflow-x:auto">
+                <table class="mx">
+                  <thead>
+                    <tr>
+                      <th class="first" rowspan="2" style="width:150px;vertical-align:bottom;padding-bottom:9px">部门</th>
+                      <th class="grp" colspan="2">合同管理</th>
+                      <th class="grp" colspan="2">时效文件</th>
+                      <th class="grp" colspan="2">客户维护</th>
+                      <th class="grp" colspan="2">部门与账号</th>
+                      <th class="grp" colspan="2">系统设置</th>
+                    </tr>
+                    <tr>
+                      <th class="grp">查看</th><th>编辑</th>
+                      <th class="grp">查看</th><th>编辑</th>
+                      <th class="grp">查看</th><th>编辑</th>
+                      <th class="grp">查看</th><th>编辑</th>
+                      <th class="grp">查看</th><th>编辑</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="name">供销部<span>8 个账号</span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                    </tr>
+                    <tr style="background:#FAFBFE">
+                      <td class="name">生产部<span>12 个账号 · 部门管理员</span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                    </tr>
+                    <tr>
+                      <td class="name">安环部<span>5 个账号</span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                    </tr>
+                    <tr>
+                      <td class="name">财务部<span>4 个账号</span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                    </tr>
+                    <tr>
+                      <td class="name">综合办公室<span>3 个账号</span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2 on"></span></td>
+                      <td class="grp"><span class="sw2 on"></span></td><td><span class="sw2"></span></td>
+                      <td class="grp"><span class="sw2"></span></td><td><span class="sw2"></span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="tbl-ft">
+                <div class="sel-info">已开启 <b>17</b> / 50 项　·　最后修改 马立亚 11-23 15:22</div>
+                <div class="pager"><a class="btn sm">恢复上次保存</a></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      <div class="t">取舍</div>
+      <div>开关比复选框更"像设置项"、点击热区也更大（整个 32×18 都可点），但代价是<b>不容易表达"部分选中"</b>。如果后续要加"模块级全选"，建议在表头加一行小号复选框，而不是把开关换回复选框。</div>
+    </div>
+  </section>
+
+  <!-- ============ 10 登录 ============ -->
+  <section class="sec" id="login">
+    <div class="sec-head">
+      <div class="sec-no">10</div>
+      <h2>登录页</h2>
+      <p>内网系统，克制但要有辨识度</p>
+    </div>
+    <div class="browser">
+      <div class="browser-bar"><i></i><i></i><i></i><div class="url">http://192.168.1.20:8080/login</div></div>
+      <div class="login">
+        <div class="l">
+          <div class="lg"><div class="seal">申</div><div style="font-size:12px;letter-spacing:3px;color:rgba(255,255,255,.85)">金方砖</div></div>
+          <h1>综合业务<br>管理平台</h1>
+          <div class="sb">S H E N H U I　·　I N T R A N E T</div>
+          <ul>
+            <li>合同台账与到期续签提醒</li>
+            <li>资质证照分级预警</li>
+            <li>客户档案与跟进留痕</li>
+            <li>数据本地留存，不接公网</li>
+          </ul>
+        </div>
+        <div class="r">
+          <h2>账号登录</h2>
+          <p>请使用工号登录，首次登录后请立即修改初始密码</p>
+          <div class="fld"><label style="font-size:10.5px;font-weight:600;color:var(--ink-4);letter-spacing:.06em">工号</label><input class="inp" placeholder="请输入工号" value="maxiaoya"></div>
+          <div class="fld"><label style="font-size:10.5px;font-weight:600;color:var(--ink-4);letter-spacing:.06em">密码</label><input class="inp" type="password" placeholder="请输入密码" value="········"></div>
+          <a class="btn pri" style="width:100%;height:40px;margin-top:6px">登 录</a>
+          <div class="tip"><span>忘记密码请联系本部门管理员</span><span>V1.1</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 11 组件 ============ -->
+  <section class="sec" id="kit">
+    <div class="sec-head">
+      <div class="sec-no">11</div>
+      <h2>基础组件</h2>
+      <p>落地时统一这几个，页面就不会走形</p>
+    </div>
+    <div class="cgrid">
+      <div class="cbox">
+        <div class="ch">按钮 · 4 级</div>
+        <div class="row">
+          <a class="btn pri">主要操作</a>
+          <a class="btn">次要操作</a>
+          <a class="btn gold">强调 / 流转</a>
+          <a class="btn ghost">幽灵</a>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <a class="btn sm">小按钮</a>
+          <a class="btn sm ghost">小幽灵</a>
+          <a class="btn tx sm">文字操作</a>
+          <a class="btn sm" style="color:var(--danger)">危险</a>
+        </div>
+      </div>
+
+      <div class="cbox">
+        <div class="ch">输入 · 四种状态</div>
+        <div class="stack">
+          <input class="inp" placeholder="默认状态">
+          <input class="inp" value="聚焦状态（铜金焦点环）" style="border-color:var(--gold);box-shadow:0 0 0 3px rgba(176,134,60,.13)">
+          <input class="inp err" value="错误：到期日早于签订日">
+          <input class="inp" value="禁用状态" disabled style="background:#F7F9FC;color:#B3BECD">
+        </div>
+      </div>
+
+      <div class="cbox">
+        <div class="ch">状态胶囊</div>
+        <div class="row">
+          <span class="pill ok">正常</span>
+          <span class="pill gold">临期</span>
+          <span class="pill warn">预警</span>
+          <span class="pill danger">紧急</span>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <span class="pill info">待签署</span>
+          <span class="pill">已归档</span>
+          <span class="pill plain nodot">3 份附件</span>
+          <span class="pill danger">已过期 6 天</span>
+        </div>
+      </div>
+
+      <div class="cbox">
+        <div class="ch">提示条</div>
+        <div class="stack">
+          <div class="banner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg><div>邮件提醒已开启，每日 09:00 发送。</div></div>
+          <div class="banner gold"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 8v5M12 16.5h.01"/><path d="M10.3 3.9L2.6 17a2 2 0 001.7 3h15.4a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg><div>该合同将在 5 天后到期，建议发起续签。</div></div>
+        </div>
+      </div>
+
+      <div class="cbox">
+        <div class="ch">空状态</div>
+        <div class="empty" style="padding:18px 0 10px">
+          <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></div>
+          <div>没有符合条件的合同</div>
+          <div style="margin-top:10px"><a class="btn sm">清除筛选条件</a></div>
+        </div>
+      </div>
+
+      <div class="cbox">
+        <div class="ch">分页 / 分段器</div>
+        <div class="pager" style="margin:0 0 12px">
+          <a href="#">‹</a><a class="on" href="#">1</a><a href="#">2</a><a href="#">3</a><span>…</span><a href="#">27</a><a href="#">›</a>
+        </div>
+        <div class="seg"><a class="on" href="#">全部</a><a href="#">我负责的</a><a href="#">本月新增</a></div>
+      </div>
+    </div>
+
+    <div class="note" style="margin-top:20px">
+      <div class="t">落地</div>
+      <div>这套样式只需要把 <b>theme.css 整体替换</b>为同一套变量与类名（<code>.card / .btn / .badge / .stat / table</code> 名称保持不变），模板结构基本不用动就能换皮；真正需要小幅改模板的只有三处：<b>待办列表加左侧色轨</b>、<b>列表页把"到期日+剩余"合并列</b>、<b>详情页状态按钮改步骤条</b>。其余都是纯 CSS 改动。</div>
+    </div>
+  </section>
+
+  <footer>
+    <div>金方砖综合业务管理平台 · 界面样式示例 V1 · 2026-11-25</div>
+    <div>本文件为独立静态预览，未修改任何现有代码</div>
+  </footer>
+</main>
+
+</body>
+</html>

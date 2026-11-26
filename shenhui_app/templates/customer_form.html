@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}{{ '编辑客户' if customer else '新建客户' }}{% endblock %}
+{% block crumb %}客户维护 / {{ '编辑' if customer else '新建' }}{% endblock %}
+{% block content %}
+<h1 class="mb16">{{ '编辑客户' if customer else '新建客户' }}</h1>
+<form method="post" class="card" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
+  <div class="form-grid cols-3">
+    <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}"></div>
+    <div class="field"><label>客户名称 *</label><input name="name" value="{{ get('name') }}" required></div>
+    <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}"></div>
+    <div class="field"><label>客户类型</label><select name="type"><option value="">请选择</option>
+      {% set opts = dict_options('customer_type') %}
+      {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
+      {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
+    </select></div>
+    <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
+    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}"></div>
+    <div class="field"><label>客户等级</label><select name="level"><option value="">请选择</option>
+      {% set opts = dict_options('customer_level') %}
+      {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('level')==v }}>{{ l }}</option>{% endfor %}
+      {% if get('level') and get('level') not in opts|map(attribute=0)|list %}<option value="{{ get('level') }}" selected>{{ get('level') }}（历史值）</option>{% endif %}
+    </select></div>
+    <div class="field"><label>状态</label><select name="status">
+      {% for t in ['合作中','潜在客户','已终止'] %}<option value="{{ t }}" {{ 'selected' if get('status','合作中')==t }}>{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label>责任人</label><select name="owner_id"><option value="">—</option>
+      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>归属部门</label><select name="dept_id"><option value="">—</option>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
+      {% if get('dept_id') and get('dept_id')|string not in depts|map(attribute='id')|map('string')|list %}<option value="{{ get('dept_id') }}" selected>原部门（已停用）</option>{% endif %}
+    </select></div>
+    <div class="field full"><label>地址</label><input name="address" value="{{ get('address') }}"></div>
+    <div class="field full"><label>备注</label><textarea name="remark">{{ get('remark') }}</textarea></div>
+    <div class="field full">
+      <label>{{ '追加客户资料' if customer else '客户资料 / 附件' }}</label>
+      {% call file_upload('files', 'customerFiles', multiple=True,
+            accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.rar',
+            empty='未选择文件（可多选）',
+            hint='可多选；支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}{% endcall %}
+    </div>
+  </div>
+  <div class="form-actions"><button class="btn" type="submit">保存</button><a class="btn ghost" href="{{ url_for('customers.list_customers') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a></div>
+</form>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}合同看板{% endblock %}
+{% block crumb %}合同管理 / 统计看板{% endblock %}
+{% block content %}
+<h1 class="mb16">合同看板</h1>
+<div class="stats">
+  <div class="stat"><div class="num">{{ total }}</div><div class="label">合同总数</div></div>
+  <div class="stat"><div class="num">{{ '{:,.0f}'.format(amount) }}</div><div class="label">合同金额合计（元）</div></div>
+  <div class="stat"><div class="num">{{ status_count|length }}</div><div class="label">状态种类</div></div>
+  <div class="stat"><div class="num">{{ region_count|length }}</div><div class="label">涉及地区</div></div>
+</div>
+<div class="two-col">
+  <div class="card">
+    <h2>状态分布 <span class="muted small">点击数字查看明细</span></h2>
+    {% set mx = status_count[0][2] if status_count else 1 %}
+    {% for value, label, n in status_count %}
+      <div class="bar-row"><span>{{ label }}</span><div class="bar"><i style="width:{{ (n/mx*100)|round|int }}%"></i></div><span class="right"><a href="{{ url_for('contracts.list_contracts', status=value) }}">{{ n }}</a></span></div>
+    {% endfor %}
+  </div>
+  <div class="card">
+    <h2>地区分布（前 10） <span class="muted small">点击数字查看明细</span></h2>
+    {% set mx2 = region_count[0][1] if region_count else 1 %}
+    {% for label, n in region_count %}
+      <div class="bar-row"><span>{{ label }}</span><div class="bar gold"><i style="width:{{ (n/mx2*100)|round|int }}%"></i></div><span class="right"><a href="{{ url_for('contracts.list_contracts', region=label) }}">{{ n }}</a></span></div>
+    {% endfor %}
+  </div>
+</div>
+<div class="card">
+  <h2>月度新签（近 12 个月，按签订日）</h2>
+  {% set mx3 = month_count[-1][1] if month_count else 1 %}
+  {% for label, n in month_count %}
+    <div class="bar-row"><span>{{ label }}</span><div class="bar"><i style="width:{{ (n/mx3*100)|round|int }}%"></i></div><span class="right">{{ n }}</span></div>
+  {% else %}<div class="empty">暂无签订日期数据</div>{% endfor %}
+</div>
+{% endblock %}

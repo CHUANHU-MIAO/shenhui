@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}{{ customer.name }}{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}" style="color:var(--ink-4)">客户档案</a><i>/</i><b>详情</b>{% endblock %}
+{% block content %}
+
+<div class="profile">
+  <div class="av">{{ customer.name[0] if customer.name else '客' }}</div>
+  <div style="min-width:0">
+    <h1>{{ customer.name }}</h1>
+    <div class="m">
+      <span class="mono" style="font-family:var(--fm)">{{ customer.customer_no }}</span>
+      <span class="sep"></span>
+      <span>{{ customer.type or '—' }}</span>
+      <span class="sep"></span>
+      <span>{{ customer.industry or '—' }}</span>
+      <span class="sep"></span>
+      <span>{{ customer.region or '—' }}</span>
+      <span class="sep"></span>
+      <span>责任人 {{ customer.owner_name or (customer.owner.real_name if customer.owner else '—') }}</span>
+    </div>
+  </div>
+  <div class="tags">
+    {% if customer.level %}<span class="badge gold">{{ customer.level }} 级客户</span>{% endif %}
+    <span class="badge {{ 'ok' if customer.status=='合作中' else '' }}">{{ customer.status }}</span>
+    {% if current_user.has_permission('customer','edit') %}
+    <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false">编辑档案</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="two-col wide">
+  <div>
+    <div class="card">
+      <h2>工商与联系信息</h2>
+      <dl class="dl">
+        <dt>信用代码</dt><dd class="mono" style="font-family:var(--fm);font-size: 12.5px">{{ customer.credit_code or '—' }}</dd>
+        <dt>客户等级</dt><dd>{{ customer.level or '—' }}</dd>
+        <dt>客户类型</dt><dd>{{ customer.type or '—' }}</dd>
+        <dt>所属行业</dt><dd>{{ customer.industry or '—' }}</dd>
+        <dt>注册地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ customer.address or '—' }}</dd>
+        <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ customer.remark or '—' }}</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h2>联系人 <span class="muted small">{{ contacts|length }} 人</span></h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>姓名</th><th>职务</th><th>电话</th><th>邮箱</th><th style="width:76px">主联系人</th><th style="width:56px"></th></tr></thead>
+          <tbody>
+            {% for c in contacts %}
+            <tr>
+              <td><b>{{ c.name }}</b></td>
+              <td>{{ c.position or '—' }}</td>
+              <td class="mono nowrap">{{ c.phone or '—' }}</td>
+              <td class="mono">{{ c.email or '—' }}</td>
+              <td>{% if c.is_primary %}<span class="badge gold">主</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+              <td class="actions">
+                {% if current_user.has_permission('customer','edit') %}
+                <form method="post" action="{{ url_for('customers.delete_contact', cid=customer.id, contact_id=c.id) }}" onsubmit="return confirm('确认删除该联系人？')">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}<tr><td colspan="6" class="muted small">暂无联系人</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if current_user.has_permission('customer','edit') %}
+      <form method="post" action="{{ url_for('customers.add_contact', cid=customer.id) }}" class="mt16" style="padding-top:14px;border-top:1px solid var(--line-2)">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-grid cols-3">
+          <div class="field"><label>姓名 *</label><input name="name" required></div>
+          <div class="field"><label>职务</label><input name="position"></div>
+          <div class="field"><label>电话</label><input name="phone"></div>
+          <div class="field"><label>邮箱</label><input name="email"></div>
+          <div class="field" style="justify-content:flex-end"><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--ink-2)"><input type="checkbox" name="is_primary" value="1"> 设为主联系人</label></div>
+        </div>
+        <button class="btn sm mt8" type="submit">添加联系人</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>跟进记录 <span class="muted small">{{ followups|length }} 条</span></h2>
+      <div class="tl">
+        {% for f in followups %}
+        <div class="tl-i {{ 'on' if loop.first }}">
+          <b>{{ f.way or '跟进' }}</b>
+          <span>{{ f.follow_date }} · {{ f.owner_name or (f.owner.real_name if f.owner else '—') }}</span>
+          <div class="tx">{{ f.content or '—' }}</div>
+          {% if f.next_date %}<div style="font-size: 12px;color:var(--gold);margin-top:3px">下次跟进：{{ f.next_date }}</div>{% endif %}
+          {% if current_user.has_permission('customer','edit') %}
+          <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认删除该条跟进记录？')" style="margin-top:2px">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn link sm" type="submit" style="color:var(--danger);font-size: 12px">删除</button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}<div class="muted small">暂无跟进记录</div>{% endfor %}
+      </div>
+      {% if current_user.has_permission('customer','edit') %}
+      <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt16" style="padding-top:14px;border-top:1px solid var(--line-2)">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-grid cols-2">
+          <div class="field"><label>跟进日期 *</label><input type="date" name="follow_date" value="{{ today }}" required></div>
+          <div class="field"><label>方式</label><input name="way" placeholder="电话 / 走访 / 邮件"></div>
+          <div class="field"><label>下次跟进日</label><input type="date" name="next_date"></div>
+          <div class="field"><label>负责人</label><select name="owner_id">{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id==current_user.id }}>{{ u.real_name }}</option>{% endfor %}</select></div>
+          <div class="field full"><label>跟进内容</label><textarea name="content" rows="2"></textarea></div>
+        </div>
+        <button class="btn sm mt8" type="submit">保存跟进</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>关联合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
+      {% for c in contracts %}
+      <div style="padding:8px 0;border-bottom:1px solid var(--line-2)">
+        <div style="display:flex;gap:8px;align-items:center">
+          <b style="font-size: 13px;font-weight:600"><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
+          <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}" style="margin-left:auto">{{ c.display_status }}</span>
+        </div>
+        <div class="muted small" style="margin-top:1px">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
+      </div>
+      {% else %}<div class="muted small">暂无关联合同</div>{% endfor %}
+    </div>
+
+    <div class="card">
+      <h2>客户资料附件 <span class="muted small">{{ attachments|length }} 份</span></h2>
+      {% for a in attachments %}
+      <div class="file">
+        <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
+        <div class="fn"><b><a href="{{ url_for('contracts.attachment_download', aid=a.id) }}">{{ a.original_name }}</a></b><span>{{ (a.size/1024)|round(1) }} KB</span></div>
+      </div>
+      {% else %}<div class="muted small">暂无附件</div>{% endfor %}
+      {% if current_user.has_permission('customer','edit') %}
+      <form method="post" action="{{ url_for('customers.upload_attachment', cid=customer.id) }}" enctype="multipart/form-data" class="mt16">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% call file_upload('file', 'custFile', required=True, empty='未选择文件',
+              hint='支持 PDF / 图片 / Word / Excel / 压缩包，单个文件不超过 20MB。') %}
+          <button class="btn sm" type="submit">上传</button>
+        {% endcall %}
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
