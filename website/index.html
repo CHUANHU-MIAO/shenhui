@@ -419,30 +419,16 @@
   .vibe-chip{margin-left:auto;display:inline-flex;align-items:center;gap:5px;font-size:9.5px;font-weight:800;letter-spacing:1px;color:#16181C;background:var(--gold-light);border:1px solid rgba(176,124,52,.22);padding:3px 8px;border-radius:6px}
   .vibe-chip i{width:5px;height:5px;border-radius:50%;background:#4D6BFE;display:block;animation:blink 1.6s ease-in-out infinite}
   .whale-scene{display:block;width:100%;height:auto;margin-top:2px;position:relative;z-index:1}
-  .whale{transform-box:fill-box;transform-origin:50% 92%;animation:whaleBob 4.4s ease-in-out infinite}
-  @keyframes whaleBob{0%,100%{transform:translateY(0) rotate(-1.2deg)}50%{transform:translateY(-7px) rotate(1.2deg)}}
-  .eyes{transform-box:fill-box;transform-origin:50% 50%;animation:eyeBlink 5.2s ease-in-out infinite}
-  @keyframes eyeBlink{0%,90%,100%{transform:scaleY(1)}94%{transform:scaleY(.08)}}
-  .fin{transform-box:fill-box;transform-origin:50% 8%}
-  .fin-l{animation:tapL 1.9s ease-in-out infinite}
-  .fin-r{animation:tapR 1.9s ease-in-out infinite .25s}
-  @keyframes tapL{0%,100%{transform:rotate(-9deg)}50%{transform:rotate(7deg)}}
-  @keyframes tapR{0%,100%{transform:rotate(9deg)}50%{transform:rotate(-7deg)}}
-  .key{animation:keyIdle 1.9s ease-in-out infinite}
-  .key:nth-child(3n){animation:keyTap .95s steps(1,end) infinite}
-  .key:nth-child(4n+1){animation:keyTap .95s steps(1,end) infinite .4s}
-  @keyframes keyTap{0%,100%{fill:#2C313B}50%{fill:#EFC15E}}
-  .cl{transform-box:fill-box;transform-origin:left center;animation:typeIn 5.6s ease-in-out infinite;animation-delay:var(--d,0s)}
-  @keyframes typeIn{0%{transform:scaleX(0)}26%,72%{transform:scaleX(1)}86%,100%{transform:scaleX(0)}}
-  .caret{animation:blink 1s steps(1,end) infinite}
+  .ai-card{cursor:pointer;transition:opacity .3s ease}
+  .ai-card-inner{transform-box:fill-box;transform-origin:center;transform:rotate(var(--rot,0deg));transition:transform .42s cubic-bezier(.2,.8,.25,1),filter .3s ease}
+  .ai-card:hover .ai-card-inner{filter:drop-shadow(0 6px 14px rgba(30,26,18,.22))}
+  .ai-card.picked .ai-card-inner{transform:translate(var(--dx,0px),var(--dy,0px)) scale(1.62) rotate(0deg);filter:drop-shadow(0 16px 30px rgba(30,26,18,.32))}
+  .card-layer.dim .ai-card:not(.picked){opacity:.35}
   .spark circle{animation:sparkTw 3.4s ease-in-out infinite}
   .spark circle:nth-child(2){animation-delay:.9s}
   .spark circle:nth-child(3){animation-delay:1.7s}
   .spark circle:nth-child(4){animation-delay:2.3s}
   @keyframes sparkTw{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:.95;transform:translateY(-4px)}}
-  .vibe-caption{position:relative;z-index:1;text-align:center;padding:8px 8px 12px}
-  .vibe-caption b{display:block;font-size:14px;font-weight:800;letter-spacing:-.2px}
-  .vibe-caption span{display:block;margin-top:4px;font-size:12px;color:var(--text-3);line-height:1.6}
 
   /* ============ 联系方式 · 地图 / 成交记录 ============ */
   .map-tip{margin-top:9px;font-size:11.5px;color:#F5D894;opacity:.9;text-decoration:underline;text-underline-offset:3px}
@@ -511,46 +497,78 @@
       <div class="vibe-card">
         <div class="vibe-top">
           <span class="dots"><i></i><i></i><i></i></span>
-          <span class="vibe-label">DEEPSEEK · VIBE CODING</span>
+          <span class="vibe-label">AI · 智能体工具</span>
           <span class="vibe-chip"><i></i>LIVE</span>
         </div>
-        <svg class="whale-scene" viewBox="0 0 420 336" role="img" aria-label="正在 vibe coding 的大肥鱼">
+                <svg class="whale-scene" viewBox="0 0 420 320" role="img" aria-label="国内大模型与智能体工具卡牌">
           <defs>
-            <linearGradient id="wg" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="#9CC8FF"/><stop offset=".55" stop-color="#6E93FF"/><stop offset="1" stop-color="#4D6BFE"/>
-            </linearGradient>
             <radialGradient id="wglow" cx="50%" cy="50%" r="50%">
               <stop offset="0" stop-color="#EFC15E" stop-opacity=".5"/><stop offset="1" stop-color="#EFC15E" stop-opacity="0"/>
             </radialGradient>
           </defs>
 
-          <ellipse cx="205" cy="170" rx="152" ry="126" fill="url(#wglow)" opacity=".5"/>
-          <ellipse cx="210" cy="306" rx="84" ry="10" fill="#16181C" opacity=".10"/>
+          <ellipse cx="208" cy="160" rx="178" ry="128" fill="url(#wglow)" opacity=".4"/>
 
-          <g class="whale">
-            <path class="tail" d="M122 158 C 96 146 70 142 42 148 C 50 164 50 182 42 198 C 74 200 102 182 124 170 Z" fill="#5477EE" stroke="#2B3EA8" stroke-width="1.2" stroke-opacity=".28"/>
-            <path d="M182 86 C 192 70 212 66 224 74 C 232 82 230 92 220 96 Z" fill="#7BA2FF" stroke="#2B3EA8" stroke-width="1.2" stroke-opacity=".25"/>
-            <path d="M206 84 C 262 84 306 112 306 150 C 306 188 262 214 206 214 C 150 214 106 188 106 150 C 106 112 150 84 206 84 Z" fill="url(#wg)"/>
-            <ellipse cx="212" cy="190" rx="70" ry="30" fill="#EAF3FF" opacity=".85"/>
-            <g class="eyes">
-              <circle cx="236" cy="134" r="14.5" fill="#fff"/>
-              <circle cx="270" cy="140" r="11.5" fill="#fff"/>
-              <circle cx="239" cy="136" r="6.8" fill="#0F1B3D"/>
-              <circle cx="273" cy="142" r="5.4" fill="#0F1B3D"/>
-              <circle cx="236.5" cy="133" r="2.2" fill="#fff" opacity=".9"/>
-              <circle cx="271" cy="139.5" r="1.8" fill="#fff" opacity=".9"/>
+          <g class="card-layer" id="cardLayer">
+            <g class="ai-card" data-x="12" data-y="56" data-name="GPT" transform="translate(12,56)">
+              <title>GPT</title>
+              <g class="ai-card-inner" style="--rot:-2deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/gpt.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
             </g>
-            <g class="glasses" stroke="#16234A" stroke-width="2.4" fill="none" opacity=".85">
-              <circle cx="236" cy="134" r="18.5"/>
-              <circle cx="270" cy="140" r="15"/>
-              <path d="M254 136.5l2.5 1.2"/>
-              <path d="M217.5 132l-8 3"/>
+            <g class="ai-card" data-x="108" data-y="56" data-name="Claude" transform="translate(108,56)">
+              <title>Claude</title>
+              <g class="ai-card-inner" style="--rot:1.6deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/claude.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
             </g>
-            <path d="M262 176q10 8 20 0" stroke="#16234A" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-            <path d="M294 158q7 3 9 9" stroke="#16234A" stroke-width="1.5" fill="none" opacity=".28" stroke-linecap="round"/>
+            <g class="ai-card" data-x="204" data-y="56" data-name="Gemini" transform="translate(204,56)">
+              <title>Gemini</title>
+              <g class="ai-card-inner" style="--rot:-1.6deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/gemini.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
+            </g>
+            <g class="ai-card" data-x="300" data-y="56" data-name="Grok" transform="translate(300,56)">
+              <title>Grok</title>
+              <g class="ai-card-inner" style="--rot:2deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/grok.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
+            </g>
+            <g class="ai-card" data-x="12" data-y="136" data-name="DeepSeek" transform="translate(12,136)">
+              <title>DeepSeek</title>
+              <g class="ai-card-inner" style="--rot:1.6deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/deepseek.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
+            </g>
+            <g class="ai-card" data-x="108" data-y="136" data-name="GLM" transform="translate(108,136)">
+              <title>GLM</title>
+              <g class="ai-card-inner" style="--rot:-2deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/glm.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
+            </g>
+            <g class="ai-card" data-x="204" data-y="136" data-name="Qwen" transform="translate(204,136)">
+              <title>Qwen</title>
+              <g class="ai-card-inner" style="--rot:2deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/qwen.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
+            </g>
+            <g class="ai-card" data-x="300" data-y="136" data-name="Kimi" transform="translate(300,136)">
+              <title>Kimi</title>
+              <g class="ai-card-inner" style="--rot:-1.6deg">
+                <rect width="108" height="71.4" fill="transparent"/>
+                <image href="assets/cards/kimi.webp" x="0" y="0" width="108" height="71.4"/>
+              </g>
+            </g>
           </g>
 
-          <g class="kbd" transform="translate(0,-14)">
+<g class="kbd" transform="translate(-105,-170) scale(1.5)">
             <rect x="112" y="258" width="196" height="44" rx="12" fill="#16181C"/>
             <rect x="112" y="258" width="196" height="8" rx="4" fill="#2C313B"/>
             <g fill="#2C313B">
@@ -577,40 +595,13 @@
             </g>
           </g>
 
-          <g class="fin fin-l">
-            <path d="M170 190 C 148 206 140 232 148 250 C 162 258 180 244 186 218 Z" fill="#6E93FF" stroke="#2B3EA8" stroke-width="1.2" stroke-opacity=".3"/>
-          </g>
-          <g class="fin fin-r">
-            <path d="M250 196 C 230 214 224 238 232 254 C 246 262 264 246 268 220 Z" fill="#6E93FF" stroke="#2B3EA8" stroke-width="1.2" stroke-opacity=".3"/>
-          </g>
-
-          <g class="codecard" transform="translate(236,14) rotate(3.5)">
-            <rect width="164" height="112" rx="11" fill="#0E1526"/>
-            <rect width="164" height="112" rx="11" fill="none" stroke="#EFC15E" stroke-opacity=".28"/>
-            <circle cx="14" cy="15" r="3" fill="#EFC15E"/>
-            <circle cx="25" cy="15" r="3" fill="#8FD9B6"/>
-            <circle cx="36" cy="15" r="3" fill="#fff" opacity=".28"/>
-            <g class="clines">
-              <rect class="cl" style="--d:0s" x="14" y="34" width="96" height="4.5" rx="2.2" fill="#7E9BFF"/>
-              <rect class="cl" style="--d:.9s" x="26" y="47" width="62" height="4.5" rx="2.2" fill="#F5D894"/>
-              <rect class="cl" style="--d:1.8s" x="26" y="60" width="108" height="4.5" rx="2.2" fill="#8FD9B6"/>
-              <rect class="cl" style="--d:2.7s" x="26" y="73" width="74" height="4.5" rx="2.2" fill="#7E9BFF"/>
-              <rect class="cl" style="--d:3.6s" x="14" y="86" width="118" height="4.5" rx="2.2" fill="#EFC15E" opacity=".55"/>
-            </g>
-            <rect class="caret" x="14" y="94" width="6" height="9" rx="1.5" fill="#EFC15E"/>
-          </g>
-
           <g class="spark" fill="#D9A93F" opacity=".8">
-            <circle cx="352" cy="58" r="2.2"/>
-            <circle cx="372" cy="150" r="1.7"/>
-            <circle cx="62" cy="120" r="1.8"/>
-            <circle cx="86" cy="228" r="2.4"/>
+            <circle cx="374" cy="74" r="2.2"/>
+            <circle cx="42" cy="112" r="1.8"/>
+            <circle cx="386" cy="226" r="1.6"/>
+            <circle cx="34" cy="236" r="2.2"/>
           </g>
         </svg>
-        <div class="vibe-caption">
-          <b>大肥鱼正在 vibe coding</b>
-          <span>一句需求 → 一套能跑的系统，这就是「一人直连交付」的底气</span>
-        </div>
       </div>
     </div>
   </div>
@@ -1005,6 +996,47 @@
       visual.style.transform=`translate3d(${cx*14}px,${cy*10}px,0)`;
     },{passive:true});
   }
+
+  /* 首屏 AI 卡牌：点击从牌堆里抽出来 */
+  (function(){
+    const svg=document.querySelector('.whale-scene');
+    const layer=document.getElementById('cardLayer');
+    if(!svg||!layer) return;
+    const cards=Array.prototype.slice.call(layer.querySelectorAll('.ai-card'));
+    const CX=210, CY=138, CW=108, CH=71.4;
+    let picked=null;
+    function unpick(){
+      if(!picked) return;
+      const card=picked;
+      card.classList.remove('picked');
+      const next=card._next;
+      if(next && next.parentNode===layer) layer.insertBefore(card,next);
+      else layer.appendChild(card);
+      card._next=null;
+      layer.classList.remove('dim');
+      picked=null;
+    }
+    function pick(card){
+      if(picked===card){ unpick(); return; }
+      unpick();
+      const x=parseFloat(card.getAttribute('data-x'))||0;
+      const y=parseFloat(card.getAttribute('data-y'))||0;
+      const inner=card.querySelector('.ai-card-inner');
+      if(inner){
+        inner.style.setProperty('--dx',(CX-(x+CW/2)).toFixed(1)+'px');
+        inner.style.setProperty('--dy',(CY-(y+CH/2)).toFixed(1)+'px');
+      }
+      card._next=card.nextElementSibling;
+      layer.appendChild(card);
+      card.classList.add('picked');
+      layer.classList.add('dim');
+      picked=card;
+    }
+    cards.forEach(function(card){
+      card.addEventListener('click',function(e){ e.stopPropagation(); pick(card); });
+    });
+    svg.addEventListener('click',function(){ unpick(); });
+  })();
 </script>
 
 <!-- 演示地址统一配置在 assets/demo-config.js -->
