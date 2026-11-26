@@ -56,18 +56,30 @@ port_busy() {
   ss -ltn 2>/dev/null | awk 'NR>1 {print $4}' | grep -qE "[:.]${1}$"
 }
 
+# 本部署上一阶段生成的 Nginx 站点自己占着同一个 DEMO_PORT，
+# 重跑时会被覆盖成同样端口的新配置，属于可复用，不算端口冲突。
+own_nginx_listen() {
+  local p="$1" conf=/etc/nginx/sites-available/jinfangzhuan
+  [[ -f "$conf" ]] || return 1
+  grep -qE "^[[:space:]]*listen[[:space:]]+${p};" "$conf" || return 1
+  ss -ltnp 2>/dev/null | grep -E "[:.]${p}[[:space:]]" | grep -q 'nginx'
+}
+
 # 重复安装时先停掉自己，避免把自身占的端口误判成冲突
 if systemctl is-active --quiet shenhui-demo 2>/dev/null; then
   systemctl stop shenhui-demo
 fi
 
 for p in "$APP_PORT" "$DEMO_PORT"; do
-  if port_busy "$p"; then
+  if port_busy "$p" && ! own_nginx_listen "$p"; then
     echo "✗ 端口 $p 已被占用，改用其它端口再试："
-    echo "    DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh $HOST   # 本服务器 8080 已被占用"
-    echo "    或者：APP_PORT=8100 DEMO_PORT=8181 sudo -E bash deploy/install_ubuntu.sh $HOST"
+    echo "    DEMO_PORT=8082 bash deploy/install_ubuntu.sh $HOST"
+    echo "    或者：APP_PORT=8100 DEMO_PORT=8181 bash deploy/install_ubuntu.sh $HOST"
     ss -ltnp 2>/dev/null | grep -E "[:.]${p}([[:space:]]|$)" || true
     exit 1
+  fi
+  if port_busy "$p"; then
+    echo "端口 $p 由本部署上一阶段的 Nginx 配置占用，本次重跑将复用并覆盖"
   fi
 done
 if [[ "$WEBSITE" == "1" ]] && port_busy "$WEB_PORT"; then
@@ -156,8 +168,8 @@ if [[ "$WEBSITE" == "1" ]]; then
   done
   if [[ "$OTHER_DEFAULT" == true ]]; then
     sed -i "0,/listen ${WEB_PORT} default_server;/s//listen ${WEB_PORT};/" "$CONF"
-    sed -i "0,/server_name _;/s//server_name ${HOST};/" "$CONF"
-    echo "检测到已有 default_server 站点，官网段改为 server_name ${HOST} 共用 ${WEB_PORT} 端口"
+    sed -i "0,/server_name _;/s//server_name ${HOST} www.${HOST};/" "$CONF"
+    echo "检测到已有 default_server 站点，官网段改为 server_name ${HOST} www.${HOST} 共用 ${WEB_PORT} 端口"
   fi
 else
   # 第一阶段：只有演示段，绝不监听 80/443，不碰现有站点
@@ -218,8 +230,9 @@ echo "后端 ${APP_PORT} 只监听 127.0.0.1，不对公网开放"
 if [[ "$WEBSITE" == "0" ]]; then
   echo
   echo "【第一阶段完成】官网还没挂。第二阶段执行（端口要与第一阶段一致）："
-  echo "  DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh jinfangzhuan.cn"
-  echo "  （如已有演示子域名，再加 DEMO_PUBLIC_URL=https://demo.jinfangzhuan.cn/）"
+  echo "  DEMO_PUBLIC_URL=http://121.43.152.108:8081/ DEMO_PORT=8081 bash deploy/install_ubuntu.sh jinfangzhuan.cn"
+  echo "  （DEMO_PUBLIC_URL 必须显式给 IP，否则按钮会写成 域名:8081 而打不开；"
+  echo "   若演示另有子域名，改成 DEMO_PUBLIC_URL=https://demo.你的域名/）"
 fi
 echo
 echo "常用命令："
