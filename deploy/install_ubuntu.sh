@@ -3,10 +3,16 @@
 # 金方砖 官网 + 综合业务管理平台演示版 · Ubuntu 一键安装
 #
 # 服务器上 git clone 仓库后，在仓库目录里执行：
-#   sudo bash deploy/install_ubuntu.sh
-#   sudo bash deploy/install_ubuntu.sh 121.43.152.108      # 指定公网 IP 或域名
-# 脚本把运行文件复制到 /opt/shenhui-demo、官网复制到 /var/www/jinfangzhuan
-# 仓库里不放演示库，首次启动由 demo_launcher.py 自动建库并灌入样例数据
+#   sudo bash deploy/install_ubuntu.sh 121.43.152.108    # 完整安装（官网 + 演示）
+#
+# 分两阶段部署（服务器 80/443 已有站点、8080 被其它服务占用时用）：
+#   ① 只把演示系统跑起来，完全不碰 80/443 与现有 Nginx 站点：
+#      WEBSITE=0 DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh
+#   ② 官网要上线时再跑一次完整安装（把官网放到 80 端口按域名匹配）：
+#      sudo bash deploy/install_ubuntu.sh jinfangzhuan.cn
+#
+# WEBSITE=0 时只生成演示段 Nginx 配置，不复制官网文件、不改 demo-config.js、
+# 不占用 80 端口；演示库在首次启动时自动建库并灌入样例数据。
 #
 # 端口冲突时可覆盖（三个都能改）：
 #   APP_PORT=8100 DEMO_PORT=8181 WEB_PORT=8081 \
@@ -22,18 +28,27 @@ HOST="${1:-121.43.152.108}"
 APP_PORT="${APP_PORT:-8000}"        # Flask 后端，仅监听 127.0.0.1
 DEMO_PORT="${DEMO_PORT:-8080}"      # Nginx 对外承载演示系统
 WEB_PORT="${WEB_PORT:-80}"          # Nginx 对外承载官网静态页
+WEBSITE="${WEBSITE:-1}"             # 0 = 只装演示（第一阶段），1 = 官网 + 演示
 DEMO_PUBLIC_URL="${DEMO_PUBLIC_URL:-http://${HOST}:${DEMO_PORT}/}"
 
 PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="/opt/shenhui-demo"
 WEBROOT="/var/www/jinfangzhuan"
 
+if [[ "$WEBSITE" == "1" ]]; then
+  MODE_NOTE="官网 + 演示"
+  WEB_NOTE=" / 官网 $WEB_PORT"
+else
+  MODE_NOTE="仅演示（第一阶段）"
+  WEB_NOTE=""
+fi
+
 if [[ "$EUID" -ne 0 ]]; then
   echo "请用 sudo 运行：sudo bash deploy/install_ubuntu.sh"
   exit 1
 fi
 
-echo "== 0. 当前监听端口（先看清服务器上已有的两个服务）=="
+echo "== 0. 当前监听端口（先看清服务器上已有的服务）=="
 ss -ltnp 2>/dev/null | sed -n '1,40p' || true
 echo
 
@@ -49,16 +64,18 @@ fi
 for p in "$APP_PORT" "$DEMO_PORT"; do
   if port_busy "$p"; then
     echo "✗ 端口 $p 已被占用，改用其它端口再试："
-    echo "    APP_PORT=8100 DEMO_PORT=8181 sudo -E bash deploy/install_ubuntu.sh $HOST"
+    echo "    DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh $HOST   # 本服务器 8080 已被占用"
+    echo "    或者：APP_PORT=8100 DEMO_PORT=8181 sudo -E bash deploy/install_ubuntu.sh $HOST"
     ss -ltnp 2>/dev/null | grep -E "[:.]${p}([[:space:]]|$)" || true
     exit 1
   fi
 done
-if port_busy "$WEB_PORT"; then
+if [[ "$WEBSITE" == "1" ]] && port_busy "$WEB_PORT"; then
   echo "⚠ 端口 $WEB_PORT 已被占用。若占用者是已有 Nginx，脚本会自动共用；"
   echo "  若不是 Nginx，请用 WEB_PORT=其它端口 重新运行。"
 fi
-echo "端口检查通过：后端 $APP_PORT / 演示 $DEMO_PORT / 官网 $WEB_PORT"
+echo "安装模式：$MODE_NOTE"
+echo "端口：后端 $APP_PORT / 演示 $DEMO_PORT$WEB_NOTE"
 echo
 
 echo "== 1. 检查系统依赖 =="
@@ -78,15 +95,20 @@ fi
 echo
 
 echo "== 2. 释放程序文件（仓库 -> 运行目录）=="
-mkdir -p "$DEST/shenhui_app" "$DEST/demo_assets/raw" "$DEST/runtime" "$WEBROOT/assets"
+mkdir -p "$DEST/shenhui_app" "$DEST/demo_assets/raw" "$DEST/runtime"
 cp -a "$PKG_ROOT/shenhui_app/."     "$DEST/shenhui_app/"
 cp -a "$PKG_ROOT/demo_assets/raw/." "$DEST/demo_assets/raw/"
 cp -a "$PKG_ROOT/demo_launcher.py" "$PKG_ROOT/demo_seed.py" \
       "$PKG_ROOT/requirements.txt"  "$DEST/"
-cp -a "$PKG_ROOT/website/."         "$WEBROOT/"
-# 仓库里不含 runtime/：首次启动时 demo_launcher.py 自动建库并灌 10 客户 / 14 合同 / 9 时效 / 10 附件
+if [[ "$WEBSITE" == "1" ]]; then
+  mkdir -p "$WEBROOT/assets"
+  cp -a "$PKG_ROOT/website/." "$WEBROOT/"
+  echo "官网目录：$WEBROOT"
+else
+  echo "第一阶段：官网文件暂不释放，80/443 现有站点保持原样"
+fi
+# 仓库里不含 runtime/：首次启动由 demo_launcher.py 自动建库并灌 10 客户 / 14 合同 / 9 时效 / 10 附件
 echo "程序目录：$DEST（演示库首次启动自动生成）"
-echo "官网目录：$WEBROOT"
 echo
 
 echo "== 3. 创建 Python 虚拟环境并安装依赖 =="
@@ -97,11 +119,17 @@ fi
 echo "依赖安装完成（Flask / Flask-Login / Flask-SQLAlchemy / Flask-WTF / openpyxl / waitress）"
 echo
 
-echo "== 4. 把官网上的「第二套演示」按钮指向真实地址 =="
-sed -i "s|^window.DEMO_URL = .*|window.DEMO_URL = \"${DEMO_PUBLIC_URL}\";|" \
-  "$WEBROOT/assets/demo-config.js"
-grep '^window.DEMO_URL' "$WEBROOT/assets/demo-config.js"
-echo "第一套（5005）保持原样，不动服务器上已有的服务"
+echo "== 4. 官网上「第二套演示」按钮的地址 =="
+echo "本次采用地址：$DEMO_PUBLIC_URL"
+if [[ "$WEBSITE" == "1" ]]; then
+  sed -i "s|^window.DEMO_URL = .*|window.DEMO_URL = \"${DEMO_PUBLIC_URL}\";|" \
+    "$WEBROOT/assets/demo-config.js"
+  grep '^window.DEMO_URL' "$WEBROOT/assets/demo-config.js"
+  echo "第一套 DEMO_URL_PMS（5005）保持原样，不改动"
+else
+  echo "第一阶段不写官网文件；第二阶段跑完整安装时会写入这一行"
+  echo "若第二套已配好演示子域名，第二阶段用 DEMO_PUBLIC_URL=https://.../ 覆盖"
+fi
 echo
 
 echo "== 5. 生成 systemd 服务 =="
@@ -111,38 +139,49 @@ sed -e "s|Environment=PORT=8000|Environment=PORT=${APP_PORT}|" \
 echo "ExecStart=$DEST/.venv/bin/python3 demo_launcher.py  PORT=$APP_PORT"
 echo
 
-echo "== 6. 生成 Nginx 配置（官网 + 演示站一份配置管好）=="
+echo "== 6. 生成 Nginx 配置 =="
 CONF=/etc/nginx/sites-available/jinfangzhuan
-cp "$PKG_ROOT/deploy/nginx-all.conf" "$CONF"
-sed -i -e "s|listen 8080;|listen ${DEMO_PORT};|g" \
-       -e "s|listen 80 default_server;|listen ${WEB_PORT} default_server;|" \
-       -e "s|http://127.0.0.1:8000|http://127.0.0.1:${APP_PORT}|g" "$CONF"
+if [[ "$WEBSITE" == "1" ]]; then
+  cp "$PKG_ROOT/deploy/nginx-all.conf" "$CONF"
+  sed -i -e "s|listen 8080;|listen ${DEMO_PORT};|g" \
+         -e "s|listen 80 default_server;|listen ${WEB_PORT} default_server;|" \
+         -e "s|http://127.0.0.1:8000|http://127.0.0.1:${APP_PORT}|g" "$CONF"
 
-# 服务器上若已有别的 default_server 站点，不能重复声明，改为按主机名匹配
-OTHER_DEFAULT=false
-for f in /etc/nginx/sites-enabled/*; do
-  [[ -e "$f" ]] || continue
-  [[ "$(readlink -f "$f")" == "$(readlink -f "$CONF")" ]] && continue
-  if grep -q "default_server" "$f"; then OTHER_DEFAULT=true; break; fi
-done
-if [[ "$OTHER_DEFAULT" == true ]]; then
-  sed -i "0,/listen ${WEB_PORT} default_server;/s//listen ${WEB_PORT};/" "$CONF"
-  sed -i "0,/server_name _;/s//server_name ${HOST};/" "$CONF"
-  echo "检测到已有 default_server 站点，官网段改为 server_name ${HOST} 共用 ${WEB_PORT} 端口"
+  # 服务器上若已有别的 default_server 站点，不能重复声明，改为按主机名匹配
+  OTHER_DEFAULT=false
+  for f in /etc/nginx/sites-enabled/*; do
+    [[ -e "$f" ]] || continue
+    if [[ "$(readlink -f "$f")" == "$(readlink -f "$CONF")" ]]; then continue; fi
+    if grep -q "default_server" "$f"; then OTHER_DEFAULT=true; break; fi
+  done
+  if [[ "$OTHER_DEFAULT" == true ]]; then
+    sed -i "0,/listen ${WEB_PORT} default_server;/s//listen ${WEB_PORT};/" "$CONF"
+    sed -i "0,/server_name _;/s//server_name ${HOST};/" "$CONF"
+    echo "检测到已有 default_server 站点，官网段改为 server_name ${HOST} 共用 ${WEB_PORT} 端口"
+  fi
+else
+  # 第一阶段：只有演示段，绝不监听 80/443，不碰现有站点
+  cp "$PKG_ROOT/deploy/nginx-demo-only.conf" "$CONF"
+  sed -i -e "s|listen 8080;|listen ${DEMO_PORT};|g" \
+         -e "s|http://127.0.0.1:8000|http://127.0.0.1:${APP_PORT}|g" "$CONF"
+  echo "仅演示模式：Nginx 只新增 listen ${DEMO_PORT}（反代 127.0.0.1:${APP_PORT}），80/443 不受影响"
 fi
 ln -sfn "$CONF" /etc/nginx/sites-enabled/jinfangzhuan
 nginx -t
 echo
 
 echo "== 7. 权限与防火墙 =="
-chown -R www-data:www-data "$DEST" "$WEBROOT"
-chmod -R 755 "$WEBROOT"
+chown -R www-data:www-data "$DEST"
+if [[ "$WEBSITE" == "1" ]]; then
+  chown -R www-data:www-data "$WEBROOT"
+  chmod -R 755 "$WEBROOT"
+fi
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow "${WEB_PORT}/tcp" >/dev/null
   ufw allow "${DEMO_PORT}/tcp" >/dev/null
-  echo "ufw 已放行 ${WEB_PORT} / ${DEMO_PORT}"
+  if [[ "$WEBSITE" == "1" ]]; then ufw allow "${WEB_PORT}/tcp" >/dev/null; fi
+  echo "ufw 已放行 $DEMO_PORT$WEB_NOTE"
 else
-  echo "系统防火墙未启用或未安装 ufw；请到云厂商安全组放行 ${WEB_PORT} 与 ${DEMO_PORT}"
+  echo "系统防火墙未启用或未安装 ufw；请到云厂商安全组放行 $DEMO_PORT$WEB_NOTE"
 fi
 echo
 
@@ -164,16 +203,24 @@ for u in "http://127.0.0.1:${APP_PORT}/" "http://127.0.0.1:${DEMO_PORT}/"; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "$u" || true)
   echo "$u -> $code"
 done
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
-  -H "Host: ${HOST}" "http://127.0.0.1:${WEB_PORT}/" || true)
-echo "官网(Host: ${HOST}) -> $code"
+if [[ "$WEBSITE" == "1" ]]; then
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+    -H "Host: ${HOST}" "http://127.0.0.1:${WEB_PORT}/" || true)
+  echo "官网(Host: ${HOST}) -> $code"
+fi
 echo
 
 echo "==================== 部署完成 ===================="
-echo "官网：        http://${HOST}:${WEB_PORT}/"
-echo "第二套演示：  ${DEMO_PUBLIC_URL}"
+echo "第二套演示：  http://${HOST}:${DEMO_PORT}/"
+echo "按钮拟用地址：$DEMO_PUBLIC_URL"
 echo "第一套演示：  http://${HOST}:5005/   （服务器原有服务，未改动）"
 echo "后端 ${APP_PORT} 只监听 127.0.0.1，不对公网开放"
+if [[ "$WEBSITE" == "0" ]]; then
+  echo
+  echo "【第一阶段完成】官网还没挂。第二阶段执行（端口要与第一阶段一致）："
+  echo "  DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh jinfangzhuan.cn"
+  echo "  （如已有演示子域名，再加 DEMO_PUBLIC_URL=https://demo.jinfangzhuan.cn/）"
+fi
 echo
 echo "常用命令："
 echo "  systemctl status shenhui-demo        # 看状态"
