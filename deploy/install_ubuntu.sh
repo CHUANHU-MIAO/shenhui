@@ -29,7 +29,9 @@ APP_PORT="${APP_PORT:-8000}"        # Flask 后端，仅监听 127.0.0.1
 DEMO_PORT="${DEMO_PORT:-8080}"      # Nginx 对外承载演示系统
 WEB_PORT="${WEB_PORT:-80}"          # Nginx 对外承载官网静态页
 WEBSITE="${WEBSITE:-1}"             # 0 = 只装演示（第一阶段），1 = 官网 + 演示
-DEMO_PUBLIC_URL="${DEMO_PUBLIC_URL:-http://${HOST}:${DEMO_PORT}/}"
+# 默认指向本项目固定公网 IP：HOST 常传官网域名，而 Cloudflare 不代理 8081，
+# 用域名拼按钮地址会打不开。换服务器或改用演示子域名时用 DEMO_PUBLIC_URL 覆盖。
+DEMO_PUBLIC_URL="${DEMO_PUBLIC_URL:-http://121.43.152.108:${DEMO_PORT}/}"
 
 PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="/opt/shenhui-demo"
