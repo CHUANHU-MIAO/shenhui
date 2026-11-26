@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% block title %}AI 识别合同{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><a href="{{ url_for('contracts.list_contracts') }}" style="color:var(--ink-4)">合同台账</a><i>/</i><b>AI 识别</b>{% endblock %}
+{% block content %}
+
+{% set fields = [
+  ('contract_no', '合同编号', 'text'),
+  ('name', '合同名称', 'text'),
+  ('counterparty', '对方单位', 'text'),
+  ('type', '类型', 'text'),
+  ('amount', '金额（元）', 'text'),
+  ('sign_date', '签订日', 'text'),
+  ('start_date', '起始日', 'text'),
+  ('end_date', '到期日', 'text'),
+  ('region', '地区', 'text'),
+  ('remark', '备注', 'textarea'),
+] %}
+
+<div class="page-head">
+  <div>
+    <h1>AI 识别合同</h1>
+    <div class="sub">合同管理 · 智能录入 ｜ {% if contract %}关联合同：{{ contract.name }}{% else %}从合同原件自动生成台账字段{% endif %}</div>
+  </div>
+  <div class="act">
+    <span class="lab-badge">功能建设中</span>
+    <a class="btn ghost sm" href="{{ back_url }}">返回{{ '合同详情' if contract else '合同台账' }}</a>
+  </div>
+</div>
+
+<div class="lab-status-line">
+  <span class="lab-badge">演示版不提供 API 调用</span>
+  <span>本页是纯前端交互示例：<b>不上传文件、不调用 OCR 与大模型接口、不写入数据库</b>。右侧字段由浏览器内的示例数据自动回填，用于演示正式版「识别 → 回填 → 人工核对」的效果。</span>
+</div>
+
+<section class="lab-hero air-hero">
+  <div>
+    <span class="lab-kicker">A I　·　R E C O G N I T I O N</span>
+    <h2>合同原件放进来，台账字段自己填好</h2>
+    <p>
+      正式版把合同扫描件 / PDF / Word 原件整体交给 OCR 逐页取字，再由模型按固定的
+      10 个标准字段归纳成结构化结果；我方主体、对方单位与合同类型按业务规则复核，
+      编号冲突自动拦截，最后由经办人逐项核对后写入台账。
+    </p>
+    <div class="lab-steps">
+      {% for s in ['上传或选择合同原件', 'OCR 逐页提取文字', '按标准字段归纳', '规则复核与冲突检查', '人工核对保存入账'] %}
+      <span><i>{{ '%02d'|format(loop.index) }}</i>{{ s }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="lab-art" aria-hidden="true">
+    <svg viewBox="0 0 160 160" fill="none">
+      <circle cx="80" cy="80" r="62" stroke="rgba(216,180,120,.22)"/>
+      <circle cx="80" cy="80" r="46" stroke="rgba(255,255,255,.07)"/>
+      <rect x="56" y="40" width="48" height="66" rx="6" stroke="#D8B478" stroke-width="2"/>
+      <path d="M65 54h30M65 64h30M65 74h20M65 84h26" stroke="rgba(216,180,120,.65)" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M108 96h22M108 106h16M108 116h20" stroke="#D8B478" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M104 76l-2.2 5.6L96 84l5.8 2.4L104 92l2.2-5.6L112 84l-5.8-2.4z" fill="#D8B478"/>
+    </svg>
+  </div>
+</section>
+
+<div class="air-demo">
+  <div class="air-demo-head">
+    <div>
+      <b>示例：上传原件后自动识别并填写字段</b>
+      <span class="muted small">示意样张 · 识别过程为浏览器本地模拟，非真实模型输出</span>
+    </div>
+    <div class="air-btns">
+      <button type="button" class="btn gold sm" id="airRun">▶ 开始识别（示例）</button>
+      <button type="button" class="btn ghost sm" id="airReset">重置示例</button>
+    </div>
+  </div>
+
+  <div class="air-progress"><i id="airBar"></i></div>
+  <div class="air-status" id="airStatus">等待开始 · 右侧 10 个标准字段均为空，原件片段未定位</div>
+
+  <div class="air-grid">
+    <div>
+      <div class="air-side-label"><span>①</span> 合同原件 · 示例扫描件的文字层</div>
+      <div class="air-paper">
+        <div class="air-paper-h">产品购销合同</div>
+        <div class="air-paper-no">合同编号：<mark data-k="contract_no">SH-XS-2026-1126-07</mark></div>
+        <p>甲方（采购方）：<mark data-k="counterparty">河北中科新材料有限公司</mark></p>
+        <p>乙方（供应方）：<mark data-k="type">邯郸市金方砖网络科技有限责任公司</mark></p>
+        <p class="air-p">甲、乙双方依据《中华人民共和国民法典》及相关规定，就精制级中间体采购事宜协商一致，签订<mark data-k="name">A-17 精制中间体年度供货合同</mark>，共同遵照执行。</p>
+        <p class="air-p"><b>第一条　价款</b>　合同总金额为<mark data-k="amount">人民币肆拾捌万陆仟元整（¥ 486,000.00）</mark>，含 13% 增值税专用发票。</p>
+        <p class="air-p"><b>第二条　期限</b>　本合同于<mark data-k="sign_date">2026 年 11 月 26 日</mark>签订，自<mark data-k="start_date">2026 年 12 月 1 日</mark>起生效，至<mark data-k="end_date">2027 年 11 月 30 日</mark>到期。</p>
+        <p class="air-p"><b>第三条　交付</b>　交货地点为<mark data-k="region">河北省邯郸市</mark>循环化工园区，运费由乙方承担。</p>
+        <p class="air-p"><b>第四条　其他</b>　<mark data-k="remark">账期 30 天，运费到厂，按批次随货提供第三方检测报告</mark>；未尽事宜双方另行书面约定。</p>
+        <div class="air-sign"><span>甲方（盖章）：河北中科新材料有限公司</span><span>乙方（盖章）：邯郸市金方砖网络科技有限责任公司</span></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="air-side-label"><span>②</span> 识别结果 · 自动回填（可人工核对修改）</div>
+      <div class="air-fields">
+        {% for key, label, kind in fields %}
+        <label class="air-field" data-k="{{ key }}">
+          <span class="air-lb">{{ label }}<i>等待识别</i></span>
+          {% if kind == 'textarea' %}
+          <textarea data-k="{{ key }}" rows="2" placeholder="等待识别…"></textarea>
+          {% else %}
+          <input type="text" data-k="{{ key }}" placeholder="等待识别…">
+          {% endif %}
+        </label>
+        {% endfor %}
+      </div>
+      <div class="air-foot">
+        <div><span class="lab-badge">只读演示</span> 正式版人工核对后可保存入台账；演示版不写入任何数据。</div>
+        <button type="button" class="btn sm" disabled>核对无误 · 写入合同台账</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="air-rules">
+    <b>识别规则示例</b>
+    <span>我方主体统一识别为「邯郸市金方砖网络科技有限责任公司」，不填入对方单位</span>
+    <span>合同类型按我方身份判定：本例我方为乙方 → <b>销售合同</b>（不采用原件措辞）</span>
+    <span>金额、日期由中文大写 / 中文年月日归一为数字与 <span class="mono">YYYY-MM-DD</span> 格式</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  var DATA = [
+    { k: 'contract_no',  label: '合同编号', v: 'SH-XS-2026-1126-07' },
+    { k: 'name',         label: '合同名称', v: 'A-17 精制中间体年度供货合同' },
+    { k: 'counterparty', label: '对方单位', v: '河北中科新材料有限公司' },
+    { k: 'type',         label: '类型',     v: '销售合同' },
+    { k: 'amount',       label: '金额（元）', v: '486000.00' },
+    { k: 'sign_date',    label: '签订日',   v: '2026-11-26' },
+    { k: 'start_date',   label: '起始日',   v: '2026-12-01' },
+    { k: 'end_date',     label: '到期日',   v: '2027-11-30' },
+    { k: 'region',       label: '地区',     v: '河北 · 邯郸' },
+    { k: 'remark',       label: '备注',     v: '账期 30 天，运费到厂，按批次随货提供第三方检测报告。' }
+  ];
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var delay = reduced ? 0 : 230;
+  var runBtn = document.getElementById('airRun');
+  var resetBtn = document.getElementById('airReset');
+  var bar = document.getElementById('airBar');
+  var statusEl = document.getElementById('airStatus');
+  var cards = document.querySelectorAll('.air-field');
+  var marks = document.querySelectorAll('.air-paper mark');
+  var timer = null;
+  var idx = 0;
+
+  function reset() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    idx = 0;
+    cards.forEach(function (c) {
+      c.classList.remove('filled');
+      var input = c.querySelector('input,textarea');
+      if (input) input.value = '';
+      var tag = c.querySelector('.air-lb i');
+      if (tag) { tag.textContent = '等待识别'; tag.className = ''; }
+    });
+    marks.forEach(function (m) { m.classList.remove('hit'); });
+    bar.style.width = '0%';
+    statusEl.className = 'air-status';
+    statusEl.textContent = '等待开始 · 右侧 10 个标准字段均为空，原件片段未定位';
+    runBtn.disabled = false;
+    runBtn.textContent = '▶ 开始识别（示例）';
+  }
+
+  function tick() {
+    if (idx >= DATA.length) {
+      timer = null;
+      statusEl.className = 'air-status done';
+      statusEl.textContent = '✓ 识别完成：已定位 10 处原件片段并回填 10 个标准字段，请人工核对（演示版不保存）';
+      runBtn.disabled = false;
+      runBtn.textContent = '↻ 再演示一次';
+      return;
+    }
+    var d = DATA[idx];
+    var card = document.querySelector('.air-field[data-k="' + d.k + '"]');
+    if (card) {
+      var input = card.querySelector('input,textarea');
+      if (input) input.value = d.v;
+      card.classList.add('filled');
+      var tag = card.querySelector('.air-lb i');
+      if (tag) { tag.textContent = '原件已定位'; tag.className = 'ok'; }
+    }
+    var mark = document.querySelector('.air-paper mark[data-k="' + d.k + '"]');
+    if (mark) mark.classList.add('hit');
+    idx += 1;
+    bar.style.width = (idx / DATA.length * 100) + '%';
+    statusEl.className = 'air-status busy';
+    statusEl.textContent = '正在归纳第 ' + idx + ' / ' + DATA.length + ' 项：' + d.label + ' …';
+    timer = setTimeout(tick, delay);
+  }
+
+  runBtn.addEventListener('click', function () {
+    reset();
+    runBtn.disabled = true;
+    runBtn.textContent = '识别中…';
+    statusEl.className = 'air-status busy';
+    statusEl.textContent = '① 已读取示例原件文字层　② 正在按标准字段归纳…';
+    timer = setTimeout(tick, reduced ? 0 : 320);
+  });
+  resetBtn.addEventListener('click', reset);
+  reset();
+
+  // 便于直接分享「打开即演示」的链接：?demo=1 自动开始一次识别
+  if (new URLSearchParams(window.location.search).get('demo') === '1') {
+    setTimeout(function () { runBtn.click(); }, 400);
+  }
+})();
+</script>
+{% endblock %}

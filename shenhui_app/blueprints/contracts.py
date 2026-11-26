@@ -161,7 +161,8 @@ def list_contracts():
         base_args=base_args,
         sort=sort,
         order="desc" if reverse else "asc",
-        ai_ready=is_configured(),
+        # 演示态未配置 API Key，也要露出「AI 识别合同」入口（点击进纯前端示例页）
+        ai_ready=is_configured() or bool(current_app.config.get("DEMO_MODE")),
     )
 
 
@@ -229,7 +230,7 @@ def contract_detail(cid):
     return render_template(
         "contract_detail.html",
         contract=contract,
-        ai_ready=is_configured(),
+        ai_ready=is_configured() or bool(current_app.config.get("DEMO_MODE")),
         attachments=attachments_for("contract", cid),
         logs=ContractStatusLog.query.filter_by(contract_id=cid).order_by(
             ContractStatusLog.created_at.desc()
@@ -477,11 +478,23 @@ def _run_ai_job(app, job_id):
 @login_required
 @module_permission("contract", "edit")
 def ai_recognize_page():
-    """AI 识别合同：上传/选择附件 → 进度 → 左预览右字段核对保存。"""
+    """AI 识别合同：上传/选择附件 → 进度 → 左预览右字段核对保存。
+
+    演示态（DEMO_MODE）不读取 Key、不调接口，改为渲染纯前端的自动回填示例页。
+    """
     from utils.ai_ocr import is_configured
 
     cid = request.args.get("cid", type=int)
     contract = get_scoped_or_404(Contract, cid) if cid else None
+
+    if current_app.config.get("DEMO_MODE"):
+        return render_template(
+            "contract_ai_demo.html",
+            contract=contract,
+            back_url=url_for("contracts.contract_detail", cid=cid) if cid
+                     else url_for("contracts.list_contracts"),
+        )
+
     return render_template(
         "contract_ai_recognize.html",
         contract=contract,

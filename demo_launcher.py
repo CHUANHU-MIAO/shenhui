@@ -7,7 +7,8 @@
 1. 用独立数据目录（默认 ./runtime）初始化空库并灌入演示数据与固定附件；
 2. 打开免登录演示模式：访问链接直接进工作台首页，不出现登录页；
 3. 挂一层只读拦截：浏览、筛选、导出、附件预览/下载可用，上传与新增/修改一律拦下；
-4. 把 AI 合同识别 / OCR 入口统一替换成「功能模块正在调试」提示。
+4. AI 合同识别主页换成「演示版不提供 API 调用 + 自动回填字段示例」页；
+   其余 AI / OCR 子接口仍统一显示「功能模块正在调试」提示。
 
 启动：python demo_launcher.py        访问 http://127.0.0.1:8000
 托管：读取 PORT 环境变量并在 0.0.0.0 上监听，可直接挂到云服务器 / Nginx 后面。
@@ -32,6 +33,8 @@ from extensions import db  # noqa: E402
 DEMO_USERNAME = "admin"
 
 app = create_app()
+# 演示态标记：让合同台账 / 详情显示 AI 识别入口，并让识别主页渲染纯前端示例
+app.config["DEMO_MODE"] = True
 # 演示只读：关掉 CSRF 校验，避免"被拦截的提交"先被 400 掉，看到的提示不友好
 app.config["WTF_CSRF_ENABLED"] = False
 
@@ -139,8 +142,12 @@ def demo_guard():
         if user and user.status == "启用":
             login_user(user)
 
-    # AI / OCR：入口一律显示调试提示（含系统设置里的「测试 AI 连接」）
-    if path.startswith("/contracts/ai-recognize") or path == "/settings/test-ai":
+    # AI 识别主页：交给蓝图渲染「演示版不提供 API 调用 + 自动回填示例」页（纯前端，无写操作）
+    if path == "/contracts/ai-recognize":
+        return None
+
+    # AI / OCR 子接口：一律显示调试提示（含系统设置里的「测试 AI 连接」）
+    if path.startswith("/contracts/ai-recognize/") or path == "/settings/test-ai":
         return _html(AI_DEBUG)
 
     # 只读：除登录外的所有写操作（上传、新增、编辑、删除、作废、改状态）一律拦截
