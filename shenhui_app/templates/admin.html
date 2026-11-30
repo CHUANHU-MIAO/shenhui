@@ -100,9 +100,6 @@
 <div class="card">
   <h2>权限矩阵 <span class="muted small">部门 × 模块 × 动作</span></h2>
   <p class="muted small" style="margin:-4px 0 12px">按部门授权，部门内成员继承本部门权限；超级管理员不受限制。</p>
-  {% if demo_mode %}
-  <div class="flash success">演示环境特例：本页开关<b>可现场调整并立即保存</b>，用于演示部门权限差异。勾选或取消后自动生效；超级管理员不受矩阵限制，请点顶栏「退出 / 切换」选择部门账号，查看侧栏菜单与按钮的变化。</div>
-  {% endif %}
   <form id="permForm" method="post" action="{{ url_for('admin.save_permissions') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="tbl-wrap"><table class="mx">
@@ -130,20 +127,8 @@
     </table></div>
     <div class="form-actions">
       <button class="btn" type="submit">保存权限</button>
-      {% if demo_mode %}<a class="btn ghost" href="/demo/reset-permissions">恢复演示默认</a>{% endif %}
     </div>
   </form>
-  {% if demo_mode %}
-  <script>
-  (function () {
-    var form = document.getElementById('permForm');
-    if (!form) return;
-    form.addEventListener('change', function (e) {
-      if (e.target && e.target.type === 'checkbox') form.submit();
-    });
-  })();
-  </script>
-  {% endif %}
 </div>
 
 <div class="card">

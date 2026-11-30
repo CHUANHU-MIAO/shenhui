@@ -45,7 +45,6 @@ def inject_common():
         return [(r.value, r.label) for r in rows]
 
     return {
-        "demo_mode": bool(current_app.config.get("DEMO_MODE")),
         "contract_status_options": contract_status_options,
         "previewable": previewable,
         "dict_options": dict_options,

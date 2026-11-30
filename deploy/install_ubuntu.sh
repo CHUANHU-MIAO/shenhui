@@ -1,47 +1,46 @@
 #!/usr/bin/env bash
 # ==============================================================
-# 金方砖 官网 + 综合业务管理平台演示版 · Ubuntu 一键安装
+# 金方砖官网 + 综合业务管理平台（正式版）· Ubuntu 一键安装
 #
 # 服务器上 git clone 仓库后，在仓库目录里执行：
-#   sudo bash deploy/install_ubuntu.sh 121.43.152.108    # 完整安装（官网 + 演示）
+#   sudo bash deploy/install_ubuntu.sh 121.43.152.108    # 完整安装（官网 + 业务系统）
 #
 # 分两阶段部署（服务器 80/443 已有站点、8080 被其它服务占用时用）：
-#   ① 只把演示系统跑起来，完全不碰 80/443 与现有 Nginx 站点：
+#   ① 只把业务系统跑起来，完全不碰 80/443 与现有 Nginx 站点：
 #      WEBSITE=0 DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh
 #   ② 官网要上线时再跑一次完整安装（把官网放到 80 端口按域名匹配）：
 #      sudo bash deploy/install_ubuntu.sh jinfangzhuan.cn
 #
-# WEBSITE=0 时只生成演示段 Nginx 配置，不复制官网文件、不改 demo-config.js、
-# 不占用 80 端口；演示库在首次启动时自动建库并灌入样例数据。
+# WEBSITE=0 时只生成业务系统反代配置，不复制官网文件、不改 demo-config.js、
+# 不占用 80 端口；数据库首次启动由 app.py init-db 自动建立。
 #
 # 端口冲突时可覆盖（三个都能改）：
 #   APP_PORT=8100 DEMO_PORT=8181 WEB_PORT=8081 \
 #     sudo -E bash deploy/install_ubuntu.sh 121.43.152.108
 #
-# 有域名 + HTTPS 时直接给完整地址：
-#   DEMO_PUBLIC_URL=https://demo.example.com/ \
-#     sudo -E bash deploy/install_ubuntu.sh example.com
+# 官网上的业务系统入口地址用 DEMO_PUBLIC_URL 覆盖：
+#   DEMO_PUBLIC_URL=http://121.43.152.108:8081/ sudo -E bash deploy/install_ubuntu.sh jinfangzhuan.cn
 # ==============================================================
 set -euo pipefail
 
 HOST="${1:-121.43.152.108}"
 APP_PORT="${APP_PORT:-8000}"        # Flask 后端，仅监听 127.0.0.1
-DEMO_PORT="${DEMO_PORT:-8080}"      # Nginx 对外承载演示系统
+DEMO_PORT="${DEMO_PORT:-8080}"      # Nginx 对外承载业务系统
 WEB_PORT="${WEB_PORT:-80}"          # Nginx 对外承载官网静态页
-WEBSITE="${WEBSITE:-1}"             # 0 = 只装演示（第一阶段），1 = 官网 + 演示
+WEBSITE="${WEBSITE:-1}"             # 0 = 只装业务系统（第一阶段），1 = 官网 + 业务系统
 # 默认指向本项目固定公网 IP：HOST 常传官网域名，而 Cloudflare 不代理 8081，
-# 用域名拼按钮地址会打不开。换服务器或改用演示子域名时用 DEMO_PUBLIC_URL 覆盖。
+# 用域名拼按钮地址会打不开。换服务器时用 DEMO_PUBLIC_URL 覆盖。
 DEMO_PUBLIC_URL="${DEMO_PUBLIC_URL:-http://121.43.152.108:${DEMO_PORT}/}"
 
 PKG_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="/opt/shenhui-demo"
+DEST="/opt/shenhui"
 WEBROOT="/var/www/jinfangzhuan"
 
 if [[ "$WEBSITE" == "1" ]]; then
-  MODE_NOTE="官网 + 演示"
+  MODE_NOTE="官网 + 业务系统"
   WEB_NOTE=" / 官网 $WEB_PORT"
 else
-  MODE_NOTE="仅演示（第一阶段）"
+  MODE_NOTE="仅业务系统（第一阶段）"
   WEB_NOTE=""
 fi
 
@@ -68,8 +67,8 @@ own_nginx_listen() {
 }
 
 # 重复安装时先停掉自己，避免把自身占的端口误判成冲突
-if systemctl is-active --quiet shenhui-demo 2>/dev/null; then
-  systemctl stop shenhui-demo
+if systemctl is-active --quiet shenhui 2>/dev/null; then
+  systemctl stop shenhui
 fi
 
 for p in "$APP_PORT" "$DEMO_PORT"; do
@@ -89,7 +88,7 @@ if [[ "$WEBSITE" == "1" ]] && port_busy "$WEB_PORT"; then
   echo "  若不是 Nginx，请用 WEB_PORT=其它端口 重新运行。"
 fi
 echo "安装模式：$MODE_NOTE"
-echo "端口：后端 $APP_PORT / 演示 $DEMO_PORT$WEB_NOTE"
+echo "端口：后端 $APP_PORT / 业务系统 $DEMO_PORT$WEB_NOTE"
 echo
 
 echo "== 1. 检查系统依赖 =="
@@ -109,11 +108,9 @@ fi
 echo
 
 echo "== 2. 释放程序文件（仓库 -> 运行目录）=="
-mkdir -p "$DEST/shenhui_app" "$DEST/demo_assets/raw" "$DEST/runtime"
+mkdir -p "$DEST/shenhui_app" "$DEST/runtime"
 cp -a "$PKG_ROOT/shenhui_app/."     "$DEST/shenhui_app/"
-cp -a "$PKG_ROOT/demo_assets/raw/." "$DEST/demo_assets/raw/"
-cp -a "$PKG_ROOT/demo_launcher.py" "$PKG_ROOT/demo_seed.py" \
-      "$PKG_ROOT/requirements.txt"  "$DEST/"
+cp -a "$PKG_ROOT/requirements.txt"  "$DEST/"
 if [[ "$WEBSITE" == "1" ]]; then
   mkdir -p "$WEBROOT/assets"
   cp -a "$PKG_ROOT/website/." "$WEBROOT/"
@@ -121,8 +118,8 @@ if [[ "$WEBSITE" == "1" ]]; then
 else
   echo "第一阶段：官网文件暂不释放，80/443 现有站点保持原样"
 fi
-# 仓库里不含 runtime/：首次启动由 demo_launcher.py 自动建库并灌 10 客户 / 14 合同 / 9 时效 / 10 附件
-echo "程序目录：$DEST（演示库首次启动自动生成）"
+# 仓库里不含 runtime/：首次启动由 app.py init-db 自动建库
+echo "程序目录：$DEST（数据库首次启动自动生成）"
 echo
 
 echo "== 3. 创建 Python 虚拟环境并安装依赖 =="
@@ -133,7 +130,7 @@ fi
 echo "依赖安装完成（Flask / Flask-Login / Flask-SQLAlchemy / Flask-WTF / openpyxl / waitress）"
 echo
 
-echo "== 4. 官网上「第二套演示」按钮的地址 =="
+echo "== 4. 官网上业务系统入口按钮的地址 =="
 echo "本次采用地址：$DEMO_PUBLIC_URL"
 if [[ "$WEBSITE" == "1" ]]; then
   sed -i "s|^window.DEMO_URL = .*|window.DEMO_URL = \"${DEMO_PUBLIC_URL}\";|" \
@@ -142,15 +139,15 @@ if [[ "$WEBSITE" == "1" ]]; then
   echo "第一套 DEMO_URL_PMS（5005）保持原样，不改动"
 else
   echo "第一阶段不写官网文件；第二阶段跑完整安装时会写入这一行"
-  echo "若第二套已配好演示子域名，第二阶段用 DEMO_PUBLIC_URL=https://.../ 覆盖"
+  echo "第二阶段用 DEMO_PUBLIC_URL=https://.../ 覆盖"
 fi
 echo
 
 echo "== 5. 生成 systemd 服务 =="
 sed -e "s|Environment=PORT=8000|Environment=PORT=${APP_PORT}|" \
-    "$PKG_ROOT/deploy/shenhui-demo.service" \
-    > /etc/systemd/system/shenhui-demo.service
-echo "ExecStart=$DEST/.venv/bin/python3 demo_launcher.py  PORT=$APP_PORT"
+    "$PKG_ROOT/deploy/shenhui.service" \
+    > /etc/systemd/system/shenhui.service
+echo "ExecStart=$DEST/.venv/bin/python3 app.py  PORT=$APP_PORT"
 echo
 
 echo "== 6. 生成 Nginx 配置 =="
@@ -174,11 +171,11 @@ if [[ "$WEBSITE" == "1" ]]; then
     echo "检测到已有 default_server 站点，官网段改为 server_name ${HOST} www.${HOST} 共用 ${WEB_PORT} 端口"
   fi
 else
-  # 第一阶段：只有演示段，绝不监听 80/443，不碰现有站点
-  cp "$PKG_ROOT/deploy/nginx-demo-only.conf" "$CONF"
+  # 第一阶段：只有业务系统反代，绝不监听 80/443，不碰现有站点
+  cp "$PKG_ROOT/deploy/nginx-app-only.conf" "$CONF"
   sed -i -e "s|listen 8080;|listen ${DEMO_PORT};|g" \
          -e "s|http://127.0.0.1:8000|http://127.0.0.1:${APP_PORT}|g" "$CONF"
-  echo "仅演示模式：Nginx 只新增 listen ${DEMO_PORT}（反代 127.0.0.1:${APP_PORT}），80/443 不受影响"
+  echo "仅业务系统模式：Nginx 只新增 listen ${DEMO_PORT}（反代 127.0.0.1:${APP_PORT}），80/443 不受影响"
 fi
 ln -sfn "$CONF" /etc/nginx/sites-enabled/jinfangzhuan
 nginx -t
@@ -201,16 +198,16 @@ echo
 
 echo "== 8. 启动服务 =="
 systemctl daemon-reload
-systemctl enable shenhui-demo >/dev/null
+systemctl enable shenhui >/dev/null
 # 重复安装（git pull 后重跑）必须 restart，否则 waitress 仍跑旧代码
-systemctl restart shenhui-demo
-echo "shenhui-demo 已重启，加载本次释放的代码"
+systemctl restart shenhui
+echo "shenhui 已重启，加载本次释放的代码"
 systemctl enable --now nginx >/dev/null 2>&1 || systemctl start nginx
 systemctl reload nginx
-systemctl is-active shenhui-demo | sed 's/^/shenhui-demo: /'
+systemctl is-active shenhui | sed 's/^/shenhui: /'
 echo
 
-echo "== 9. 本机健康检查（首次启动需建库灌数据，最多等 30 秒）=="
+echo "== 9. 本机健康检查（首次启动需建库，最多等 30 秒）=="
 for i in $(seq 1 15); do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${APP_PORT}/" || true)
   [[ "$code" == "200" ]] && break
@@ -228,22 +225,22 @@ fi
 echo
 
 echo "==================== 部署完成 ===================="
-echo "第二套演示：  http://${HOST}:${DEMO_PORT}/"
+echo "业务系统：    http://${HOST}:${DEMO_PORT}/"
 echo "按钮拟用地址：$DEMO_PUBLIC_URL"
-echo "第一套演示：  http://${HOST}:5005/   （服务器原有服务，未改动）"
+echo "PMS 入口：    http://${HOST}:5005/   （服务器原有服务，未改动）"
 echo "后端 ${APP_PORT} 只监听 127.0.0.1，不对公网开放"
 if [[ "$WEBSITE" == "0" ]]; then
   echo
   echo "【第一阶段完成】官网还没挂。第二阶段执行（端口要与第一阶段一致）："
   echo "  DEMO_PUBLIC_URL=http://121.43.152.108:8081/ DEMO_PORT=8081 bash deploy/install_ubuntu.sh jinfangzhuan.cn"
   echo "  （DEMO_PUBLIC_URL 必须显式给 IP，否则按钮会写成 域名:8081 而打不开；"
-  echo "   若演示另有子域名，改成 DEMO_PUBLIC_URL=https://demo.你的域名/）"
+  echo "   若另有入口域名，改成 DEMO_PUBLIC_URL=https://你的域名/）"
 fi
 echo
 echo "常用命令："
-echo "  systemctl status shenhui-demo        # 看状态"
-echo "  systemctl restart shenhui-demo      # 重启演示"
-echo "  journalctl -u shenhui-demo -f       # 看实时日志"
+echo "  systemctl status shenhui              # 看状态"
+echo "  systemctl restart shenhui      # 重启业务系统"
+echo "  journalctl -u shenhui -f             # 看实时日志"
 echo "  sudo bash deploy/check_ports.sh     # 查端口与服务"
-echo "  更新代码：在仓库目录执行 sudo git pull，再重跑本脚本（不会清空演示数据）"
+echo "  更新代码：在仓库目录执行 sudo git pull，再重跑本脚本（不会清空业务数据）"
 echo "=================================================="

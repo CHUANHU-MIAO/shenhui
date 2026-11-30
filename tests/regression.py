@@ -16,7 +16,6 @@ APP_DIR = ROOT / "shenhui_app"
 
 # 必须在 import app 之前设置：Config 在导入时读取这些环境变量
 os.environ["SHENHUI_DATA_DIR"] = str(DATA)
-os.environ["SHENHUI_NO_LOGIN"] = "1"
 sys.path.insert(0, str(APP_DIR))
 
 from app import create_app, init_db  # noqa: E402
@@ -44,15 +43,19 @@ def main():
     fresh()
     app = create_app()
     app.config["WTF_CSRF_ENABLED"] = False
-    app.config["DEMO_MODE"] = False
     with app.app_context():
         init_db()
         # 测试夹具：清掉"首次登录强制改密码"标记，否则所有页面都被 302 到改密页
         admin = User.query.filter_by(username="admin").first()
         admin.must_change_password = False
         db.session.commit()
+        admin_id = admin.id
 
     c = app.test_client()
+    # 演示免登录已移除，用会话注入模拟正常登录
+    with c.session_transaction() as sess:
+        sess["_user_id"] = str(admin_id)
+        sess["_fresh"] = True
 
     # ---- 1. 登录与首页 ----
     r = c.get("/")

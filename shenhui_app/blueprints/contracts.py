@@ -66,7 +66,7 @@ def _save_files_for(contract):
 
 def _ai_ready():
     from utils.ai_ocr import is_configured
-    return is_configured() or bool(current_app.config.get("DEMO_MODE"))
+    return is_configured()
 
 
 @bp.route("/contracts")
@@ -318,19 +318,11 @@ def _run_ai_job(app, job_id):
 @bp.route("/contracts/ai-recognize")
 @login_required
 def ai_recognize_page():
-    """AI 识别合同：演示态渲染纯前端示例页，正式态渲染字段核对页。"""
-    action = "view" if current_app.config.get("DEMO_MODE") else "edit"
-    if not current_user.has_permission("contract", action):
+    """AI 识别合同：渲染字段核对页，识别结果仅作建议由人工确认。"""
+    if not current_user.has_permission("contract", "edit"):
         abort(403)
     cid = request.args.get("cid", type=int)
     contract = get_scoped_or_404(Contract, cid) if cid else None
-    if current_app.config.get("DEMO_MODE"):
-        return render_template(
-            "contract_ai_demo.html",
-            contract=contract,
-            back_url=url_for("contracts.contract_detail", cid=cid) if cid
-                     else url_for("contracts.list_contracts"),
-        )
     from utils.ai_ocr import is_configured
     return render_template(
         "contract_ai_recognize.html",

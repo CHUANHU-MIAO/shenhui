@@ -67,9 +67,4 @@ class Config:
     # 单次请求总体积上限（登记表单支持多文件上传，按单文件 20MB × 约 6 个预留）
     MAX_CONTENT_LENGTH = 120 * 1024 * 1024
     TEMPLATES_AUTO_RELOAD = True
-    # 免登录演示模式：SHENHUI_NO_LOGIN=1 时访问即自动以 admin 身份进入工作台。
-    # 生产部署保持默认关闭（0），演示副本由 demo_launcher.py 自动置为 1。
-    # 演示副本（DEMO_MODE=1）在此基础上支持退出登录并从账号选择页切换部门账号；
-    # 仅手工设置 NO_LOGIN 而无 DEMO_MODE 时，仍是旧行为：不出现登录页、不显示退出入口。
-    NO_LOGIN = os.environ.get("SHENHUI_NO_LOGIN", "0").strip().lower() in {"1", "true", "yes", "on"}
 

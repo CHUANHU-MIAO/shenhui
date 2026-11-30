@@ -61,7 +61,7 @@ def create_app(config_class=Config):
     app.context_processor(inject_common)
     register_errors(app)
 
-    # ---- 请求钩子：演示免登录、首登强制改密、抽屉跳转 ----
+    # ---- 请求钩子：首登强制改密、抽屉跳转 ----
     from web.hooks import register_hooks
     register_hooks(app)
 
@@ -73,7 +73,7 @@ def create_app(config_class=Config):
 
 
 # ---------------------------------------------------------------- 兼容导出
-# 历史调用点：demo_launcher.py / tests / blueprints/admin.py 从 app 导入这些名字。
+# 历史调用点：tests / blueprints/admin.py 从 app 导入这些名字。
 from cli.db_init import app_context, init_db, migrate_columns, seed_department_permissions  # noqa: E402,F401
 
 

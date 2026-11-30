@@ -1,5 +1,5 @@
 from flask import (
-    Blueprint, current_app, flash, redirect, render_template, request, url_for,
+    Blueprint, flash, redirect, render_template, request, url_for,
 )
 from flask_login import current_user, login_required, login_user, logout_user
 
@@ -12,9 +12,6 @@ bp = Blueprint("auth", __name__)
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
-    # 演示模式不看登录页：直接进工作台
-    if current_app.config.get("NO_LOGIN"):
-        return redirect(url_for("dashboard.index"))
     if current_user.is_authenticated:
         return redirect(url_for("dashboard.index"))
 
@@ -45,9 +42,6 @@ def login():
 @bp.route("/change-password", methods=["GET", "POST"])
 @login_required
 def change_password():
-    # 演示模式没有账号体系，直接回工作台
-    if current_app.config.get("NO_LOGIN"):
-        return redirect(url_for("dashboard.index"))
     forced = bool(current_user.must_change_password)
     if request.method == "POST":
         old = request.form.get("old_password") or ""
@@ -72,12 +66,6 @@ def change_password():
 @bp.route("/logout")
 @login_required
 def logout():
-    # 演示副本支持退出并切换到其它部门账号，统一交给演示账号选择页
-    if current_app.config.get("DEMO_MODE"):
-        return redirect("/demo/logout")
-    # 旧版免登录模式没有"退出"这件事，误点也直接回工作台
-    if current_app.config.get("NO_LOGIN"):
-        return redirect(url_for("dashboard.index"))
     write_log("退出", "用户", current_user.id, "退出登录")
     db.session.commit()
     logout_user()

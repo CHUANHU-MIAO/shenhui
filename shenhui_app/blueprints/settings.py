@@ -55,7 +55,7 @@ def settings_page():
     values["upload_dir"] = get_setting("upload_dir", str(UPLOAD_DIR))
     values["recycle_dir"] = get_setting("recycle_dir", str(RECYCLE_DIR))
     values["backup_dir"] = get_setting("backup_dir", str(BACKUP_DIR))
-    # 页面只显示项目内相对路径，避免把本机绝对目录名暴露给演示访客
+    # 页面只显示项目内相对路径，避免暴露本机绝对目录名
     root = str(DATA_DIR.parent)
     for key in ("upload_dir", "recycle_dir", "backup_dir"):
         full = str(values[key])

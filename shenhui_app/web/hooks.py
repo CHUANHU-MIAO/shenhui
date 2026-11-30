@@ -1,11 +1,9 @@
-"""请求钩子：抽屉跳转、演示免登录、首登强制改密。
+"""请求钩子：抽屉跳转、首登强制改密。
 
 从 app.py 拆出（阶段 1）。这些是横切的会话流程控制，与具体业务无关。
 """
-from flask import redirect, render_template, request, url_for
+from flask import redirect, request, url_for
 from flask_login import current_user
-
-from models import User
 
 
 def register_hooks(app):
@@ -42,30 +40,6 @@ def register_hooks(app):
             if loc.startswith("/"):
                 resp.headers["Location"] = url_for("sh_saved", next=loc)
         return resp
-
-    @app.before_request
-    def auto_login_demo():
-        """免登录演示：打开链接直接进工作台，不再停在登录页。
-
-        只在 NO_LOGIN 打开时生效（演示副本由 demo_launcher.py 打开），
-        统一以 admin 身份进入，便于展示全部菜单与权限矩阵。
-        """
-        if not app.config.get("NO_LOGIN"):
-            return None
-        # 演示副本（DEMO_MODE）支持退出与切换账号，自动登录统一交给 demo_launcher 的拦截层
-        if app.config.get("DEMO_MODE"):
-            return None
-        from flask import session
-        from flask_login import login_user
-
-        if current_user.is_authenticated:
-            return None
-        user = User.query.filter_by(username="admin").first()
-        if user is None or user.status != "启用":
-            return None
-        login_user(user)
-        session.permanent = True
-        return None
 
     @app.before_request
     def force_password_change():

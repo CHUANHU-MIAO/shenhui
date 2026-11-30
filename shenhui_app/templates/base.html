@@ -71,13 +71,11 @@
       </a>
       {% endfor %}
 
-      {% if not config.NO_LOGIN %}
       <div class="group">账户</div>
       <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>
         <span class="tx">修改密码</span>
       </a>
-      {% endif %}
 
       {% if current_user.is_authenticated and ((current_user.role and current_user.role.name == '超级管理员') or (current_user.is_dept_admin and current_user.has_permission('dept', 'view'))) %}
       <div class="group">管理</div>
@@ -94,8 +92,7 @@
       {% endif %}
     </nav>
     <div class="side-foot">
-      {% if config.NO_LOGIN %}演示环境 · 只读浏览<br>样例数据 · 不含真实业务
-      {% else %}内网专机 · 数据自持<br>版本 V1.1 · 首期{% endif %}
+      内网专机 · 数据自持<br>版本 V1.1 · 首期
     </div>
   </aside>
 
@@ -108,17 +105,12 @@
       </label>
       <div class="crumb">{% block crumb %}首页{% endblock %}</div>
       <div class="me">
-        {% if config.NO_LOGIN %}<span class="demo-pill">演示版 · 只读</span>{% endif %}
         <div class="who2">
           <b>{{ current_user.real_name }}</b>
           <span>{{ current_user.role.name if current_user.role else '—' }}</span>
         </div>
         <div class="avatar">{{ current_user.real_name[0] if current_user.real_name else '·' }}</div>
-        {% if demo_mode %}
-        <a class="btn ghost sm" href="/demo/logout" title="退出当前账号，选择其它部门的演示账号">退出 / 切换</a>
-        {% elif not config.NO_LOGIN %}
         <a class="btn ghost sm" href="{{ url_for('auth.logout') }}">退出</a>
-        {% endif %}
       </div>
     </header>
     <div class="content">
