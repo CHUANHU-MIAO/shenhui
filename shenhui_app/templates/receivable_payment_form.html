@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}登记收款{% endblock %}
+{% block crumb %}应收账龄 / 登记收款{% endblock %}
+{% block content %}
+<h1 class="mb16">登记收款</h1>
+<form method="post" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="form-grid cols-2">
+    <div class="field"><label>收款单号</label><input name="payment_no" value="{{ form.payment_no if form else default_no }}" required></div>
+    <div class="field"><label>所属合同 *</label>
+      <select name="contract_id" required>
+        <option value="">请选择</option>
+        {% for c in contracts %}<option value="{{ c.id }}" {{ 'selected' if form and form.contract_id == c.id|string }}>{{ c.contract_no }} · {{ c.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field"><label>收款金额 *</label><input name="amount" type="number" step="0.01" min="0.01" value="{{ form.amount if form else '' }}" required></div>
+    <div class="field"><label>收款日期</label><input name="paid_date" type="date" value="{{ form.paid_date if form else '' }}"></div>
+    <div class="field"><label>方式</label><input name="method" value="{{ form.method if form else '' }}" placeholder="银行转账 / 现金 / 承兑"></div>
+    <div class="field full"><label>备注</label><textarea name="remark">{{ form.remark if form else '' }}</textarea></div>
+  </div>
+  <div class="form-actions"><button class="btn primary" type="submit">保存</button><a class="btn ghost" href="{{ url_for('receivables.aging_report') }}">取消</a></div>
+</form>
+{% endblock %}

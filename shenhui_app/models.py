@@ -263,22 +263,9 @@ class Contract(db.Model):
 
     @property
     def display_status(self):
-        if self.status == "pending":
-            return "待签署"
-        if self.status == "archived":
-            return "已归档"
-        if self.status == "terminated":
-            return "已终止"
-        r = self.remaining_days
-        if r is None:
-            return "履行中"
-        if r < 0:
-            return "已到期"
-        if r <= 7:
-            return "待续签"
-        if r <= 30:
-            return "临期"
-        return "履行中"
+        # 显示规则集中在 domain/contract.py，模型只做委托（阶段 3）
+        from domain.contract import display_status
+        return display_status(self.status, self.end_date)
 
 
 class ContractStatusLog(db.Model):
@@ -326,25 +313,14 @@ class ExpiryItem(db.Model):
 
     @property
     def level(self):
-        if self.status == "已作废":
-            return "void"
-        if not self.expiry_date:
-            return "longterm"
-        r = self.remaining_days
-        if r < 0:
-            return "expired"
+        # 分级规则集中在 domain/expiry.py，模型只做委托（阶段 4）
+        from domain.expiry import level_for
         try:
             w1 = int(get_setting("remind_w1", "10"))
             w2 = int(get_setting("remind_w2", "3"))
         except (TypeError, ValueError):
             w1, w2 = 10, 3
-        if r <= w2:
-            return "urgent"
-        if r <= w1:
-            return "warn"
-        if r <= 30:
-            return "near"
-        return "normal"
+        return level_for(self.expiry_date, self.status, w1=w1, w2=w2)
 
 
 LEVEL_LABELS = {
@@ -374,3 +350,132 @@ class ReminderLog(db.Model):
     send_date = db.Column(db.Date, nullable=False)
     sent_at = db.Column(db.DateTime, default=datetime.now)
     result = db.Column(db.String(16), default="成功")
+
+
+# ---------------------------------------------------------------- 主数据（阶段 5）
+# 规划：客户/供应商/物料/科目各有唯一主表，全系统唯一数据源，业务表通过外键引用。
+# 现阶段先建骨架表（可空），待 M6 采购/M8 MRP 落地时启用。
+
+class Supplier(db.Model):
+    """供应商主数据：M6 采购合同与 M8 MRP 的前置依赖。"""
+    __tablename__ = "suppliers"
+    __table_args__ = (
+        db.UniqueConstraint("supplier_no", name="uq_supplier_no"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    supplier_no = db.Column(db.String(32), nullable=False, index=True)
+    name = db.Column(db.String(255), nullable=False)
+    credit_code = db.Column(db.String(32))
+    contact = db.Column(db.String(64))
+    phone = db.Column(db.String(64))
+    address = db.Column(db.String(255))
+    status = db.Column(db.String(16), default="合作中")
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class Material(db.Model):
+    """物料主数据：M8 MRP 的前置依赖。"""
+    __tablename__ = "materials"
+    __table_args__ = (
+        db.UniqueConstraint("material_no", name="uq_material_no"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    material_no = db.Column(db.String(32), nullable=False, index=True)
+    name = db.Column(db.String(255), nullable=False)
+    spec = db.Column(db.String(128))
+    unit = db.Column(db.String(16))
+    category = db.Column(db.String(64))
+    status = db.Column(db.String(16), default="启用")
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+
+class AccountSubject(db.Model):
+    """会计科目主数据骨架：不碰财务总账，仅作为业务分类口径。"""
+    __tablename__ = "account_subjects"
+    __table_args__ = (
+        db.UniqueConstraint("code", name="uq_account_code"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(32), nullable=False, index=True)
+    name = db.Column(db.String(128), nullable=False)
+    category = db.Column(db.String(32))
+    status = db.Column(db.String(16), default="启用")
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+
+# ---------------------------------------------------------------- 凭证流水（阶段 6）
+# 规划：每笔业务动作生成一条不可修改、只能冲销的流水，绝不直接改金额。
+
+class LedgerEntry(db.Model):
+    """业务凭证流水：append-only，冲销通过新增反向记录实现，不改原记录。"""
+    __tablename__ = "ledger_entries"
+    id = db.Column(db.Integer, primary_key=True)
+    entry_no = db.Column(db.String(32), nullable=False, unique=True, index=True)
+    biz_type = db.Column(db.String(32), nullable=False, index=True)
+    biz_id = db.Column(db.Integer, nullable=False)
+    direction = db.Column(db.String(8), nullable=False)  # debit 增项 / credit 减项
+    amount = db.Column(db.Float, nullable=False)
+    summary = db.Column(db.String(255))
+    reverses_id = db.Column(db.Integer, db.ForeignKey("ledger_entries.id"))
+    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    operator_name = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    reverses = db.relationship("LedgerEntry", remote_side=[id])
+
+
+# ---------------------------------------------------------------- 应收账龄（阶段 8 / M1）
+# 规划红线：发票与合同多对多（中间表），开票≠收款，AI 只建议人确认。
+
+class Invoice(db.Model):
+    """发票：发票与合同通过 InvoiceContract 多对多关联。"""
+    __tablename__ = "invoices"
+    __table_args__ = (
+        db.UniqueConstraint("invoice_no", name="uq_invoice_no"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    invoice_no = db.Column(db.String(32), nullable=False, index=True)
+    title = db.Column(db.String(255))
+    amount = db.Column(db.Float, nullable=False, default=0)
+    invoice_date = db.Column(db.Date)
+    status = db.Column(db.String(16), default="有效")
+    source = db.Column(db.String(16), default="manual")  # manual / ai
+    remark = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    contracts = db.relationship(
+        "Contract", secondary="invoice_contracts", backref="invoices"
+    )
+
+
+class InvoiceContract(db.Model):
+    """发票-合同多对多中间表（一张发票覆盖多合同，一个合同多张票）。"""
+    __tablename__ = "invoice_contracts"
+    __table_args__ = (
+        db.UniqueConstraint("invoice_id", "contract_id", name="uq_invoice_contract"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    invoice_id = db.Column(db.Integer, db.ForeignKey("invoices.id"), nullable=False)
+    contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
+    allocated_amount = db.Column(db.Float, default=0)
+
+
+class Payment(db.Model):
+    """收款登记：先人工，余额与账龄由明细实时算，不存冗余字段。"""
+    __tablename__ = "payments"
+    __table_args__ = (
+        db.UniqueConstraint("payment_no", name="uq_payment_no"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    payment_no = db.Column(db.String(32), nullable=False, index=True)
+    contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
+    amount = db.Column(db.Float, nullable=False)
+    paid_date = db.Column(db.Date, nullable=False)
+    method = db.Column(db.String(32))
+    status = db.Column(db.String(16), default="有效")
+    source = db.Column(db.String(16), default="manual")  # manual / ai
+    remark = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    contract = db.relationship("Contract", backref="payments")

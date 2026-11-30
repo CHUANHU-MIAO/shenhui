@@ -1,6 +1,61 @@
 -- 金方砖综合业务管理平台 · SQLite 建表脚本（由 models.py 自动生成）
 -- 初始化时执行：python app.py init-db（会自动建表并写入本文件）
 
+-- view: v_contract_finance
+CREATE VIEW v_contract_finance AS
+        SELECT
+            c.id AS contract_id,
+            c.contract_no,
+            c.name AS contract_name,
+            c.customer_id,
+            c.amount AS contract_amount,
+            COALESCE((
+                SELECT SUM(i.amount) FROM invoices i
+                JOIN invoice_contracts ic ON ic.invoice_id = i.id
+                WHERE ic.contract_id = c.id AND i.status = '有效'
+            ), 0) AS invoiced,
+            COALESCE((
+                SELECT SUM(p.amount) FROM payments p
+                WHERE p.contract_id = c.id AND p.status = '有效'
+            ), 0) AS received,
+            c.amount - COALESCE((
+                SELECT SUM(p.amount) FROM payments p
+                WHERE p.contract_id = c.id AND p.status = '有效'
+            ), 0) AS receivable_balance
+        FROM contracts c;
+
+-- view: v_customer_summary
+CREATE VIEW v_customer_summary AS
+        SELECT
+            cu.id AS customer_id,
+            cu.customer_no,
+            cu.name AS customer_name,
+            COUNT(co.id) AS contract_count,
+            COALESCE(SUM(co.amount), 0) AS total_amount,
+            COALESCE(SUM((
+                SELECT SUM(p.amount) FROM payments p
+                WHERE p.contract_id = co.id AND p.status = '有效'
+            )), 0) AS total_received,
+            COALESCE(SUM(co.amount), 0) - COALESCE(SUM((
+                SELECT SUM(p.amount) FROM payments p
+                WHERE p.contract_id = co.id AND p.status = '有效'
+            )), 0) AS total_receivable
+        FROM customers cu
+        LEFT JOIN contracts co ON co.customer_id = cu.id
+        GROUP BY cu.id;
+
+-- table: account_subjects
+CREATE TABLE account_subjects (
+	id INTEGER NOT NULL, 
+	code VARCHAR(32) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	category VARCHAR(32), 
+	status VARCHAR(16), 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_account_code UNIQUE (code)
+);
+
 -- table: attachments
 CREATE TABLE attachments (
 	id INTEGER NOT NULL, 
@@ -157,6 +212,65 @@ CREATE TABLE expiry_items (
 	FOREIGN KEY(owner_id) REFERENCES users (id)
 );
 
+-- table: invoice_contracts
+CREATE TABLE invoice_contracts (
+	id INTEGER NOT NULL, 
+	invoice_id INTEGER NOT NULL, 
+	contract_id INTEGER NOT NULL, 
+	allocated_amount FLOAT, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_invoice_contract UNIQUE (invoice_id, contract_id), 
+	FOREIGN KEY(invoice_id) REFERENCES invoices (id), 
+	FOREIGN KEY(contract_id) REFERENCES contracts (id)
+);
+
+-- table: invoices
+CREATE TABLE invoices (
+	id INTEGER NOT NULL, 
+	invoice_no VARCHAR(32) NOT NULL, 
+	title VARCHAR(255), 
+	amount FLOAT NOT NULL, 
+	invoice_date DATE, 
+	status VARCHAR(16), 
+	source VARCHAR(16), 
+	remark TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_invoice_no UNIQUE (invoice_no)
+);
+
+-- table: ledger_entries
+CREATE TABLE ledger_entries (
+	id INTEGER NOT NULL, 
+	entry_no VARCHAR(32) NOT NULL, 
+	biz_type VARCHAR(32) NOT NULL, 
+	biz_id INTEGER NOT NULL, 
+	direction VARCHAR(8) NOT NULL, 
+	amount FLOAT NOT NULL, 
+	summary VARCHAR(255), 
+	reverses_id INTEGER, 
+	operator_id INTEGER, 
+	operator_name VARCHAR(64), 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(reverses_id) REFERENCES ledger_entries (id), 
+	FOREIGN KEY(operator_id) REFERENCES users (id)
+);
+
+-- table: materials
+CREATE TABLE materials (
+	id INTEGER NOT NULL, 
+	material_no VARCHAR(32) NOT NULL, 
+	name VARCHAR(255) NOT NULL, 
+	spec VARCHAR(128), 
+	unit VARCHAR(16), 
+	category VARCHAR(64), 
+	status VARCHAR(16), 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_material_no UNIQUE (material_no)
+);
+
 -- table: op_logs
 CREATE TABLE op_logs (
 	id INTEGER NOT NULL, 
@@ -169,6 +283,23 @@ CREATE TABLE op_logs (
 	result VARCHAR(16), 
 	created_at DATETIME, 
 	PRIMARY KEY (id)
+);
+
+-- table: payments
+CREATE TABLE payments (
+	id INTEGER NOT NULL, 
+	payment_no VARCHAR(32) NOT NULL, 
+	contract_id INTEGER NOT NULL, 
+	amount FLOAT NOT NULL, 
+	paid_date DATE NOT NULL, 
+	method VARCHAR(32), 
+	status VARCHAR(16), 
+	source VARCHAR(16), 
+	remark TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_payment_no UNIQUE (payment_no), 
+	FOREIGN KEY(contract_id) REFERENCES contracts (id)
 );
 
 -- table: permissions
@@ -218,6 +349,22 @@ CREATE TABLE settings (
 	PRIMARY KEY ("key")
 );
 
+-- table: suppliers
+CREATE TABLE suppliers (
+	id INTEGER NOT NULL, 
+	supplier_no VARCHAR(32) NOT NULL, 
+	name VARCHAR(255) NOT NULL, 
+	credit_code VARCHAR(32), 
+	contact VARCHAR(64), 
+	phone VARCHAR(64), 
+	address VARCHAR(255), 
+	status VARCHAR(16), 
+	created_at DATETIME, 
+	updated_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_supplier_no UNIQUE (supplier_no)
+);
+
 -- table: users
 CREATE TABLE users (
 	id INTEGER NOT NULL, 
@@ -234,6 +381,9 @@ CREATE TABLE users (
 	FOREIGN KEY(dept_id) REFERENCES depts (id), 
 	FOREIGN KEY(role_id) REFERENCES roles (id)
 );
+
+-- index: ix_account_subjects_code
+CREATE INDEX ix_account_subjects_code ON account_subjects (code);
 
 -- index: ix_attachments_biz_type
 CREATE INDEX ix_attachments_biz_type ON attachments (biz_type);
@@ -259,8 +409,26 @@ CREATE INDEX ix_expiry_items_expiry_date ON expiry_items (expiry_date);
 -- index: ix_expiry_items_item_no
 CREATE UNIQUE INDEX ix_expiry_items_item_no ON expiry_items (item_no);
 
+-- index: ix_invoices_invoice_no
+CREATE INDEX ix_invoices_invoice_no ON invoices (invoice_no);
+
+-- index: ix_ledger_entries_biz_type
+CREATE INDEX ix_ledger_entries_biz_type ON ledger_entries (biz_type);
+
+-- index: ix_ledger_entries_entry_no
+CREATE UNIQUE INDEX ix_ledger_entries_entry_no ON ledger_entries (entry_no);
+
+-- index: ix_materials_material_no
+CREATE INDEX ix_materials_material_no ON materials (material_no);
+
 -- index: ix_op_logs_created_at
 CREATE INDEX ix_op_logs_created_at ON op_logs (created_at);
+
+-- index: ix_payments_payment_no
+CREATE INDEX ix_payments_payment_no ON payments (payment_no);
+
+-- index: ix_suppliers_supplier_no
+CREATE INDEX ix_suppliers_supplier_no ON suppliers (supplier_no);
 
 -- index: ix_users_username
 CREATE UNIQUE INDEX ix_users_username ON users (username);

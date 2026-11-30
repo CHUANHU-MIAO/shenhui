@@ -23,21 +23,11 @@ FORM_FIELDS = [
     "dept_id", "owner_id", "status", "remark", "apply_note",
 ]
 
-# 文件名里带这些词的附件按「申报说明」归类，其余视为证照原件
-NOTE_HINTS = ("申报说明", "申报材料", "换证说明", "年审说明", "情况说明")
+from domain import expiry as expiry_rules
 
-
-def is_declare_note(filename):
-    return any(h in (filename or "") for h in NOTE_HINTS)
-
-
-def ai_apply_ready(item, attachments):
-    """AI 辅助申报入口的显示门槛：已有原件，且有申报说明（文本或附件均可）。"""
-    has_original = any(not is_declare_note(a.original_name) for a in attachments)
-    has_note = bool((getattr(item, "apply_note", "") or "").strip()) or any(
-        is_declare_note(a.original_name) for a in attachments
-    )
-    return has_original and has_note
+# 纯规则委托领域层（阶段 4）
+is_declare_note = expiry_rules.is_declare_note
+ai_apply_ready = expiry_rules.ai_apply_ready
 
 
 # 建设中页面的示意内容：正式上线时由实时检索结果整段替换

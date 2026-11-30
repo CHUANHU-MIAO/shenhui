@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}应收账龄{% endblock %}
+{% block crumb %}合同管理 / 应收账龄{% endblock %}
+{% block content %}
+<h1 class="mb16">应收账龄</h1>
+<p class="muted mb16">应收余额 = 合同额 − 有效收款，从明细实时计算，不存冗余字段；开票与收款分别登记，互不替代。</p>
+<div class="card">
+  <div class="row-between">
+    <h2>账龄汇总</h2>
+    <div>
+      <a class="btn primary" href="{{ url_for('receivables.new_payment') }}">登记收款</a>
+      <a class="btn ghost" href="{{ url_for('receivables.new_invoice') }}">登记发票</a>
+    </div>
+  </div>
+  <div class="stats">
+    {% for bucket, amount in summary.items() %}
+    <div class="stat"><div class="num">{{ '{:,.0f}'.format(amount) }}</div><div class="label">{{ bucket }}</div></div>
+    {% endfor %}
+  </div>
+</div>
+<div class="card">
+  <h2>合同应收明细</h2>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>合同</th><th>合同额</th><th>已收款</th><th>应收余额</th><th>账龄</th><th>分桶</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td><a href="{{ url_for('contracts.contract_detail', cid=r.contract.id) }}">{{ r.contract.contract_no }}</a> {{ r.contract.name }}</td>
+        <td class="right">{{ '{:,.2f}'.format(r.contract.amount or 0) }}</td>
+        <td class="right">{{ '{:,.2f}'.format(r.received) }}</td>
+        <td class="right"><b>{{ '{:,.2f}'.format(r.balance) }}</b></td>
+        <td class="right">{{ r.aging_days if r.aging_days is not none else '—' }}</td>
+        <td>{{ r.bucket }}</td>
+      </tr>
+    {% else %}<tr><td colspan="6" class="empty">暂无合同</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""客户维护：客户档案、联系人、跟进记录、与合同关联。方案外新增模块，独立授权。"""
+"""客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
 from datetime import date
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
@@ -6,12 +6,10 @@ from flask_login import current_user, login_required
 
 from config import CUSTOMER_TYPES
 from decorators import module_permission
-from extensions import db
-from models import Customer, CustomerContact, CustomerFollowup, User, Dept
-from utils.audit import write_log
-from utils.people import user_name
-from utils.dateutil_cn import parse_cn_date
-from utils.scope import apply_scope, get_scoped_or_404
+from repositories import customer_repo as repo
+from domain import customer as rules
+from services import customer_service as svc
+from utils.scope import get_scoped_or_404
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
 bp = Blueprint("customers", __name__)
@@ -20,17 +18,6 @@ FORM_FIELDS = [
     "customer_no", "name", "credit_code", "type", "industry", "region",
     "level", "status", "owner_id", "dept_id", "address", "remark",
 ]
-
-
-def next_customer_no():
-    prefix = f"KH-{date.today().year}-"
-    rows = Customer.query.filter(Customer.customer_no.like(prefix + "%")).all()
-    nums = []
-    for r in rows:
-        tail = r.customer_no[len(prefix):]
-        if tail.isdigit():
-            nums.append(int(tail))
-    return f"{prefix}{max(nums) + 1 if nums else 1:04d}"
 
 
 def form_data():
@@ -43,15 +30,25 @@ def form_data():
 def render_form(customer=None, data=None):
     data = data or {}
     get = lambda key, default="": data.get(key, getattr(customer, key, None) or default)
+    prefix = f"KH-{date.today().year}-"
+    from models import Customer
     return render_template(
         "customer_form.html",
         customer=customer,
         form=data,
         get=get,
         types=CUSTOMER_TYPES,
-        users=User.query.filter_by(status="启用").all(),
-        depts=Dept.query.filter_by(status="启用").order_by(Dept.sort).all(),
-        default_no=next_customer_no(),
+        users=repo.active_users(),
+        depts=repo.active_depts(),
+        default_no=rules.next_customer_no(repo.numbers_with_prefix(prefix)),
+    )
+
+
+def _save_files_for(customer):
+    """附件回调：由服务在事务中调用，保持写入顺序与日志一致。"""
+    return save_form_files(
+        "customer", customer.id, current_user.id,
+        customer.dept.name if customer.dept else None,
     )
 
 
@@ -59,16 +56,12 @@ def render_form(customer=None, data=None):
 @login_required
 @module_permission("customer", "view")
 def list_customers():
+    from models import Customer
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
-    query = apply_scope(Customer.query, Customer)
-    if q:
-        query = query.filter(
-            (Customer.name.like(f"%{q}%")) | (Customer.customer_no.like(f"%{q}%"))
-        )
-    if ctype:
-        query = query.filter(Customer.type == ctype)
-    all_customers = query.order_by(Customer.created_at.desc()).all()
+    all_customers = repo.list_query(q, ctype).order_by(
+        Customer.created_at.desc()
+    ).all()
     total = len(all_customers)
     per_page = 20
     page_num = request.args.get("page", 1, type=int) or 1
@@ -95,34 +88,11 @@ def new_customer():
     if request.method == "GET":
         return render_form()
     data = form_data()
-    if not data["name"]:
-        flash("客户名称必填", "error")
-        return render_form(data=data)
-    if not data["customer_no"]:
-        data["customer_no"] = next_customer_no()
-    if Customer.query.filter_by(customer_no=data["customer_no"]).first():
-        flash("客户编号已存在", "error")
-        return render_form(data=data)
-    code = (data.get("credit_code") or "").strip()
-    if code and Customer.query.filter_by(credit_code=code).first():
-        flash("统一社会信用代码已存在，疑似重复建档", "error")
-        return render_form(data=data)
-    customer = Customer(**data)
-    customer.status = data["status"] or "合作中"
-    if not customer.owner_id:
-        customer.owner_id = current_user.id
-    if not customer.owner_name:
-        customer.owner_name = user_name(customer.owner_id)
-    if not customer.dept_id:
-        customer.dept_id = current_user.dept_id
-    db.session.add(customer)
-    db.session.flush()
-    n_files, file_errors = save_form_files(
-        "customer", customer.id, current_user.id,
-        customer.dept.name if customer.dept else None,
-    )
-    write_log("登记", "客户", customer.customer_no, customer.name)
-    db.session.commit()
+    try:
+        customer, n_files, file_errors = svc.create_customer(data, current_user, _save_files_for)
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+        return render_form(data=e.data or data)
     flash("客户建档成功" + (f"，已上传 {n_files} 个附件" if n_files else ""), "success")
     for msg in file_errors:
         flash(msg, "error")
@@ -133,19 +103,16 @@ def new_customer():
 @login_required
 @module_permission("customer", "view")
 def customer_detail(cid):
+    from models import Customer
     customer = get_scoped_or_404(Customer, cid)
     return render_template(
         "customer_detail.html",
         customer=customer,
         contracts=customer.contracts,
         contacts=customer.contacts,
-        followups=sorted(
-            customer.followups,
-            key=lambda f: (f.follow_date or date.min),
-            reverse=True,
-        ),
+        followups=rules.sort_followups(customer.followups),
         attachments=attachments_for("customer", cid),
-        users=User.query.filter_by(status="启用").all(),
+        users=repo.active_users(),
     )
 
 
@@ -153,21 +120,16 @@ def customer_detail(cid):
 @login_required
 @module_permission("customer", "edit")
 def edit_customer(cid):
+    from models import Customer
     customer = get_scoped_or_404(Customer, cid)
     if request.method == "GET":
         return render_form(customer=customer)
     data = form_data()
-    if not data["name"]:
-        flash("客户名称必填", "error")
-        return render_form(customer=customer, data=data)
-    for key, value in data.items():
-        setattr(customer, key, value)
-    n_files, file_errors = save_form_files(
-        "customer", cid, current_user.id,
-        customer.dept.name if customer.dept else None,
-    )
-    write_log("编辑", "客户", customer.customer_no, "修改客户档案")
-    db.session.commit()
+    try:
+        customer, n_files, file_errors = svc.update_customer(customer, data, current_user, _save_files_for)
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+        return render_form(customer=customer, data=e.data or data)
     flash("已保存" + (f"，新增 {n_files} 个附件" if n_files else ""), "success")
     for msg in file_errors:
         flash(msg, "error")
@@ -178,25 +140,13 @@ def edit_customer(cid):
 @login_required
 @module_permission("customer", "edit")
 def add_contact(cid):
-    get_scoped_or_404(Customer, cid)
-    name = (request.form.get("name") or "").strip()
-    if not name:
-        flash("联系人姓名必填", "error")
+    from models import Customer
+    customer = get_scoped_or_404(Customer, cid)
+    try:
+        svc.add_contact(customer, request.form, current_user)
+    except svc.ValidationError as e:
+        flash(e.message, "error")
         return redirect(url_for("customers.customer_detail", cid=cid))
-    contact = CustomerContact(
-        customer_id=cid,
-        name=name,
-        position=(request.form.get("position") or "").strip(),
-        phone=(request.form.get("phone") or "").strip(),
-        email=(request.form.get("email") or "").strip(),
-        is_primary=request.form.get("is_primary") == "1",
-    )
-    if contact.is_primary:
-        for old in CustomerContact.query.filter_by(customer_id=cid).all():
-            old.is_primary = False
-    db.session.add(contact)
-    write_log("新增联系人", "客户", cid, name)
-    db.session.commit()
     flash("联系人已添加", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
 
@@ -205,12 +155,9 @@ def add_contact(cid):
 @login_required
 @module_permission("customer", "edit")
 def delete_contact(cid, contact_id):
-    get_scoped_or_404(Customer, cid)
-    contact = db.session.get(CustomerContact, contact_id)
-    if contact and contact.customer_id == cid:
-        db.session.delete(contact)
-        write_log("删除联系人", "客户", cid, contact.name)
-        db.session.commit()
+    from models import Customer
+    customer = get_scoped_or_404(Customer, cid)
+    svc.delete_contact(customer, contact_id)
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
@@ -218,22 +165,9 @@ def delete_contact(cid, contact_id):
 @login_required
 @module_permission("customer", "edit")
 def add_followup(cid):
-    get_scoped_or_404(Customer, cid)
-    follow_date = parse_cn_date(request.form.get("follow_date")) or date.today()
-    next_date = parse_cn_date(request.form.get("next_date"))
-    owner_id = request.form.get("owner_id", type=int) or current_user.id
-    follow = CustomerFollowup(
-        customer_id=cid,
-        follow_date=follow_date,
-        way=(request.form.get("way") or "").strip(),
-        content=(request.form.get("content") or "").strip(),
-        next_date=next_date,
-        owner_id=owner_id,
-        owner_name=user_name(owner_id),
-    )
-    db.session.add(follow)
-    write_log("新增跟进", "客户", cid, f"跟进日期 {follow_date}")
-    db.session.commit()
+    from models import Customer
+    customer = get_scoped_or_404(Customer, cid)
+    svc.add_followup(customer, request.form, current_user)
     flash("跟进记录已保存", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
 
@@ -242,12 +176,9 @@ def add_followup(cid):
 @login_required
 @module_permission("customer", "edit")
 def delete_followup(cid, fid):
-    get_scoped_or_404(Customer, cid)
-    follow = db.session.get(CustomerFollowup, fid)
-    if follow and follow.customer_id == cid:
-        db.session.delete(follow)
-        write_log("删除跟进", "客户", cid, str(follow.follow_date))
-        db.session.commit()
+    from models import Customer
+    customer = get_scoped_or_404(Customer, cid)
+    svc.delete_followup(customer, fid)
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
@@ -255,7 +186,10 @@ def delete_followup(cid, fid):
 @login_required
 @module_permission("customer", "edit")
 def upload_attachment(cid):
-    get_scoped_or_404(Customer, cid)
+    from models import Customer
+    from extensions import db
+    from utils.audit import write_log
+    customer = get_scoped_or_404(Customer, cid)
     try:
         att = save_attachment(request.files.get("file"), "customer", cid, current_user.id)
         if not att:
