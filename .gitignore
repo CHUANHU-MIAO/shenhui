@@ -1,5 +1,6 @@
 # ---------- 运行生成物（首次启动会自动创建）----------
 runtime/
+runtime_*/
 output/
 .venv/
 venv/
