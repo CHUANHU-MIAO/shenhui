@@ -4,6 +4,7 @@
 现阶段只有接口与表结构，M1 回款登记时开始接入。
 """
 from extensions import db
+from utils import money
 from models import LedgerEntry
 from services.transaction import atomic
 
@@ -27,7 +28,7 @@ def append(biz_type, biz_id, direction, amount, summary, operator=None):
     entry = LedgerEntry(
         entry_no=next_entry_no(),
         biz_type=biz_type, biz_id=biz_id,
-        direction=direction, amount=float(amount), summary=summary,
+        direction=direction, amount=money.to_decimal(amount), summary=summary,
         operator_id=getattr(operator, "id", None),
         operator_name=(getattr(operator, "real_name", "") or getattr(operator, "username", "") or "系统"),
     )
@@ -59,6 +60,7 @@ def reverse(entry_id, operator=None, reason=""):
 def balance_of(biz_type, biz_id):
     """按凭证算净额：debit 加，credit 减。"""
     rows = LedgerEntry.query.filter_by(biz_type=biz_type, biz_id=biz_id).all()
-    return sum(
-        (r.amount if r.direction == "debit" else -r.amount) for r in rows
-    )
+    total = money.ZERO
+    for row in rows:
+        total += row.amount if row.direction == "debit" else -row.amount
+    return total

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{{ supplier.name }}{% endblock %}
+{% block crumb %}<span>供应商维护</span><i>/</i><a href="{{ url_for('suppliers.list_suppliers') }}" style="color:var(--ink-4)">供应商档案</a><i>/</i><b>详情</b>{% endblock %}
+{% block content %}
+
+<div class="profile">
+  <div class="av">{{ supplier.name[0] if supplier.name else '供' }}</div>
+  <div style="min-width:0">
+    <h1>{{ supplier.name }}</h1>
+    <div class="m">
+      <span class="mono" style="font-family:var(--fm)">{{ supplier.supplier_no }}</span>
+      <span class="sep"></span>
+      <span>{{ supplier.category or '—' }}</span>
+      <span class="sep"></span>
+      <span>{{ supplier.region or '—' }}</span>
+      <span class="sep"></span>
+      <span>联系人 {{ supplier.contact or '—' }}</span>
+      <span class="sep"></span>
+      <span>{{ supplier.phone or '—' }}</span>
+    </div>
+  </div>
+  <div class="tags">
+    <span class="badge {{ 'ok' if supplier.status=='合作中' else '' }}">{{ supplier.status }}</span>
+    {% if supplier.data_source and supplier.data_source != '手工' %}<span class="badge gold">{{ supplier.data_source }}建档</span>{% endif %}
+    {% if linked_customer %}
+    <a class="badge" href="{{ url_for('customers.customer_detail', cid=linked_customer.id) }}" title="同一单位在客户维护中的档案">兼客户 · {{ linked_customer.customer_no }}</a>
+    {% endif %}
+    {% if current_user.has_permission('supplier','edit') %}
+    <a class="btn sm ghost" href="{{ url_for('suppliers.edit_supplier', sid=supplier.id) }}" onclick="shOpen('{{ url_for('suppliers.edit_supplier', sid=supplier.id) }}?embed=1','编辑供应商');return false">编辑档案</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if missing %}
+<div class="card" style="border-color:var(--warn)">
+  <b style="color:var(--warn)">信息待补全</b>
+  <span class="muted small" style="margin-left:8px">缺：{{ missing|join('、') }}（首页待办会持续提醒，补齐后自动消失）</span>
+</div>
+{% endif %}
+
+<div class="two-col wide">
+  <div>
+    <div class="card">
+      <h2>工商与联系信息</h2>
+      <dl class="dl">
+        <dt>信用代码</dt><dd class="mono" style="font-family:var(--fm);font-size:12.5px">{{ supplier.credit_code or '—' }}</dd>
+        <dt>供应商分类</dt><dd>{{ supplier.category or '—' }}</dd>
+        <dt>所在地区</dt><dd>{{ supplier.region or '—' }}</dd>
+        <dt>联系人</dt><dd>{{ supplier.contact or '—' }}</dd>
+        <dt>联系电话</dt><dd class="mono">{{ supplier.phone or '—' }}</dd>
+        <dt>责任人</dt><dd>{{ supplier.owner_name or (supplier.owner.real_name if supplier.owner else '—') }}</dd>
+        <dt>地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ supplier.address or '—' }}</dd>
+        <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
+          {% if linked_customer %}
+          同一单位也是客户：<a href="{{ url_for('customers.customer_detail', cid=linked_customer.id) }}" style="color:var(--info);font-weight:600">{{ linked_customer.name }}</a>
+          <span class="muted small">（{{ linked_customer.customer_no }}，名称/信用代码/地址/地区双向同步）</span>
+          {% else %}<span class="muted">仅供应商档案</span>{% endif %}
+        </dd>
+        <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ supplier.remark or '—' }}</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>关联采购合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
+      {% for c in contracts %}
+      <div class="todo" style="margin-bottom:6px">
+        <div class="body">
+          <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
+          <div class="meta">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}</div>
+        </div>
+      </div>
+      {% else %}
+      <div class="muted small">暂无关联合同。采购合同登记或导入后会自动出现在这里。</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -2,6 +2,7 @@
 
 数据范围通过 utils.scope 统一过滤，避免越权。
 """
+from extensions import db
 from models import Customer, CustomerContact, CustomerFollowup, User, Dept
 from utils.scope import apply_scope
 
@@ -11,7 +12,7 @@ def list_query(q="", ctype=""):
     query = apply_scope(Customer.query, Customer)
     if q:
         query = query.filter(
-            (Customer.name.like(f"%{q}%")) | (Customer.customer_no.like(f"%{q}%"))
+            (Customer.name.ilike(f"%{q}%")) | (Customer.customer_no.ilike(f"%{q}%"))
         )
     if ctype:
         query = query.filter(Customer.type == ctype)
@@ -19,7 +20,7 @@ def list_query(q="", ctype=""):
 
 
 def get_by_id(cid):
-    return Customer.query.get(cid)
+    return db.session.get(Customer, cid)
 
 
 def exists_by_no(customer_no, exclude_id=None):
@@ -62,19 +63,24 @@ def contacts_of(cid):
     return CustomerContact.query.filter_by(customer_id=cid).all()
 
 
+def name_index():
+    """(id, name) 全量名称，供归一化匹配使用（主数据规模小，走内存匹配）。"""
+    return Customer.query.with_entities(Customer.id, Customer.name).all()
+
+
 def followups_of(cid):
     return CustomerFollowup.query.filter_by(customer_id=cid).all()
 
 
 def get_contact(contact_id, cid=None):
-    obj = CustomerContact.query.get(contact_id)
+    obj = db.session.get(CustomerContact, contact_id)
     if obj and (cid is None or obj.customer_id == cid):
         return obj
     return None
 
 
 def get_followup(fid, cid=None):
-    obj = CustomerFollowup.query.get(fid)
+    obj = db.session.get(CustomerFollowup, fid)
     if obj and (cid is None or obj.customer_id == cid):
         return obj
     return None

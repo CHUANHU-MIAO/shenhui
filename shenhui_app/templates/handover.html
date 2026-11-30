@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}人员交接{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}" style="color:var(--ink-4)">部门与权限</a><i>/</i><b>人员交接</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>人员交接</h1>
+    <div class="sub">离职 / 转岗时把名下合同、客户、时效文件、跟进记录整批转给他人 · 操作写入操作日志</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回账号管理</a>
+  </div>
+</div>
+
+<div class="card">
+  <h2>第一步：选择离任人</h2>
+  <form method="get" class="form-grid cols-3">
+    <div class="field">
+      <label>离任人</label>
+      <select name="from_user_id" onchange="this.form.submit()" data-searchable data-ss-placeholder="筛选姓名/工号">
+        <option value="">— 请选择 —</option>
+        {% for u in users %}
+        <option value="{{ u.id }}" {{ 'selected' if source and source.id==u.id }}>
+          {{ u.real_name }}（{{ u.username }}{% if u.dept %} · {{ u.dept.name }}{% endif %}）
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field" style="justify-content:flex-end">
+      <noscript><button class="btn sm" type="submit">查看名下记录</button></noscript>
+    </div>
+  </form>
+</div>
+
+{% if source %}
+<div class="card">
+  <h2>第二步：确认要转交的记录 <span class="muted small">{{ source.real_name }} 名下共 {{ total }} 条</span></h2>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="from_user_id" value="{{ source.id }}">
+
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr>
+          <th style="width:44px"></th>
+          <th style="width:140px">类别</th>
+          <th style="width:110px">名下条数</th>
+          <th>转交后变化</th>
+        </tr></thead>
+        <tbody>
+          {% for key, label, hint in scopes %}
+          <tr>
+            <td><input type="checkbox" name="scopes" value="{{ key }}" {{ 'checked' if counts[key] }} {{ 'disabled' if not counts[key] }}></td>
+            <td><b>{{ label }}</b></td>
+            <td class="num" style="font-family:var(--fm);font-weight:600">{{ counts[key] }}</td>
+            <td class="muted small">{{ hint }}{% if not counts[key] %} · 无记录{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if not total %}
+    <div class="flash">该账号名下没有需要转交的记录，可以直接停用或删除。</div>
+    {% endif %}
+
+    <h2 class="mt24">第三步：选择接收人</h2>
+    <div class="form-grid cols-2">
+      <div class="field">
+        <label>接收人 *</label>
+        <select name="to_user_id" required data-searchable data-ss-placeholder="筛选姓名/工号">
+          <option value="">— 请选择 —</option>
+          {% for u in receivers if u.id != source.id %}
+          <option value="{{ u.id }}" {{ 'selected' if target_id==u.id }}>
+            {{ u.real_name }}（{{ u.username }}{% if u.dept %} · {{ u.dept.name }}{% endif %}）
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="btn" type="submit" onclick="return confirm('确认把 {{ source.real_name }} 勾选的记录转交给接收人？转交后原账号名下将清空。')">执行转交</button>
+      <span class="muted small">接收人所在部门会一并写入记录，保证其能看到转交后的数据</span>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

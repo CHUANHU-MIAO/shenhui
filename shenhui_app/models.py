@@ -7,7 +7,37 @@ from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from extensions import db
-from config import SUPER_ADMIN, DEPT_ADMIN
+from config import DEPT_ADMIN, SUPER_ADMIN, module_enabled
+from utils import money
+
+
+class Money(db.TypeDecorator):
+    """金额列类型：PostgreSQL 走 numeric(14,2) 精确十进制，SQLite 走 REAL 存储。
+
+    SQLite 没有原生 decimal，若直接用 Numeric 会触发 SQLAlchemy 的
+    "does not support Decimal objects natively" 告警并在结果处理时反复转换。
+    这里按方言分派：PG 存精确 numeric；SQLite 存 REAL 但读写都经 utils.money
+    量化为两位小数，Python 侧始终拿到 Decimal，业务代码无需关心底层。
+    """
+    impl = db.Numeric(14, 2)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "sqlite":
+            return dialect.type_descriptor(db.Float())
+        return dialect.type_descriptor(db.Numeric(14, 2))
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        amount = money.to_decimal(value)
+        return float(amount) if dialect.name == "sqlite" else amount
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        return money.to_decimal(value)
+
 
 
 # ---------------------------------------------------------------- 设置
@@ -105,10 +135,19 @@ class User(db.Model, UserMixin):
         return bool(self.role and self.role.name == DEPT_ADMIN)
 
     def has_permission(self, module, action="view"):
-        """权限按部门判定：部门矩阵行决定该部门所有人的模块权限；超管直通。"""
+        """权限按部门判定：部门矩阵行决定该部门所有人的模块权限；超管直通。
+
+        编辑必须建立在可查看之上：view 未开时 edit 一律视为无权
+        （矩阵界面会联动关闭，这里再兜一层，防止历史脏数据放行）。
+        交付时被关掉的模块（SHENHUI_OFF_MODULES）对所有人无权，超管也不豁免。
+        """
+        if not module_enabled(module):
+            return False
         if self.role and self.role.name == SUPER_ADMIN:
             return True
         if not self.dept_id:
+            return False
+        if action != "view" and not self.has_permission(module, "view"):
             return False
         p = Permission.query.filter_by(
             dept_id=self.dept_id, module=module, action=action, allowed=True
@@ -217,6 +256,10 @@ class CustomerFollowup(db.Model):
     next_date = db.Column(db.Date)
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     owner_name = db.Column(db.String(64))
+    # 软删除：跟进是客户关系的痕迹，误删要能查回来，不物理删除
+    status = db.Column(db.String(16), default="active")     # active / deleted
+    deleted_at = db.Column(db.DateTime)
+    deleted_name = db.Column(db.String(64))
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     customer = db.relationship("Customer", back_populates="followups")
@@ -230,10 +273,12 @@ class Contract(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     contract_no = db.Column(db.String(32), nullable=False, unique=True, index=True)
     name = db.Column(db.String(255), nullable=False)
-    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"))
+    # 对方主体：销售合同关联客户，采购合同关联供应商；counterparty 保留"合同上的写法"
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey("suppliers.id"), index=True)
     counterparty = db.Column(db.String(255))
     type = db.Column(db.String(32))
-    amount = db.Column(db.Float, default=0)
+    amount = db.Column(Money, default=0)
     sign_date = db.Column(db.Date)
     start_date = db.Column(db.Date)
     end_date = db.Column(db.Date, index=True)
@@ -243,12 +288,18 @@ class Contract(db.Model):
     owner_name = db.Column(db.String(64))
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
     remark = db.Column(db.Text)
+    # 签约快照：签约时对方主体的名称/信用代码/地址等，主数据后续变更不回写历史合同
+    party_snapshot = db.Column(db.Text)
+    snapshot_at = db.Column(db.DateTime)
+    # 快照与主数据已不一致（主数据改名/改信用代码），待人工核对
+    snapshot_stale = db.Column(db.Boolean, default=False, index=True)
     # AI 识别出的、不在标准字段内的补充信息（JSON 文本）
     extra_info = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
     customer = db.relationship("Customer", back_populates="contracts")
+    supplier = db.relationship("Supplier", back_populates="contracts")
     owner = db.relationship("User")
     dept = db.relationship("Dept")
     status_logs = db.relationship(
@@ -266,6 +317,19 @@ class Contract(db.Model):
         # 显示规则集中在 domain/contract.py，模型只做委托（阶段 3）
         from domain.contract import display_status
         return display_status(self.status, self.end_date)
+
+    @property
+    def party_role(self):
+        """对方主体角色：customer / supplier；未关联档案时为 None。"""
+        from domain.masterdata import party_of
+        return party_of(self)[0]
+
+    @property
+    def party_name(self):
+        """对方单位显示名：优先主数据现名，其次合同上的文本写法。"""
+        from domain.masterdata import party_display_name
+        return party_display_name(self)
+
 
 
 class ContractStatusLog(db.Model):
@@ -360,7 +424,7 @@ class ReminderLog(db.Model):
 # 现阶段先建骨架表（可空），待 M6 采购/M8 MRP 落地时启用。
 
 class Supplier(db.Model):
-    """供应商主数据：M6 采购合同与 M8 MRP 的前置依赖。"""
+    """供应商主数据：采购合同的对方主体，与客户档案同构（唯一数据源）。"""
     __tablename__ = "suppliers"
     __table_args__ = (
         db.UniqueConstraint("supplier_no", name="uq_supplier_no"),
@@ -372,9 +436,44 @@ class Supplier(db.Model):
     contact = db.Column(db.String(64))
     phone = db.Column(db.String(64))
     address = db.Column(db.String(255))
+    region = db.Column(db.String(64))
+    category = db.Column(db.String(64))
     status = db.Column(db.String(16), default="合作中")
+    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    owner_name = db.Column(db.String(64))
+    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    remark = db.Column(db.Text)
+    # 建档来源：手工 / 合同识别 / 合同导入，便于追溯自动建档的记录
+    data_source = db.Column(db.String(16), default="手工")
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+    owner = db.relationship("User")
+    dept = db.relationship("Dept")
+    contracts = db.relationship("Contract", back_populates="supplier")
+
+
+class PartyLink(db.Model):
+    """客户档案 ↔ 供应商档案的关联：同一家单位既是客户又是供应商时只存一条。
+
+    - 不合并两张表：客户/供应商的编号、责任人、完备度口径本来就不同；
+    - 不双向外键：避免循环引用与"两边各存一份"的不一致；
+    - 解除关联只删本行，两个档案都保留（历史合同仍挂得住）。
+    """
+    __tablename__ = "party_links"
+    __table_args__ = (
+        db.UniqueConstraint("customer_id", "supplier_id", name="uq_party_link"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), nullable=False, index=True)
+    supplier_id = db.Column(db.Integer, db.ForeignKey("suppliers.id"), nullable=False, index=True)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_name = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    customer = db.relationship("Customer", backref=db.backref("party_link", uselist=False))
+    supplier = db.relationship("Supplier", backref=db.backref("party_link", uselist=False))
+
 
 
 class Material(db.Model):
@@ -418,7 +517,7 @@ class LedgerEntry(db.Model):
     biz_type = db.Column(db.String(32), nullable=False, index=True)
     biz_id = db.Column(db.Integer, nullable=False)
     direction = db.Column(db.String(8), nullable=False)  # debit 增项 / credit 减项
-    amount = db.Column(db.Float, nullable=False)
+    amount = db.Column(Money, nullable=False)
     summary = db.Column(db.String(255))
     reverses_id = db.Column(db.Integer, db.ForeignKey("ledger_entries.id"))
     operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
@@ -440,7 +539,7 @@ class Invoice(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     invoice_no = db.Column(db.String(32), nullable=False, index=True)
     title = db.Column(db.String(255))
-    amount = db.Column(db.Float, nullable=False, default=0)
+    amount = db.Column(Money, nullable=False, default=0)
     invoice_date = db.Column(db.Date)
     status = db.Column(db.String(16), default="有效")
     source = db.Column(db.String(16), default="manual")  # manual / ai
@@ -461,7 +560,7 @@ class InvoiceContract(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     invoice_id = db.Column(db.Integer, db.ForeignKey("invoices.id"), nullable=False)
     contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
-    allocated_amount = db.Column(db.Float, default=0)
+    allocated_amount = db.Column(Money, default=0)
 
 
 class Payment(db.Model):
@@ -473,7 +572,7 @@ class Payment(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     payment_no = db.Column(db.String(32), nullable=False, index=True)
     contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
-    amount = db.Column(db.Float, nullable=False)
+    amount = db.Column(Money, nullable=False)
     paid_date = db.Column(db.Date, nullable=False)
     method = db.Column(db.String(32))
     status = db.Column(db.String(16), default="有效")

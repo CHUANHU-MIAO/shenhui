@@ -16,6 +16,7 @@ CATEGORY_FOLDER = {
     "contract": "合同文件",
     "expiry": "资质证照",
     "customer": "客户资料",
+    "followup": "客户跟进",
     "contribution": "贡献文件",
 }
 

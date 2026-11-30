@@ -7,6 +7,8 @@
 """
 from datetime import date, timedelta
 
+from utils import money
+
 
 def _register_tools():
     """注册只读查询工具（幂等，重复注册覆盖）。"""
@@ -21,8 +23,8 @@ def _register_tools():
         query = apply_scope(Contract.query, Contract)
         if q:
             query = query.filter(
-                Contract.name.contains(q) | Contract.contract_no.contains(q)
-                | Contract.counterparty.contains(q)
+                Contract.name.ilike(f"%{q}%") | Contract.contract_no.ilike(f"%{q}%")
+                | Contract.counterparty.ilike(f"%{q}%")
             )
         if status:
             query = query.filter(Contract.status == status)
@@ -32,7 +34,8 @@ def _register_tools():
             "items": [
                 {
                     "合同编号": c.contract_no, "名称": c.name, "对方单位": c.counterparty or "",
-                    "金额": c.amount, "状态": c.status, "到期日": str(c.end_date or ""),
+                    "金额": money.to_text(c.amount), "状态": c.status,
+                    "到期日": str(c.end_date or ""),
                 }
                 for c in rows
             ],

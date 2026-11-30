@@ -12,7 +12,7 @@ from flask_login import current_user, login_required
 
 from config import (
     ACTION_KEYS, ACTION_LABELS, DEPT_ADMIN, DICT_CATEGORIES, MODULE_KEYS,
-    MODULE_LABELS, SUPER_ADMIN,
+    MODULE_LABELS, SUPER_ADMIN, module_enabled,
 )
 from decorators import is_super_admin
 from extensions import db
@@ -116,7 +116,7 @@ def admin_home():
             DictItem.category, DictItem.sort, DictItem.id
         ).all(),
         dict_categories=DICT_CATEGORIES,
-        modules=MODULE_KEYS,
+        modules=[m for m in MODULE_KEYS if module_enabled(m)],
         module_labels=MODULE_LABELS,
         actions=ACTION_KEYS,
         action_labels=ACTION_LABELS,
@@ -275,6 +275,18 @@ def delete_user(uid):
         return redirect(url_for("admin.admin_home"))
 
     username, real_name = user.username, user.real_name
+    # 名下还有业务记录时禁止直接删：责任人置空会变成"无主"，提醒与待办全部失效。
+    # 必须先到「人员交接」转交，再删账号。
+    from services import handover_service
+    remaining = handover_service.pending_total(uid)
+    if remaining:
+        flash(
+            f"{real_name} 名下还有 {remaining} 条记录（合同 / 客户 / 时效文件 / 跟进），"
+            f"请先到「人员交接」转交后再删除账号。",
+            "error",
+        )
+        return redirect(url_for("admin.admin_home"))
+
     # 断开关联引用，避免悬空 FK；姓名快照保留
     pairs = [
         ("attachments", "uploader_id"), ("customers", "owner_id"),
@@ -405,12 +417,20 @@ def toggle_dept(did):
 @login_required
 @admin_required
 def save_permissions():
+    """保存权限矩阵。
+
+    硬约束：编辑必须建立在可查看之上——某模块 view 未勾选时，edit 一律落库为 False，
+    不依赖前端联动（表单可以被绕过）。
+    """
     changed = 0
     for dept in Dept.query.all():
         for module in MODULE_KEYS:
+            allowed_view = f"perm_{dept.id}_{module}_view" in request.form
             for action in ACTION_KEYS:
                 key = f"perm_{dept.id}_{module}_{action}"
                 allowed = key in request.form
+                if action != "view" and not allowed_view:
+                    allowed = False
                 p = Permission.query.filter_by(
                     dept_id=dept.id, module=module, action=action
                 ).first()

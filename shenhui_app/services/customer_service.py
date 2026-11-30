@@ -50,6 +50,8 @@ def create_customer(data, actor, save_files=None):
     if repo.exists_by_credit_code(code):
         raise ValidationError("统一社会信用代码已存在，疑似重复建档", data)
 
+    # 校验通过后再取开关：校验失败回填表单时仍能保住勾选状态
+    also_supplier = bool(data.pop("also_supplier", False))
     customer = build_customer(data, actor)
     repo.add(customer)
     db.session.flush()
@@ -59,6 +61,11 @@ def create_customer(data, actor, save_files=None):
         n_files, file_errors = save_files(customer)
 
     write_log("登记", "客户", customer.customer_no, customer.name)
+    if also_supplier:
+        from services import party_service
+        _supplier, created = party_service.ensure_supplier(customer, actor)
+        if created:
+            write_log("关联主数据", "客户", customer.customer_no, "同步建立供应商档案")
     db.session.commit()
     from domain.events import publish, CUSTOMER_CREATED
     publish(CUSTOMER_CREATED, {"customer_id": customer.id, "customer_no": customer.customer_no})
@@ -66,9 +73,17 @@ def create_customer(data, actor, save_files=None):
 
 
 def update_customer(customer, data, actor, save_files=None):
-    """编辑客户用例（不做编号唯一校验：编号创建后不可变）。"""
+    """编辑客户用例（不做编号唯一校验：编号创建后不可变）。
+
+    客户改名/改信用代码后，历史合同不自动改写，只把快照标记为待核对；
+    若客户同时是供应商，身份字段会同步到关联的供应商档案（同源要求）。
+    """
+    # 区分"表单明确没勾"与"调用方没传这个开关"，避免非表单路径误解除关联
+    explicit = "also_supplier" in data
+    also_supplier = bool(data.pop("also_supplier", False))
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)
+    old_identity = (customer.name or "", customer.credit_code or "")
     for key, value in data.items():
         setattr(customer, key, value)
     customer.level = rules.normalize_level(customer.level, default="B")
@@ -76,6 +91,23 @@ def update_customer(customer, data, actor, save_files=None):
     n_files, file_errors = (0, [])
     if save_files:
         n_files, file_errors = save_files(customer)
+
+    new_identity = (customer.name or "", customer.credit_code or "")
+    if old_identity != new_identity:
+        from repositories import contract_repo
+        stale = contract_repo.mark_snapshot_stale(customer_id=customer.id)
+        if stale:
+            write_log("主数据变更", "客户", customer.customer_no,
+                      f"名称/信用代码变更，{stale} 份合同快照待核对")
+
+    from services import party_service
+    if also_supplier:
+        party_service.ensure_supplier(customer, actor)
+    elif explicit:
+        link = getattr(customer, "party_link", None)
+        if link is not None:
+            party_service.unlink(link, actor)
+    party_service.sync_to_supplier(customer)
 
     write_log("编辑", "客户", customer.customer_no, "修改客户档案")
     db.session.commit()
@@ -125,6 +157,7 @@ def add_followup(customer, form, actor):
         next_date=next_date,
         owner_id=owner_id,
         owner_name=user_name(owner_id),
+        status=rules.FOLLOWUP_ACTIVE,
     )
     db.session.add(follow)
     write_log("新增跟进", "客户", customer.id, f"跟进日期 {follow_date}")
@@ -132,10 +165,45 @@ def add_followup(customer, form, actor):
     return follow
 
 
-def delete_followup(customer, fid):
+def _followup_perm(customer, follow, actor):
+    """按角色算出删改权限（超管 / 部门管理员 / 同部门）。"""
+    from config import DEPT_ADMIN, SUPER_ADMIN
+
+    role_name = getattr(getattr(actor, "role", None), "name", "")
+    same_dept = bool(
+        getattr(actor, "dept_id", None)
+        and getattr(customer, "dept_id", None) == actor.dept_id
+    )
+    return rules.can_modify_followup(
+        follow, customer, actor,
+        is_super=role_name == SUPER_ADMIN,
+        is_dept_admin=role_name == DEPT_ADMIN,
+        same_dept=same_dept,
+    )
+
+
+def followup_editable_ids(customer, actor, followups):
+    """详情页用：哪些跟进记录当前用户可以删（避免模板里重复算权限）。"""
+    return {f.id for f in followups if _followup_perm(customer, f, actor)}
+
+
+def delete_followup(customer, fid, actor):
+    """作废跟进记录（软删除）：仅本人 / 客户责任人 / 本部门管理员 / 超管。
+
+    不物理删除，保留 deleted_at / deleted_name 与操作日志，误删可追溯。
+    """
     follow = repo.get_followup(fid, customer.id)
-    if follow:
-        db.session.delete(follow)
-        write_log("删除跟进", "客户", customer.id, str(follow.follow_date))
-        db.session.commit()
+    if follow is None:
+        return None
+    if getattr(follow, "status", None) == rules.FOLLOWUP_DELETED:
+        return follow
+    if not _followup_perm(customer, follow, actor):
+        raise ValidationError("只有记录本人、客户责任人或部门管理员可以删除该跟进记录")
+    follow.status = rules.FOLLOWUP_DELETED
+    from datetime import datetime as _dt
+    follow.deleted_at = _dt.now()
+    follow.deleted_name = user_name(getattr(actor, "id", None), "")
+    write_log("作废跟进", "客户", customer.id,
+              f"{follow.follow_date} 的跟进记录（{follow.deleted_name}）")
+    db.session.commit()
     return follow

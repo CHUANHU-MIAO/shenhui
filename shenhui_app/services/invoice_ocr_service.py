@@ -5,6 +5,8 @@ AI 只产出建议字段，不写业务库；关联合同、写库由路由 + re
 """
 import json
 
+from utils import money
+
 INVOICE_FIELDS = ["invoice_no", "title", "amount", "invoice_date", "seller", "buyer", "remark"]
 
 FIELD_HINTS = """请从发票 OCR 文字中提取以下字段，输出严格的 JSON（不要 markdown 代码块、不要解释文字）：
@@ -46,7 +48,7 @@ def _normalize(result):
         if key == "amount":
             try:
                 cleaned = str(value).replace(",", "").replace("¥", "").replace("元", "").strip()
-                out[key] = float(cleaned) if cleaned else 0.0
+                out[key] = money.to_float(cleaned)
             except (TypeError, ValueError):
                 out[key] = 0.0
         else:

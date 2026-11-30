@@ -19,13 +19,20 @@ import sys
 import click
 from flask import Flask, render_template
 
-from config import Config, ensure_dirs
+from config import Config, app_env, ensure_dirs, is_postgres
 from extensions import db, login_manager, csrf
 from models import User
 
 
 def create_app(config_class=Config):
     ensure_dirs()
+    # 生产模式必须接 PostgreSQL：防止部署时漏配 SHENHUI_DATABASE_URL，
+    # 结果把正式数据写进本地 SQLite 文件（备份/并发/迁移全都对不上）。
+    if app_env() == "prod" and not is_postgres(config_class.SQLALCHEMY_DATABASE_URI):
+        raise RuntimeError(
+            "生产模式（SHENHUI_ENV=prod）必须配置 PostgreSQL 连接串：\n"
+            "  SHENHUI_DATABASE_URL=postgresql://用户:密码@127.0.0.1:5432/shenhui"
+        )
     app = Flask(__name__)
     app.config.from_object(config_class)
 
@@ -43,7 +50,9 @@ def create_app(config_class=Config):
     from blueprints.contracts import bp as contracts_bp
     from blueprints.expiry import bp as expiry_bp
     from blueprints.customers import bp as customers_bp
+    from blueprints.suppliers import bp as suppliers_bp
     from blueprints.admin import bp as admin_bp
+    from blueprints.handover import bp as handover_bp
     from blueprints.settings import bp as settings_bp
     from blueprints.lab import bp as lab_bp
     from blueprints.receivables import bp as receivables_bp
@@ -51,11 +60,12 @@ def create_app(config_class=Config):
     from blueprints.employees import bp as employees_bp
     from blueprints.seals import bp as seals_bp
     from blueprints.file_library import bp as file_library_bp
+    from blueprints.api import bp as api_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
-        customers_bp, admin_bp, settings_bp, lab_bp, receivables_bp, assistant_bp,
-        employees_bp, seals_bp, file_library_bp,
+        customers_bp, suppliers_bp, admin_bp, settings_bp, lab_bp, receivables_bp, assistant_bp,
+        employees_bp, seals_bp, file_library_bp, handover_bp, api_bp,
     ):
         app.register_blueprint(bp)
 

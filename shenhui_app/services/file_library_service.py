@@ -27,7 +27,7 @@ def search_files(biz_type="", keyword="", limit=200):
     if biz_type:
         query = query.filter(Attachment.biz_type == biz_type)
     if keyword:
-        query = query.filter(Attachment.original_name.contains(keyword))
+        query = query.filter(Attachment.original_name.ilike(f"%{keyword}%"))
     return query.order_by(Attachment.created_at.desc()).limit(limit).all()
 
 

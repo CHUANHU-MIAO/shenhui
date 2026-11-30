@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$ROOT/shenhui_app"
 
 export PORT="${PORT:-8000}"
 export SHENHUI_HOST="${SHENHUI_HOST:-127.0.0.1}"

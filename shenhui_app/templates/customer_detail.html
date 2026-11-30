@@ -23,6 +23,9 @@
   <div class="tags">
     {% if customer.level %}<span class="badge gold">{{ customer.level }} 级客户</span>{% endif %}
     <span class="badge {{ 'ok' if customer.status=='合作中' else '' }}">{{ customer.status }}</span>
+    {% if linked_supplier %}
+    <a class="badge" href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" title="同一单位在供应商维护中的档案">兼供应商 · {{ linked_supplier.supplier_no }}</a>
+    {% endif %}
     {% if current_user.has_permission('customer','edit') %}
     <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false">编辑档案</a>
     {% endif %}
@@ -31,6 +34,12 @@
 
 <div class="two-col wide">
   <div>
+    {% if missing %}
+    <div class="card" style="border-color:var(--warn)">
+      <b style="color:var(--warn)">信息待补全</b>
+      <span class="muted small" style="margin-left:8px">缺：{{ missing|join('、') }}（首页待办会持续提醒，补齐后自动消失）</span>
+    </div>
+    {% endif %}
     <div class="card">
       <h2>工商与联系信息</h2>
       <dl class="dl">
@@ -39,6 +48,12 @@
         <dt>客户类型</dt><dd>{{ customer.type or '—' }}</dd>
         <dt>所属行业</dt><dd>{{ customer.industry or '—' }}</dd>
         <dt>注册地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ customer.address or '—' }}</dd>
+        <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
+          {% if linked_supplier %}
+          同一单位也是供应商：<a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" style="color:var(--info);font-weight:600">{{ linked_supplier.name }}</a>
+          <span class="muted small">（{{ linked_supplier.supplier_no }}，名称/信用代码/地址/地区双向同步）</span>
+          {% else %}<span class="muted">仅客户档案</span>{% endif %}
+        </dd>
         <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ customer.remark or '—' }}</dd>
       </dl>
     </div>
@@ -87,7 +102,11 @@
 
   <div>
     <div class="card">
-      <h2>跟进记录 <span class="muted small">{{ followups|length }} 条</span></h2>
+      <h2>跟进记录 <span class="muted small">{{ followups|length }} 条</span>
+        {% if followups %}
+        <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('customers.export_followups', cid=customer.id) }}">导出 Excel</a>
+        {% endif %}
+      </h2>
       <div class="tl">
         {% for f in followups %}
         <div class="tl-i {{ 'on' if loop.first }}">
@@ -95,11 +114,37 @@
           <span>{{ f.follow_date }} · {{ f.owner_name or (f.owner.real_name if f.owner else '—') }}</span>
           <div class="tx">{{ f.content or '—' }}</div>
           {% if f.next_date %}<div style="font-size: 12px;color:var(--gold);margin-top:3px">下次跟进：{{ f.next_date }}</div>{% endif %}
+
+          {% set atts = followup_atts.get(f.id, []) %}
+          {% if atts %}
+          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+            {% for a in atts %}
+            <a class="badge" href="{{ url_for('contracts.attachment_download', aid=a.id) }}" title="{{ a.original_name }}">{{ a.original_name|truncate(18, True) }}</a>
+            {% endfor %}
+          </div>
+          {% endif %}
+
           {% if current_user.has_permission('customer','edit') %}
-          <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认删除该条跟进记录？')" style="margin-top:2px">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn link sm" type="submit" style="color:var(--danger);font-size: 12px">删除</button>
-          </form>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:4px">
+            <details>
+              <summary class="btn link sm" style="font-size:12px">附件（{{ atts|length }}）</summary>
+              <form method="post" action="{{ url_for('customers.upload_followup_attachment', cid=customer.id, fid=f.id) }}" enctype="multipart/form-data" class="mt8" style="display:flex;gap:6px;align-items:center">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="file" name="file" required style="max-width:210px">
+                <button class="btn sm" type="submit">上传</button>
+              </form>
+            </details>
+            {% if f.id in editable_followup_ids %}
+            <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认作废该条跟进记录？记录会保留痕迹，可在操作日志中追溯。')" style="margin:0">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">作废</button>
+            </form>
+            {% else %}
+            <span class="muted small" style="font-size:11.5px">由 {{ f.owner_name or '他人' }} 录入，仅本人/客户责任人可作废</span>
+            {% endif %}
+          </div>
+          {% elif atts %}
+          <div class="muted small" style="font-size:11.5px">附件 {{ atts|length }} 个</div>
           {% endif %}
         </div>
         {% else %}<div class="muted small">暂无跟进记录</div>{% endfor %}

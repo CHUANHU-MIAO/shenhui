@@ -58,6 +58,14 @@ class TestReceivableRules(unittest.TestCase):
         self.assertEqual(summary["1-30天"], 8000.0)     # 合同4 逾期 5 天
         self.assertEqual(summary["91-180天"], 0.0)
 
+    def test_not_due_contract_goes_to_not_overdue_bucket(self):
+        """未到期（负数账龄）必须落到"未逾期"桶，不能 KeyError。"""
+        today = date(2026, 11, 30)
+        contracts = [(1, 12000, today + timedelta(days=45))]
+        summary = rules.aging_summary(contracts, {}, today)
+        self.assertEqual(summary["未逾期"], 12000.0)
+        self.assertEqual(summary["无到期日"], 0.0)
+
     def test_ai_suggestion_filters_unknown_fields(self):
         result = rules.ai_suggestion_to_fields(
             {"invoice_no": "FP-001", "amount": "1000", "evil_field": "drop", "remark": ""},

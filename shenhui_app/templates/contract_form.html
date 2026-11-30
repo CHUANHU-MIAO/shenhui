@@ -9,7 +9,7 @@
   <h2 style="color:var(--warn)">检测到疑似重复合同</h2>
   <p class="muted">请核对以下记录后决定是否保存。</p>
   <table><thead><tr><th>编号</th><th>名称</th><th>对方单位</th><th>金额</th><th>签订日</th></tr></thead><tbody>
-    {% for d in duplicates %}<tr><td>{{ d.contract_no }}</td><td>{{ d.name }}</td><td>{{ d.counterparty }}</td><td>{{ d.amount }}</td><td>{{ d.sign_date }}</td></tr>{% endfor %}
+    {% for d in duplicates %}<tr><td>{{ d.contract_no }}</td><td>{{ d.name }}</td><td>{{ d.party_name }}</td><td>{{ d.amount }}</td><td>{{ d.sign_date }}</td></tr>{% endfor %}
   </tbody></table>
 </div>
 {% endif %}
@@ -19,22 +19,35 @@
   <div class="form-grid cols-3">
     <div class="field"><label>合同编号</label><input name="contract_no" value="{{ get('contract_no', default_no) }}"></div>
     <div class="field"><label>合同名称 *</label><input name="name" value="{{ get('name') }}" required></div>
-    <div class="field"><label>客户档案（可选）</label><select name="customer_id"><option value="">— 手工填写对方单位 —</option>
-      {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if get('customer_id')|string==c.id|string }}>{{ c.name }}</option>{% endfor %}</select></div>
-    <div class="field"><label>对方单位</label><input name="counterparty" value="{{ get('counterparty') }}"></div>
-    <div class="field"><label>类型</label><select name="type"><option value="">请选择</option>
+    <div class="field"><label>合同类型</label><select name="type" id="cType"><option value="">请选择</option>
       {% set opts = dict_options('contract_type') %}
       {% for v, l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
       {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
     </select></div>
+    <div class="field" id="fCustomer"><label>客户档案 <span class="muted small">销售合同的对方主体</span></label>
+      <select name="customer_id" id="cCustomer" data-searchable data-ss-placeholder="筛选客户">
+        <option value="">— 请选择客户 —</option>
+        {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if get('customer_id')|string==c.id|string }}>{{ c.name }}</option>{% endfor %}
+      </select>
+      <div class="muted small" style="margin-top:4px">没有客户档案？<a href="{{ url_for('customers.new_customer') }}" target="_blank">先去建档</a></div>
+    </div>
+    <div class="field" id="fSupplier"><label>供应商档案 <span class="muted small">采购合同的对方主体</span></label>
+      <select name="supplier_id" id="cSupplier" data-searchable data-ss-placeholder="筛选供应商">
+        <option value="">— 请选择供应商 —</option>
+        {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if get('supplier_id')|string==s.id|string }}>{{ s.name }}</option>{% endfor %}
+      </select>
+      <div class="muted small" style="margin-top:4px">没有供应商档案？<a href="{{ url_for('suppliers.new_supplier') }}" target="_blank">先去建档</a></div>
+    </div>
+    <div class="field"><label>对方单位 <span class="muted small">合同上的签约主体写法</span></label><input name="counterparty" id="cCounterparty" value="{{ get('counterparty') }}">
+      <div class="muted small" id="cPartyHint" style="margin-top:4px;display:none"></div></div>
     <div class="field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="{{ get('amount', 0) }}"></div>
     <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ get('sign_date') or '' }}"></div>
     <div class="field"><label>起始日</label><input type="date" name="start_date" value="{{ get('start_date') or '' }}"></div>
     <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ get('end_date') or '' }}"></div>
     <div class="field"><label>状态</label><select name="status">
       {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}<option value="{{ v }}" {{ 'selected' if get('status','pending')==v }}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}"></div>
-    <div class="field"><label>责任人</label><select name="owner_id"><option value="">—</option>
+    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" list="regionOptions" placeholder="可选择或直接输入"></div>
+    <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
       {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
     <div class="field full"><label>备注</label><textarea name="remark">{{ get('remark') }}</textarea></div>
     {% if duplicates %}
@@ -54,4 +67,57 @@
     <a class="btn ghost" href="{{ url_for('contracts.list_contracts') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
   </div>
 </form>
+
+<script>
+(function () {
+  var typeEl = document.getElementById('cType');
+  var fC = document.getElementById('fCustomer'), fS = document.getElementById('fSupplier');
+  var selC = document.getElementById('cCustomer'), selS = document.getElementById('cSupplier');
+  var cp = document.getElementById('cCounterparty');
+  if (!typeEl) return;
+
+  function role() {
+    if (typeEl.value === '销售合同') return 'customer';
+    if (typeEl.value === '采购合同') return 'supplier';
+    return '';
+  }
+  function sync() {
+    var r = role();
+    if (fC) fC.hidden = (r === 'supplier');
+    if (fS) fS.hidden = (r === 'customer');
+    if (selC) { selC.disabled = (r === 'supplier'); selC.required = (r === 'customer'); }
+    if (selS) { selS.disabled = (r === 'customer'); selS.required = (r === 'supplier'); }
+    checkDiff();
+  }
+  function selectedName() {
+    var sel = role() === 'supplier' ? selS : selC;
+    if (!sel || !sel.value) return '';
+    var opt = sel.options[sel.selectedIndex];
+    return opt ? opt.textContent.trim() : '';
+  }
+  function checkDiff() {
+    var hint = document.getElementById('cPartyHint');
+    if (!hint || !cp) return;
+    var pname = selectedName(), typed = cp.value.trim();
+    if (pname && typed && typed !== pname) {
+      hint.style.display = '';
+      hint.style.color = 'var(--warn)';
+      hint.textContent = '与所选档案名称不一致（档案：' + pname + '），将按合同上的写法保存。';
+    } else {
+      hint.style.display = 'none';
+      hint.textContent = '';
+    }
+  }
+  function fillFrom(sel) {
+    if (!sel || !sel.value || !cp || cp.dataset.touched === '1') return;
+    var opt = sel.options[sel.selectedIndex];
+    if (opt && opt.value) cp.value = opt.textContent.trim();
+  }
+  typeEl.addEventListener('change', sync);
+  if (selC) selC.addEventListener('change', function () { fillFrom(selC); checkDiff(); });
+  if (selS) selS.addEventListener('change', function () { fillFrom(selS); checkDiff(); });
+  if (cp) cp.addEventListener('input', function () { cp.dataset.touched = '1'; checkDiff(); });
+  sync();
+})();
+</script>
 {% endblock %}

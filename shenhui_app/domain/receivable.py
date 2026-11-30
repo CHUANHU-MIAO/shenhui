@@ -5,6 +5,8 @@
 """
 from datetime import date
 
+from utils import money
+
 
 # 账龄从到期日起算：未到期（负数）才是"未逾期"；逾期后按天数分桶
 AGING_BUCKETS = [
@@ -17,9 +19,13 @@ AGING_BUCKETS = [
 
 
 def receivable_balance(contract_amount, payments):
-    """应收余额 = 合同额 - 有效收款。payments 为 (amount, status) 可迭代。"""
-    received = sum(float(p[0] or 0) for p in payments if p[1] == "有效")
-    return round((contract_amount or 0) - received, 2)
+    """应收余额 = 合同额 - 有效收款。payments 为 (amount, status) 可迭代。
+
+    全程 Decimal 精确到分：浮点会让"合同 1000.00 - 收款 333.33 - 333.33 = 333.34"
+    这类账出现一分钱漂移。
+    """
+    received = money.sum_of(p[0] for p in payments if p[1] == "有效")
+    return money.to_decimal(contract_amount) - received
 
 
 def aging_days(due_date, today=None):
@@ -48,14 +54,16 @@ def aging_summary(contracts, payments_by_contract, today=None):
     contracts: [(id, amount, end_date), ...]
     payments_by_contract: {contract_id: [(amount, status), ...]}
     """
-    summary = {label: 0.0 for _lo, _hi, label in AGING_BUCKETS}
-    summary["无到期日"] = 0.0
+    summary = {"未逾期": money.ZERO}
+    for _lo, _hi, label in AGING_BUCKETS:
+        summary[label] = money.ZERO
+    summary["无到期日"] = money.ZERO
     for cid, amount, end_date in contracts:
         balance = receivable_balance(amount, payments_by_contract.get(cid, []))
         if balance <= 0:
             continue
         label = aging_bucket(aging_days(end_date, today))
-        summary[label] = round(summary[label] + balance, 2)
+        summary[label] = summary[label] + balance
     return summary
 
 

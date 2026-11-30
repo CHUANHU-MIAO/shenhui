@@ -121,13 +121,24 @@ def list_expiry():
     q = (request.args.get("q") or "").strip()
     category = (request.args.get("category") or "").strip()
     level = (request.args.get("level") or "").strip()
+    dept_id = (request.args.get("dept_id") or "").strip()
     query = apply_scope(
         ExpiryItem.query.filter(ExpiryItem.status != "已作废"), ExpiryItem
     )
     if q:
-        query = query.filter(ExpiryItem.name.like(f"%{q}%"))
+        # 关键词覆盖：名称、证书/专利号、权利人、发证机构、备注（客户要求"输入即筛"）
+        like = f"%{q}%"
+        query = query.filter(
+            ExpiryItem.name.ilike(like)
+            | ExpiryItem.cert_no.ilike(like)
+            | ExpiryItem.holder.ilike(like)
+            | ExpiryItem.issuer.ilike(like)
+            | ExpiryItem.remark.ilike(like)
+        )
     if category:
         query = query.filter(ExpiryItem.category == category)
+    if dept_id.isdigit():
+        query = query.filter(ExpiryItem.dept_id == int(dept_id))
     items = query.order_by(
         ExpiryItem.expiry_date.is_(None), ExpiryItem.expiry_date.asc()
     ).all()
@@ -162,6 +173,7 @@ def list_expiry():
         attachment_ids=attachment_ids,
         ai_ready_ids=ai_ready_ids,
         categories=categories(),
+        depts=Dept.query.filter_by(status="启用").order_by(Dept.sort).all(),
         filters=request.args.to_dict(),
     )
 

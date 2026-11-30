@@ -20,8 +20,8 @@ def filtered_query(args, model=Contract):
     if q:
         like = f"%{q}%"
         query = query.filter(
-            (Contract.name.like(like)) | (Contract.counterparty.like(like))
-            | (Contract.contract_no.like(like))
+            (Contract.name.ilike(like)) | (Contract.counterparty.ilike(like))
+            | (Contract.contract_no.ilike(like))
         )
     if status:
         query = query.filter(Contract.status == status)
@@ -64,17 +64,26 @@ def exists_by_no(no, exclude_id=None):
     return q.first() is not None
 
 
-def duplicate_candidates(no, name, counterparty, prefix_len=8):
+def duplicate_candidates(no, name, counterparty, prefix_len=8,
+                         customer_id=None, supplier_id=None):
     """按宽松条件预筛查重候选（规则判定交给 domain.contract）。"""
-    from sqlalchemy import or_
+    from sqlalchemy import and_, or_
     conditions = []
     prefix = (no or "").strip().upper()[:11]
     if len(prefix) >= prefix_len:
         conditions.append(Contract.contract_no.like(prefix + "%"))
-    if name and counterparty:
-        conditions.append(
-            (Contract.name == name.strip()) & (Contract.counterparty == counterparty.strip())
-        )
+    if name:
+        # 主数据外键优先：客户改名后对方单位文本变了，仍应查得出重复
+        party_conds = []
+        if customer_id:
+            party_conds.append(Contract.customer_id == customer_id)
+        if supplier_id:
+            party_conds.append(Contract.supplier_id == supplier_id)
+        cp = (counterparty or "").strip()
+        if cp:
+            party_conds.append(Contract.counterparty == cp)
+        if party_conds:
+            conditions.append(and_(Contract.name == name.strip(), or_(*party_conds)))
     if not conditions:
         return []
     return Contract.query.filter(or_(*conditions)).limit(50).all()
@@ -103,6 +112,30 @@ def active_attachment_biz_ids():
 
 def all_customers():
     return Customer.query.order_by(Customer.name).all()
+
+
+def all_suppliers():
+    from models import Supplier
+    return Supplier.query.order_by(Supplier.name).all()
+
+
+def mark_snapshot_stale(customer_id=None, supplier_id=None):
+    """主数据改名/改信用代码后，把受影响合同的快照标记为待核对（不自动改写合同）。"""
+    query = Contract.query
+    if customer_id:
+        query = query.filter(Contract.customer_id == customer_id)
+    elif supplier_id:
+        query = query.filter(Contract.supplier_id == supplier_id)
+    else:
+        return 0
+    return query.update({"snapshot_stale": True}, synchronize_session=False)
+
+
+def stale_snapshot_contracts(limit=10):
+    return Contract.query.filter(Contract.snapshot_stale.is_(True)).order_by(
+        Contract.sign_date.desc()
+    ).limit(limit).all()
+
 
 
 def scoped_contracts():

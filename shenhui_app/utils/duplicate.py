@@ -1,6 +1,8 @@
 """合同重复检测：编号前 11 位一致 + 金额一致 + 签订日相近，或名称与对方单位完全一致。"""
 from datetime import timedelta
 
+from utils import money
+
 from models import Contract
 
 
@@ -35,7 +37,9 @@ def detect_duplicate_contract(no, name, counterparty, amount, sign_date, exclude
             and other.counterparty == counterparty.strip()
         )
         near_no = bool(prefix and len(prefix) >= 8 and normalize_no(other.contract_no).startswith(prefix))
-        same_amount = abs((other.amount or 0) - (amount or 0)) < 0.01
+        same_amount = abs(
+            money.to_decimal(other.amount) - money.to_decimal(amount)
+        ) < money.CENT
         near_date = bool(
             sign_date and other.sign_date
             and abs((other.sign_date - sign_date).days) <= 7

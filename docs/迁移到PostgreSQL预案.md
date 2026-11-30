@@ -1,7 +1,11 @@
-# SQLite → PostgreSQL 迁移预案
+# SQLite → PostgreSQL 迁移预案（已被正式切换取代）
 
-> 规划阶段 5 交付物。SQLAlchemy 已抽象 ORM，主要工作是连接串切换 + 并发写验证 +
-> 视图方言适配。现阶段不执行，等客户规模上来（并发写冲突 / 数据量增长）再启动。
+> **状态更新（2026-11-30）**：系统已直接以 PostgreSQL 为主库，不再是"将来要迁"。
+> 本文保留作两项用途：① 历史 SQLite 数据的搬库步骤；② 从 PG 回退到单机的参考。
+> 新部署请直接看 `docs/PostgreSQL部署.md`。
+>
+> 原始定位：SQLAlchemy 已抽象 ORM，主要工作是连接串切换 + 并发写验证 +
+> 视图方言适配。
 
 ## 一、ORM 层（无需改动）
 
@@ -36,8 +40,24 @@
    确认无 `database is locked`（迁库主要收益）且事务原子性成立。
 6. **切换**：改 `config.py` 的 `SQLALCHEMY_DATABASE_URI`，灰度 1 周后下线双写。
 
-## 四、金额精度红线
+## 四、金额精度红线（已落地，2026-11-30）
 
-现阶段 `Contract.amount` 用 `Float`，规划明确"不算错账"。
-迁库时一并改 `Numeric(14,2)`，同时把服务层 `_to_float` 改为 `Decimal` 解析，
-避免 0.1 + 0.2 类误差进入应收账龄计算（M1 上线前必须完成）。
+- 已落地：`models.Money` 类型 + `utils/money.py`，业务代码全部 `Decimal`，
+  SQLite 分支落 REAL 存储、Python 侧量化为两位小数；迁移到 PG 时该分支自动走 `numeric(14,2)`，
+  **不需要改业务代码**。
+- 迁库时只需确认：`Money.load_dialect_impl` 在 PG 下返回 `Numeric(14,2)`（已是默认行为），
+  并抽查历史数据是否都被 `to_decimal` 量化过（老库可能有 4 位小数的浮点尾巴，导入时统一 `to_decimal`）。
+
+## 五、为什么不选 MySQL（备查）
+
+若客户方已有 MySQL 8.0 实例，可改走 MySQL，但需额外处理：
+
+| 点 | 说明 |
+| --- | --- |
+| `ONLY_FULL_GROUP_BY` | 默认开启，`views/finance.py` 里非聚合列的写法要逐个改 `CASE WHEN` 或 `MAX()` |
+| `FILTER (WHERE ...)` | MySQL 不支持，报表改为 `SUM(CASE WHEN … THEN … END)` |
+| `TEXT` 默认值 | MySQL 不允许 `TEXT` 带 DEFAULT，需改 `VARCHAR` 或代码侧兜底 |
+| 表名大小写 | Linux 下 `lower_case_table_names=0`，代码里表名必须严格小写一致 |
+| 版本下限 | 必须 8.0；5.7 缺窗口函数与 CTE，报表代码会退化 |
+
+结论：新起库优先 PostgreSQL；客户强要求 MySQL 时按上表适配，工作量约半天。

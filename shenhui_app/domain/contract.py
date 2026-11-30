@@ -7,6 +7,8 @@
 """
 from datetime import date, timedelta
 
+from utils import money
+
 
 # 状态机：合同状态流转的唯一定义
 ALLOWED_TRANSITIONS = {
@@ -51,11 +53,27 @@ def normalize_no(no):
     return (no or "").strip().upper()
 
 
-def is_duplicate_candidate(no, name, counterparty, amount, sign_date, existing):
-    """判断候选重复，完全等同旧 utils.duplicate.detect_duplicate_contract 规则。
+def same_party(other, counterparty, customer_id=None, supplier_id=None):
+    """两份合同是否指向同一对方主体。
+
+    优先按主数据外键判定（客户改名后外键不变，文本会变），
+    无外键的老数据退回文本比对，保证历史记录仍能查重。
+    """
+    if customer_id and getattr(other, "customer_id", None) == customer_id:
+        return True
+    if supplier_id and getattr(other, "supplier_id", None) == supplier_id:
+        return True
+    cp = (counterparty or "").strip()
+    return bool(cp and (other.counterparty or "").strip() == cp)
+
+
+def is_duplicate_candidate(no, name, counterparty, amount, sign_date, existing,
+                           customer_id=None, supplier_id=None):
+    """判断候选重复，在旧 utils.duplicate 规则上加"按主体判重"。
 
     existing: 由 repo 按宽松条件预筛出的合同对象集合（最多 50 条）。
-    判定：名称+对方单位完全一致；或编号前缀≥8位 + 金额相同 + 签订日相差≤7天。
+    判定：名称 + 同一对方主体；或编号前缀≥8位 + 金额相同 + 签订日相差≤7天。
+    同一主体含"同一客户/供应商档案"，不再依赖对方单位文本（改名后文本会变）。
     """
     if not name and not no:
         return []
@@ -63,13 +81,15 @@ def is_duplicate_candidate(no, name, counterparty, amount, sign_date, existing):
     result = []
     for other in existing:
         exact = bool(
-            name and counterparty
+            name
+            and same_party(other, counterparty, customer_id, supplier_id)
             and other.name == name.strip()
-            and other.counterparty == counterparty.strip()
         )
         near_no = bool(prefix and len(prefix) >= 8
                        and normalize_no(other.contract_no).startswith(prefix))
-        same_amount = abs((other.amount or 0) - (amount or 0)) < 0.01
+        same_amount = abs(
+            money.to_decimal(other.amount) - money.to_decimal(amount)
+        ) < money.CENT
         near_date = bool(
             sign_date and other.sign_date
             and abs((other.sign_date - sign_date).days) <= 7

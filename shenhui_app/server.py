@@ -36,6 +36,19 @@ def lan_addresses():
     return sorted(found)
 
 
+def db_label():
+    """横幅上显示当前数据库（PG 显示主机/库名，SQLite 显示文件路径）。"""
+    from config import Config, DB_PATH, is_postgres
+
+    uri = Config.SQLALCHEMY_DATABASE_URI
+    if is_postgres(uri):
+        from sqlalchemy.engine import make_url
+
+        url = make_url(uri)
+        return f"PostgreSQL · {url.host}:{url.port or 5432}/{url.database}"
+    return f"SQLite · {DB_PATH}"
+
+
 def print_banner(port, engine):
     line = "=" * 62
     print("\n" + line)
@@ -48,6 +61,7 @@ def print_banner(port, engine):
         print("  局域网访问：  未检测到内网 IP，请检查网络连接")
     print("-" * 62)
     print(f"  运行引擎：    {engine}")
+    print(f"  数据库：      {db_label()}")
     print("  停止服务：    按 Ctrl + C")
     print("  局域网访问需放行防火墙端口，且访问者在同一内网")
     print(line + "\n", flush=True)

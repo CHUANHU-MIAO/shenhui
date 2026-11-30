@@ -44,6 +44,7 @@
         <td class="mono nowrap">{{ c.customer_no }}</td>
         <td>
           <b><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">{{ c.name }}</a></b>
+          {% if c.id in linked_supplier_ids %}<span class="badge" style="margin-left:4px">兼供应商</span>{% endif %}
           {% if c.credit_code %}<div class="muted small" style="margin-top:1px">{{ c.credit_code }}</div>{% endif %}
         </td>
         <td class="nowrap">{{ c.type or '—' }}</td>

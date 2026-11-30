@@ -2,8 +2,19 @@
 
 从 app.py 拆出（阶段 1）。这些是横切的会话流程控制，与具体业务无关。
 """
-from flask import redirect, request, url_for
+from flask import abort, redirect, request, url_for
 from flask_login import current_user
+
+#: 蓝图 → 模块 key。交付时关掉的模块（SHENHUI_OFF_MODULES）连直达 URL 也不可用，
+#: 返回 404 而不是 403：不提示"存在但无权"，避免客户追问为什么看不到。
+BLUEPRINT_MODULE = {
+    "contracts": "contract",
+    "expiry": "expiry",
+    "customers": "customer",
+    "suppliers": "supplier",
+    "employees": "employee",
+    "seals": "seal",
+}
 
 
 def register_hooks(app):
@@ -40,6 +51,15 @@ def register_hooks(app):
             if loc.startswith("/"):
                 resp.headers["Location"] = url_for("sh_saved", next=loc)
         return resp
+
+    @app.before_request
+    def hide_disabled_modules():
+        """交付时关闭的模块：路由层直接 404，导航由 has_permission 同步隐藏。"""
+        from config import disabled_modules
+
+        module = BLUEPRINT_MODULE.get(request.blueprint or "")
+        if module and module in disabled_modules():
+            abort(404)
 
     @app.before_request
     def force_password_change():

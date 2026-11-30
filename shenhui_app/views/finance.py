@@ -11,7 +11,7 @@ from extensions import db
 
 VIEW_SQL = {
     "v_contract_finance": """
-        CREATE VIEW IF NOT EXISTS v_contract_finance AS
+        CREATE VIEW v_contract_finance AS
         SELECT
             c.id AS contract_id,
             c.contract_no,
@@ -34,7 +34,7 @@ VIEW_SQL = {
         FROM contracts c
     """,
     "v_customer_summary": """
-        CREATE VIEW IF NOT EXISTS v_customer_summary AS
+        CREATE VIEW v_customer_summary AS
         SELECT
             cu.id AS customer_id,
             cu.customer_no,
@@ -57,11 +57,10 @@ VIEW_SQL = {
 
 
 def _table_exists(name):
-    row = db.session.execute(
-        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:n"),
-        {"n": name},
-    ).first()
-    return row is not None
+    """依赖表是否存在（Inspector，SQLite / PostgreSQL 通用）。"""
+    from sqlalchemy import inspect
+
+    return inspect(db.engine).has_table(name)
 
 
 def create_views():
@@ -74,6 +73,7 @@ def create_views():
     for name, ddl in VIEW_SQL.items():
         if not all(_table_exists(t) for t in dependencies[name]):
             continue
+        # PostgreSQL 不支持 CREATE VIEW IF NOT EXISTS，SQLite 用同一套写法则两边都能跑
         db.session.execute(text(f"DROP VIEW IF EXISTS {name}"))
         db.session.execute(text(ddl))
         created.append(name)

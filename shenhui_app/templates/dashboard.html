@@ -67,14 +67,14 @@
 
 <div class="two-col wide">
   <div class="card">
-    <h2>待办卷宗 <span class="muted small">共 {{ todos|length }} 条，按到期日排序{% if todos|length > 12 %}，此处显示最紧急的 12 条{% endif %}</span></h2>
+    <h2>待办卷宗 <span class="muted small">共 {{ todos|length }} 条，按到期日排序{% if todos|length > 16 %}，此处显示最紧急的 16 条{% endif %}</span></h2>
     {% if todos %}
-      {% for gtype in ['时效文件', '合同', '客户跟进'] %}
+      {% for gtype in ['时效文件', '合同', '客户跟进', '客户资料', '供应商资料', '合同快照'] %}
         {% set items = todos|selectattr('type','equalto',gtype)|list %}
         {% if items %}
         <div class="todo-group">{{ gtype }}<span class="cnt">{{ items|length }}</span></div>
           {% for t in items %}
-            {% if ns.n < 12 %}
+            {% if ns.n < 16 %}
               {% set ns.n = ns.n + 1 %}
               {% set is_danger = t.days is not none and (t.days < 0 or (t.type == '合同' and t.label == '已到期')) %}
               {% set is_warn = (not is_danger) and t.days is not none and (t.days <= 10 or t.label in ['待续签', '临期']) %}
@@ -89,13 +89,14 @@
                     {% elif t.type == '合同' %}
                       <span class="badge {{ 'danger' if is_danger else 'warn' if is_warn else 'gold' if is_gold else 'ok' }}">{{ t.label }}</span>
                     {% else %}
-                      <span class="badge gold">待跟进</span>
+                      <span class="badge gold">{{ t.label }}</span>
                     {% endif %}
                     {{ t.meta }}
                   </div>
                 </div>
                 <div class="days {{ 'is-danger' if is_danger else 'is-warn' if is_warn else 'is-gold' if is_gold else '' }}">
-                  {% if t.days is none %}长期{% elif t.days < 0 %}过期 {{ -t.days }} 天{% else %}剩 {{ t.days }} 天{% endif %}
+                  {% if t.days is none %}{% if t.type in ('客户资料', '供应商资料') %}待补全{% elif t.type == '合同快照' %}待核对{% else %}长期{% endif %}
+                  {% elif t.days < 0 %}过期 {{ -t.days }} 天{% else %}剩 {{ t.days }} 天{% endif %}
                 </div>
               </div>
             {% endif %}
@@ -142,6 +143,9 @@
         {% endif %}
         {% if current_user.has_permission('customer','edit') %}
         <a class="btn ghost sm" href="{{ url_for('customers.new_customer') }}" onclick="shOpen('{{ url_for('customers.new_customer') }}?embed=1','新建客户');return false" style="height:32px;justify-content:flex-start">新建客户</a>
+        {% endif %}
+        {% if current_user.has_permission('supplier','edit') %}
+        <a class="btn ghost sm" href="{{ url_for('suppliers.new_supplier') }}" onclick="shOpen('{{ url_for('suppliers.new_supplier') }}?embed=1','新建供应商');return false" style="height:32px;justify-content:flex-start">新建供应商</a>
         {% endif %}
         {% if current_user.has_permission('contract','view') %}
         <a class="btn ghost sm" href="{{ url_for('contracts.contract_dashboard') }}" style="height:32px;justify-content:flex-start">合同看板</a>

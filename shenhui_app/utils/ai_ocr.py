@@ -25,6 +25,8 @@ import uuid
 import zlib
 from pathlib import Path
 
+from utils import money
+
 from models import get_setting
 
 # DeepSeek OCR 接口（固定地址，官方文档：https://api-docs.deepseek.com/zh-cn/api/ocr）
@@ -702,7 +704,7 @@ def _normalize(result):
         if key == "amount":
             try:
                 cleaned = str(value).replace(",", "").replace("¥", "").replace("元", "").strip()
-                out[key] = float(cleaned) if cleaned else 0.0
+                out[key] = money.to_float(cleaned)
             except (TypeError, ValueError):
                 out[key] = 0.0
         else:

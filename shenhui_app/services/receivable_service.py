@@ -14,6 +14,7 @@ from models import Invoice, Payment
 from repositories import receivable_repo as repo
 from services.customer_service import ValidationError
 from services.transaction import atomic
+from utils import money
 from utils.audit import write_log
 from utils.dateutil_cn import parse_cn_date
 
@@ -25,12 +26,13 @@ def list_receivables(today=None):
     today = today or date.today()
     result = []
     for c in contracts:
-        received = sum(a for a, status in payments.get(c.id, []) if status == "有效")
+        received = money.sum_of(
+            a for a, status in payments.get(c.id, []) if status == "有效")
         balance = rules.receivable_balance(c.amount, payments.get(c.id, []))
         days = rules.aging_days(c.end_date, today)
         result.append({
             "contract": c,
-            "received": round(received, 2),
+            "received": received,
             "balance": balance,
             "aging_days": days,
             "bucket": rules.aging_bucket(days),
@@ -49,11 +51,9 @@ def aging_summary(today=None):
 
 def record_payment(contract, data, actor, source="manual"):
     """登记收款：显式事务 + 凭证流水 + 事件。余额不入库，实时算。"""
-    amount = data.get("amount")
-    try:
-        amount = float(amount)
-    except (TypeError, ValueError):
+    if not money.is_valid(data.get("amount")):
         raise ValidationError("收款金额必须是数字")
+    amount = money.to_decimal(data.get("amount"))
     if amount <= 0:
         raise ValidationError("收款金额必须大于 0")
     paid_date = parse_cn_date(data.get("paid_date")) or date.today()
@@ -78,10 +78,9 @@ def record_payment(contract, data, actor, source="manual"):
 
 def record_invoice(data, contract_ids, actor, source="manual"):
     """登记发票：多对多关联合同，不直接改合同的"已开票"字段。"""
-    try:
-        amount = float(data.get("amount") or 0)
-    except (TypeError, ValueError):
+    if not money.is_valid(data.get("amount")):
         raise ValidationError("发票金额必须是数字")
+    amount = money.to_decimal(data.get("amount"))
     no = (data.get("invoice_no") or "").strip() or repo.next_invoice_no()
     invoice = Invoice(
         invoice_no=no, title=(data.get("title") or "").strip(),

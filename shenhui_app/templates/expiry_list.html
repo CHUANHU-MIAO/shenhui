@@ -57,10 +57,12 @@
 </div>
 
 <div class="card tight">
-  <form method="get" class="form-grid cols-4 filter">
-    <div class="field"><label>关键词</label><input name="q" value="{{ filters.get('q','') }}" placeholder="文件名称"></div>
-    <div class="field"><label>类别</label><select name="category"><option value="">全部类别</option>
+  <form method="get" class="form-grid cols-5 filter">
+    <div class="field"><label>关键词</label><input name="q" value="{{ filters.get('q','') }}" placeholder="名称 / 证书号 / 持有人 / 发证机构"></div>
+    <div class="field"><label>类别</label><select name="category" data-searchable data-ss-placeholder="筛选类别"><option value="">全部类别</option>
       {% for v,l in dict_options('archive_category') %}<option value="{{ v }}" {{ 'selected' if filters.get('category')==v }}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="field"><label>保管部门</label><select name="dept_id" data-searchable data-ss-placeholder="筛选部门"><option value="">全部部门</option>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if filters.get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}</select></div>
     <div class="field"><label>预警级别</label><select name="level"><option value="">全部级别</option>
       {% for v,l in [('expired','已过期'),('urgent','紧急'),('warn','预警'),('near','临期'),('normal','正常'),('longterm','长期')] %}<option value="{{ v }}" {{ 'selected' if filters.get('level')==v }}>{{ l }}</option>{% endfor %}</select></div>
     <div class="form-actions" style="grid-column:1/-1;margin-top:2px;padding-top:12px">

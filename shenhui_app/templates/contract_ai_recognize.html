@@ -112,22 +112,33 @@
           <div class="form-grid cols-2">
             <div class="field"><label>合同编号</label><input name="contract_no" value="{{ c.contract_no if c else default_no }}"></div>
             <div class="field"><label>合同名称 *</label><input name="name" value="{{ c.name if c else '' }}" required></div>
-            <div class="field"><label>对方单位</label><input name="counterparty" value="{{ (c.counterparty or '') if c else '' }}"></div>
-            <div class="field"><label>客户档案</label><select name="customer_id">
-              <option value="">— 不关联 —</option>
-              {% for item in customers %}<option value="{{ item.id }}" {{ 'selected' if c and c.customer_id == item.id }}>{{ item.name }}</option>{% endfor %}
-            </select></div>
-            <div class="field"><label>类型</label><select name="type">
+            <div class="field"><label>合同类型</label><select name="type" id="cType">
               <option value="">请选择</option>
               {% set opts = dict_options('contract_type') %}
               {% for v, l in opts %}<option value="{{ v }}" {{ 'selected' if c and c.type == v }}>{{ l }}</option>{% endfor %}
               {% if c and c.type and c.type not in opts|map(attribute=0)|list %}<option value="{{ c.type }}" selected>{{ c.type }}（历史值）</option>{% endif %}
             </select></div>
+            <div class="field"><label>对方单位（识别结果）</label><input name="counterparty" id="cCounterparty" value="{{ (c.counterparty or '') if c else '' }}"></div>
+            <div class="field" id="fCustomer"><label>客户档案</label><select name="customer_id" id="cCustomer">
+              <option value="">— 未关联 —</option>
+              {% for item in customers %}<option value="{{ item.id }}" {{ 'selected' if c and c.customer_id == item.id }}>{{ item.name }}</option>{% endfor %}
+            </select></div>
+            <div class="field" id="fSupplier" hidden><label>供应商档案</label><select name="supplier_id" id="cSupplier">
+              <option value="">— 未关联 —</option>
+              {% for item in suppliers %}<option value="{{ item.id }}" {{ 'selected' if c and c.supplier_id == item.id }}>{{ item.name }}</option>{% endfor %}
+            </select></div>
+            <div class="field full">
+              <label style="display:flex;align-items:center;gap:7px;font-weight:400;color:var(--ink-2)">
+                <input type="checkbox" name="auto_create_party" value="1" checked>
+                未匹配到档案时自动建档（销售→客户，采购→供应商；信息不全的会进首页待办提醒补全）
+              </label>
+              <div class="muted small" id="partyHint" style="margin-top:6px"></div>
+            </div>
             <div class="field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="{{ (c.amount or 0) if c else 0 }}"></div>
             <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ (c.sign_date or '') if c else '' }}"></div>
             <div class="field"><label>起始日</label><input type="date" name="start_date" value="{{ (c.start_date or '') if c else '' }}"></div>
             <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ (c.end_date or '') if c else '' }}"></div>
-            <div class="field"><label>地区</label><input name="region" value="{{ (c.region or '') if c else '' }}"></div>
+            <div class="field"><label>地区</label><input name="region" value="{{ (c.region or '') if c else '' }}" list="regionOptions" placeholder="可选择或直接输入"></div>
             <div class="field"><label>责任人</label><select name="owner_id">
               <option value="">—</option>
               {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if (c.owner_id if c else current_user.id) == u.id }}>{{ u.real_name }}</option>{% endfor %}

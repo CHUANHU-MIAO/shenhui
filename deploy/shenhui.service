@@ -1,17 +1,24 @@
 [Unit]
 Description=Shenhui ERP Platform
-After=network.target
+After=network.target postgresql.service
+Wants=postgresql.service
 
 [Service]
 Type=simple
 User=www-data
 Group=www-data
 WorkingDirectory=/opt/shenhui
-Environment=PORT=8000
+Environment=SHENHUI_ENV=prod
+Environment=SHENHUI_PORT=8000
 Environment=SHENHUI_HOST=127.0.0.1
 Environment=SHENHUI_DATA_DIR=/opt/shenhui/runtime
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/shenhui/.venv/bin/python3 app.py
+# 交付裁剪：客户没买的模块在这里关掉，导航隐藏、路由 404，源码与数据不动。
+# 例：只交付合同/客户/时效 → supplier,employee,seal
+#Environment=SHENHUI_OFF_MODULES=supplier,employee,seal
+# 数据库连接串由安装脚本写入，含密码，权限 640 root:www-data
+EnvironmentFile=-/etc/shenhui/db.env
+ExecStart=/opt/shenhui/.venv/bin/python3 /opt/shenhui/shenhui_app/app.py
 Restart=always
 RestartSec=5
 

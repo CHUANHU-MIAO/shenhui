@@ -22,10 +22,13 @@ from decorators import module_permission
 from extensions import db
 from models import Contract, Customer, User, Attachment, ExpiryItem
 from domain import contract as rules
+from domain import masterdata
 from repositories import contract_repo as repo
 from services import contract_service as svc
+from services import masterdata_service
 from services.customer_service import ValidationError
 from utils import ai_jobs
+from utils import money
 from utils.audit import write_log
 from utils.people import user_name
 from utils.dateutil_cn import parse_cn_date
@@ -51,6 +54,7 @@ def render_form(contract=None, data=None, duplicates=None):
         form=data,
         get=get,
         customers=repo.all_customers(),
+        suppliers=repo.all_suppliers(),
         users=UserModel.query.filter_by(status="启用").all(),
         duplicates=duplicates or [],
         default_no=rules.next_contract_no(repo.numbers_with_prefix(f"HT-{date.today().year}-")),
@@ -130,6 +134,7 @@ def contract_detail(cid):
         ai_ready=_ai_ready(),
         attachments=attachments_for("contract", cid),
         logs=repo.status_logs_of(cid),
+        snapshot=masterdata.load_snapshot(contract.party_snapshot),
     )
 
 
@@ -185,6 +190,14 @@ BIZ_MODELS = {"contract": Contract, "expiry": ExpiryItem, "customer": Customer}
 
 
 def attachment_guard(att, action="view"):
+    # 跟进附件挂在跟进记录上，可见性跟客户走（跟进记录本身没有部门字段）
+    if att.biz_type == "followup":
+        from models import CustomerFollowup
+        if not current_user.has_permission("customer", action):
+            abort(403)
+        follow = db.session.get(CustomerFollowup, att.biz_id) or abort(404)
+        get_scoped_or_404(Customer, follow.customer_id)
+        return att
     biz_model = BIZ_MODELS.get(att.biz_type)
     if biz_model is None or not current_user.has_permission(att.biz_type, action):
         abort(403)
@@ -339,6 +352,7 @@ def ai_recognize_page():
         ai_status=ai_status,
         default_no=rules.next_contract_no(repo.numbers_with_prefix(f"HT-{date.today().year}-")),
         customers=repo.all_customers(),
+        suppliers=repo.all_suppliers(),
         users=User.query.filter_by(status="启用").all(),
     )
 
@@ -469,9 +483,21 @@ def ai_recognize_apply(job_id):
     if not data["name"]:
         return _apply_result(back, "合同名称必填")
 
+    # 对方单位 → 客户/供应商档案：优先用下拉选择，其次按名称匹配，允许时自动建档
+    auto_create = request.form.get("auto_create_party") == "1"
+    role, party, _created = svc.resolve_party(
+        data, current_user, create=auto_create, source="合同识别")
+    if role and party is None:
+        return _apply_result(
+            back,
+            f"未匹配到{masterdata.role_label(role)}档案：请从下拉中选择已有档案，"
+            f"或勾选“未匹配时自动建档”。",
+        )
+
     cid = job["cid"]
     if cid:
         contract = get_scoped_or_404(Contract, cid)
+        old_party = (contract.customer_id, contract.supplier_id)
         if data["contract_no"] and data["contract_no"] != contract.contract_no:
             if repo.exists_by_no(data["contract_no"], exclude_id=cid):
                 return _apply_result(
@@ -484,6 +510,8 @@ def ai_recognize_apply(job_id):
         if contract.owner_id:
             contract.owner_name = user_name(contract.owner_id, "")
         contract.extra_info = (request.form.get("extra_info") or "").strip() or None
+        masterdata_service.freeze_snapshot(
+            contract, force=((contract.customer_id, contract.supplier_id) != old_party))
     else:
         if not data["contract_no"]:
             data["contract_no"] = rules.next_contract_no(
@@ -499,6 +527,7 @@ def ai_recognize_apply(job_id):
         contract.extra_info = (request.form.get("extra_info") or "").strip() or None
         db.session.add(contract)
         db.session.flush()
+        masterdata_service.freeze_snapshot(contract, force=True)
         repo.add_status_log(contract.id, None, contract.status, current_user.id, user_name())
 
     if job["temp_path"]:
@@ -602,7 +631,7 @@ def contract_dashboard():
     return render_template(
         "contract_dashboard.html",
         total=len(rows),
-        amount=sum(c.amount or 0 for c in rows),
+        amount=money.sum_of(c.amount for c in rows),
         status_count=status_count,
         region_count=region_count.most_common(10),
         month_count=sorted(month_count.items())[-12:],

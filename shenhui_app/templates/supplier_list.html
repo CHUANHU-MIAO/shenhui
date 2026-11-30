@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}供应商维护{% endblock %}
+{% block crumb %}<span>供应商维护</span><i>/</i><b>供应商档案</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>供应商维护</h1>
+    <div class="sub">共 <b>{{ total }}</b> 家供应商 · 采购合同的对方主体，与客户档案同为主数据唯一来源</div>
+  </div>
+  <div class="act">
+    {% if current_user.has_permission('supplier','edit') %}
+    <a class="btn" href="{{ url_for('suppliers.new_supplier') }}" onclick="shOpen('{{ url_for('suppliers.new_supplier') }}?embed=1','新建供应商');return false">+ 新建供应商</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card tight">
+  <form method="get" class="flex" style="gap:10px">
+    <input name="q" value="{{ filters.get('q','') }}" placeholder="供应商名称 / 编号 / 信用代码 / 联系人" style="max-width:340px">
+    <select name="status" style="max-width:150px">
+      <option value="">全部状态</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if filters.get('status')==s }}>{{ s }}</option>{% endfor %}
+    </select>
+    <button class="btn sm" type="submit">搜索</button>
+    {% if filters.get('q') or filters.get('status') %}<a class="btn ghost sm" href="{{ url_for('suppliers.list_suppliers') }}">清除</a>{% endif %}
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th style="width:112px">供应商编号</th>
+      <th>供应商名称</th>
+      <th style="width:96px">分类</th>
+      <th style="width:90px">地区</th>
+      <th style="width:88px">联系人</th>
+      <th style="width:120px">联系电话</th>
+      <th style="width:84px">状态</th>
+      <th class="right" style="width:80px">采购合同</th>
+      <th style="width:80px">责任人</th>
+      <th style="width:84px"></th>
+    </tr></thead>
+    <tbody>
+      {% for s in suppliers %}
+      <tr>
+        <td class="mono nowrap">{{ s.supplier_no }}</td>
+        <td>
+          <b><a href="{{ url_for('suppliers.supplier_detail', sid=s.id) }}">{{ s.name }}</a></b>
+          {% if s.id in linked_customer_ids %}<span class="badge" style="margin-left:4px">兼客户</span>{% endif %}
+          {% if s.credit_code %}<div class="muted small" style="margin-top:1px">{{ s.credit_code }}</div>{% endif %}
+        </td>
+        <td class="nowrap">{{ s.category or '—' }}</td>
+        <td class="nowrap">{{ s.region or '—' }}</td>
+        <td class="nowrap">{{ s.contact or '—' }}</td>
+        <td class="mono nowrap">{{ s.phone or '—' }}</td>
+        <td><span class="badge {{ 'ok' if s.status=='合作中' else '' }}">{{ s.status }}</span></td>
+        <td class="num" style="font-family:var(--fm);font-weight:600;color:var(--ink)">{{ s.contracts|length }}</td>
+        <td class="nowrap">{{ s.owner_name or (s.owner.real_name if s.owner else '—') }}</td>
+        <td class="actions nowrap">
+          <a href="{{ url_for('suppliers.supplier_detail', sid=s.id) }}">详情</a>
+          {% if current_user.has_permission('supplier','edit') %}<a href="{{ url_for('suppliers.edit_supplier', sid=s.id) }}" onclick="shOpen('{{ url_for('suppliers.edit_supplier', sid=s.id) }}?embed=1','编辑供应商');return false">编辑</a>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10"><div class="empty" style="margin:16px 0">暂无供应商档案。采购合同登记或导入时会自动建档。</div></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="pager" style="padding:12px 16px;margin:0;border-top:1px solid var(--line-2);background:#FCFDFE">
+    <span>第 {{ page_num }} / {{ pages }} 页 · 共 {{ total }} 条</span>
+    {% if page_num > 1 %}<a class="btn ghost sm" href="{{ url_for('suppliers.list_suppliers', page=page_num-1, **base_args) }}">上一页</a>{% endif %}
+    {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('suppliers.list_suppliers', page=page_num+1, **base_args) }}">下一页</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

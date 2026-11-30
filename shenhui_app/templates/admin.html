@@ -8,6 +8,9 @@
     <h1>部门与权限</h1>
     <div class="sub">权限按部门授予，部门内所有人继承 · 超级管理员不受矩阵限制</div>
   </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('handover.handover') }}">人员交接</a>
+  </div>
 </div>
 
 {% if scoped_admin %}
@@ -117,8 +120,21 @@
         <tr>
           <td class="name">{{ d.name }}<span>{{ users|selectattr('dept_id','equalto',d.id)|list|length }} 个账号{% if d.status != '启用' %} · 已停用{% endif %}</span></td>
           {% for m in modules %}{% for a in actions %}
+          {% set view_on = matrix.get((d.id, m, 'view')) %}
+          {% set cell_on = view_on if a == 'view' else (view_on and matrix.get((d.id, m, a))) %}
+          {% set locked = (a != 'view' and not view_on) %}
           <td class="grp">
-            <label class="sw"><input type="checkbox" name="perm_{{ d.id }}_{{ m }}_{{ a }}" value="1" {{ 'checked' if matrix.get((d.id, m, a)) }}><i></i></label>
+            <label class="sw{{ ' is-off' if locked }}">
+              <input type="checkbox"
+                     name="perm_{{ d.id }}_{{ m }}_{{ a }}"
+                     value="1"
+                     data-dept="{{ d.id }}"
+                     data-module="{{ m }}"
+                     data-action="{{ a }}"
+                     {{ 'checked' if cell_on }}
+                     {{ 'disabled' if locked }}>
+              <i></i>
+            </label>
           </td>
           {% endfor %}{% endfor %}
         </tr>
@@ -129,6 +145,31 @@
       <button class="btn" type="submit">保存权限</button>
     </div>
   </form>
+  <script>
+  // 编辑从属于查看：查看关掉时，同模块的编辑开关自动关闭并锁定
+  (function () {
+    var form = document.getElementById('permForm');
+    if (!form) return;
+    function sync(dept, module) {
+      var q = 'input[data-dept="' + dept + '"][data-module="' + module + '"]';
+      var view = form.querySelector(q + '[data-action="view"]');
+      var edit = form.querySelector(q + '[data-action="edit"]');
+      if (!view || !edit) return;
+      if (!view.checked) edit.checked = false;
+      edit.disabled = !view.checked;
+      var sw = edit.closest('.sw');
+      if (sw) sw.classList.toggle('is-off', !view.checked);
+    }
+    Array.prototype.forEach.call(
+      form.querySelectorAll('input[data-action="view"]'),
+      function (box) {
+        box.addEventListener('change', function () {
+          sync(box.getAttribute('data-dept'), box.getAttribute('data-module'));
+        });
+      }
+    );
+  })();
+  </script>
 </div>
 
 <div class="card">

@@ -13,27 +13,55 @@ from extensions import db
 from models import Dept, Role, Permission, DictItem, Setting, User, set_setting
 
 
+def _columns(table):
+    """取表的现有列名（SQLAlchemy Inspector，SQLite / PostgreSQL 通用）。"""
+    from sqlalchemy import inspect
+
+    inspector = inspect(db.engine)
+    if not inspector.has_table(table):
+        return set()
+    return {col["name"] for col in inspector.get_columns(table)}
+
+
+def _table_names():
+    from sqlalchemy import inspect
+
+    return set(inspect(db.engine).get_table_names())
+
+
 def migrate_columns():
     """轻量迁移：老库缺列时补列，不重建表、不丢数据。"""
     from sqlalchemy import text
 
     wanted = {
-        "users": {"must_change_password": "BOOLEAN DEFAULT 0"},
+        "users": {"must_change_password": "BOOLEAN DEFAULT FALSE"},
         "attachments": {"uploader_name": "VARCHAR(64)"},
         "customers": {"owner_name": "VARCHAR(64)", "credit_code": "VARCHAR(32)"},
-        "customer_followups": {"owner_name": "VARCHAR(64)"},
-        "contracts": {"owner_name": "VARCHAR(64)", "extra_info": "TEXT"},
+        "customer_followups": {
+            "owner_name": "VARCHAR(64)",
+            # 软删除：老库补列时默认 active，历史记录全部视为有效
+            "status": "VARCHAR(16) DEFAULT 'active'",
+            "deleted_at": "TIMESTAMP", "deleted_name": "VARCHAR(64)",
+        },
+        "contracts": {
+            "owner_name": "VARCHAR(64)", "extra_info": "TEXT",
+            "supplier_id": "INTEGER", "party_snapshot": "TEXT",
+            "snapshot_at": "TIMESTAMP", "snapshot_stale": "BOOLEAN DEFAULT FALSE",
+        },
         "contract_status_logs": {"operator_name": "VARCHAR(64)"},
         "expiry_items": {"owner_name": "VARCHAR(64)", "apply_note": "TEXT",
                          "cert_no": "VARCHAR(64)", "holder": "VARCHAR(255)"},
+        "suppliers": {
+            "region": "VARCHAR(64)", "category": "VARCHAR(64)",
+            "owner_id": "INTEGER", "owner_name": "VARCHAR(64)",
+            "dept_id": "INTEGER", "remark": "TEXT", "data_source": "VARCHAR(16)",
+        },
     }
     changed = False
     for table, cols_wanted in wanted.items():
-        existing = {
-            r[1] for r in db.session.execute(
-                text(f"PRAGMA table_info({table})")
-            ).fetchall()
-        }
+        existing = _columns(table)
+        if not existing:      # 表还不存在（老库缺表），交给 create_all 处理
+            continue
         for col, ddl in cols_wanted.items():
             if col not in existing:
                 db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
@@ -41,11 +69,9 @@ def migrate_columns():
     if changed:
         db.session.commit()
 
-    # 权限表从"角色维度"迁移到"部门维度"：重建表，旧的角色权限语义作废
-    cols = {
-        r[1] for r in db.session.execute(text("PRAGMA table_info(permissions)")).fetchall()
-    }
-    if "dept_id" not in cols:
+    # 权限表从"角色维度"迁移到"部门维度"：重建表，旧的角色权限语义作废。
+    # 仅 SQLite 老库需要（PG 从空库建起，create_all 直接就是新结构）。
+    if db.engine.dialect.name == "sqlite" and "dept_id" not in _columns("permissions"):
         db.session.execute(text("""
             CREATE TABLE permissions_new (
                 id INTEGER PRIMARY KEY,
@@ -62,12 +88,7 @@ def migrate_columns():
         db.session.commit()
 
     # 跨部门授权功能已移除：删除历史 grants 表（确认无业务数据）
-    tables = {
-        r[0] for r in db.session.execute(
-            text("SELECT name FROM sqlite_master WHERE type='table'")
-        ).fetchall()
-    }
-    if "grants" in tables:
+    if "grants" in _table_names():
         db.session.execute(text("DROP TABLE grants"))
         db.session.commit()
 
@@ -83,17 +104,81 @@ def migrate_columns():
     ]
     filled = False
     for table, id_col, name_col in pairs:
+        if not _columns(table):
+            continue
         rows = db.session.execute(
-            text(f"SELECT rowid, {id_col} FROM {table} WHERE {name_col} IS NULL AND {id_col} IS NOT NULL")
+            text(f"SELECT id, {id_col} FROM {table} WHERE {name_col} IS NULL AND {id_col} IS NOT NULL")
         ).fetchall()
-        for rowid, uid in rows:
+        for row_id, uid in rows:
             if uid in users:
                 db.session.execute(
-                    text(f"UPDATE {table} SET {name_col} = :nm WHERE rowid = :rid"),
-                    {"nm": users[uid], "rid": rowid},
+                    text(f"UPDATE {table} SET {name_col} = :nm WHERE id = :rid"),
+                    {"nm": users[uid], "rid": row_id},
                 )
                 filled = True
     if filled:
+        db.session.commit()
+
+    _backfill_contract_parties()
+    _enforce_edit_requires_view()
+
+
+def _enforce_edit_requires_view():
+    """编辑必须建立在可查看之上：老库里 view 关闭却有 edit 的行，一律置为 False。
+
+    矩阵界面已做联动、保存时也强制，这里负责把历史数据拉回一致口径。
+    """
+    if not _columns("permissions"):
+        return 0
+    view_ok = {
+        (p.dept_id, p.module)
+        for p in Permission.query.filter_by(action="view", allowed=True).all()
+    }
+    fixed = 0
+    for p in Permission.query.filter(Permission.action != "view", Permission.allowed.is_(True)).all():
+        if (p.dept_id, p.module) not in view_ok:
+            p.allowed = False
+            fixed += 1
+    if fixed:
+        db.session.commit()
+    return fixed
+
+
+def _backfill_contract_parties():
+    """存量合同回填：按对方单位名称挂到客户/供应商档案，并补签约快照。
+
+    只在缺关联/缺快照时执行，重复运行无副作用；匹配不上的保留文本写法，
+    不自动建档（存量数据来历不明，建档交给人工或导入流程）。
+    """
+    from domain import masterdata
+    from models import Contract, Customer, Supplier
+    from services import masterdata_service
+
+    customers = Customer.query.all()
+    suppliers = Supplier.query.all()
+    by_role = {
+        masterdata.PARTY_CUSTOMER: {masterdata.name_key(c.name): c for c in customers},
+        masterdata.PARTY_SUPPLIER: {masterdata.name_key(s.name): s for s in suppliers},
+    }
+    touched = 0
+    for contract in Contract.query.all():
+        role = masterdata.party_role(contract.type)
+        if contract.customer_id is None and contract.supplier_id is None and contract.counterparty:
+            key = masterdata.name_key(contract.counterparty)
+            roles = [role] if role else [masterdata.PARTY_CUSTOMER, masterdata.PARTY_SUPPLIER]
+            for candidate in roles:
+                party = by_role[candidate].get(key)
+                if party is None:
+                    continue
+                if candidate == masterdata.PARTY_CUSTOMER:
+                    contract.customer_id = party.id
+                else:
+                    contract.supplier_id = party.id
+                touched += 1
+                break
+        if masterdata_service.freeze_snapshot(contract):
+            touched += 1
+    if touched:
         db.session.commit()
 
 
@@ -121,32 +206,69 @@ def seed_department_permissions(dept_id=None, defaults=None):
     return added
 
 
-def _export_schema_sql():
-    """导出建表脚本，作为交付物之一（与 ORM 完全一致）。"""
-    from sqlalchemy import text
+def _dialect_for(name):
+    """按名称取方言对象；不依赖已有数据库连接（可离线生成建表脚本）。"""
+    if name == "postgresql":
+        from sqlalchemy.dialects import postgresql
 
-    sql_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "sql", "schema.sql")
-    os.makedirs(os.path.dirname(sql_path), exist_ok=True)
+        return postgresql.dialect()
+    if name == "sqlite":
+        from sqlalchemy.dialects import sqlite
+
+        return sqlite.dialect()
+    return db.engine.dialect
+
+
+def export_schema_sql(dialect_name=None):
+    """导出建表脚本，作为交付物之一（与 ORM 完全一致，按指定方言生成）。
+
+    输出到 sql/schema.<dialect>.sql：PostgreSQL 部署看 schema.postgresql.sql，
+    本地 SQLite 看 schema.sqlite.sql。视图也一并导出（DROP + CREATE）。
+    dialect_name 为空时用当前连接方言；指定 postgresql 时**不需要**连上数据库。
+    """
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from views.finance import VIEW_SQL
+
+    dialect = _dialect_for(dialect_name)
+    sql_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "sql")
+    os.makedirs(sql_dir, exist_ok=True)
+    sql_path = os.path.join(sql_dir, f"schema.{dialect.name}.sql")
+
     lines = [
-        "-- 金方砖综合业务管理平台 · SQLite 建表脚本（由 models.py 自动生成）",
+        f"-- 金方砖综合业务管理平台 · {dialect.name} 建表脚本（由 models.py 自动生成）",
         "-- 初始化时执行：python app.py init-db（会自动建表并写入本文件）",
         "",
     ]
-    with app_context():
-        rows = db.session.execute(
-            text("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL "
-                 "AND name NOT LIKE 'sqlite_%' ORDER BY type DESC, name")
-        ).fetchall()
-        for _type, name, sql in rows:
-            lines.append(f"-- {_type}: {name}")
-            lines.append(sql + ";")
+    for table in db.metadata.sorted_tables:
+        lines.append(f"-- table: {table.name}")
+        ddl = str(CreateTable(table).compile(dialect=dialect)).strip().rstrip(";")
+        lines.append(ddl + ";")
+        lines.append("")
+        for index in sorted(table.indexes, key=lambda i: i.name or ""):
+            lines.append(f"-- index: {index.name}")
+            lines.append(str(CreateIndex(index).compile(dialect=dialect)).strip() + ";")
+        if table.indexes:
             lines.append("")
+
+    for name, ddl in VIEW_SQL.items():
+        lines.append(f"-- view: {name}")
+        lines.append(f"DROP VIEW IF EXISTS {name};")
+        lines.append(ddl.strip() + ";")
+        lines.append("")
+
     with open(sql_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
+    return sql_path
+
+
+def _export_schema_sql():
+    """init-db 收尾调用：按当前连接方言导出。"""
+    return export_schema_sql()
 
 
 def init_db():
-    """建表 + 初始化部门/角色/账号/权限/设置，并生成 schema.sql。"""
+    """建表 + 初始化部门/角色/账号/权限/设置，并导出当前方言的建表脚本。"""
     ensure_dirs()
     db.create_all()
     migrate_columns()

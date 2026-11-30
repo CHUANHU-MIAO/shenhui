@@ -228,6 +228,7 @@ td.actions details[open] .field label { font-size: 11.5px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px 18px; }
 .form-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.form-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field.full { grid-column: 1 / -1; }
 .field label { font-size: 11.5px; font-weight: 600; color: var(--ink-4); letter-spacing: .06em; }
@@ -685,6 +686,10 @@ details[open] summary { margin-bottom: 8px; }
 .sw:active i::after { width: 19px; }
 .sw input:checked:active + i::after { left: 13px; }
 .sw input:focus-visible + i { box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(176, 134, 60, .5); }
+/* 查看未开：编辑开关锁定为关，不可单独打开 */
+.sw.is-off { opacity: .35; }
+.sw.is-off input { cursor: not-allowed; }
+.sw.is-off:active i::after { width: 15px; left: 2px; }
 
 /* 矩阵表 */
 .mx { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
@@ -778,13 +783,13 @@ details[open] summary { margin-bottom: 8px; }
 @media (max-width: 1180px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .two-col, .two-col.wide { grid-template-columns: 1fr; }
-  .form-grid.cols-3, .form-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid.cols-3, .form-grid.cols-4, .form-grid.cols-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 980px) {
   .content { padding: 16px 14px 36px; }
   .topbar { padding: 0 14px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .form-grid, .form-grid.cols-3, .form-grid.cols-4 { grid-template-columns: 1fr; }
+  .form-grid, .form-grid.cols-3, .form-grid.cols-4, .form-grid.cols-5 { grid-template-columns: 1fr; }
   .dl { grid-template-columns: 84px 1fr; }
   .dl .span3 { grid-column: 2 / -1; }
   .profile { flex-wrap: wrap; }
@@ -1476,3 +1481,12 @@ body.embed .content .flash { margin: 0 0 14px; }
 @media (prefers-reduced-motion: reduce) {
   .air-progress i, .air-paper mark, .air-field input, .air-field textarea { transition: none; }
 }
+
+/* 可搜索下拉（static/js/searchable-select.js）：select 上方的筛选框 */
+.ss-filter {
+  height: 28px; margin-bottom: 6px; padding: 2px 9px;
+  font-size: 12px; color: var(--ink-2);
+  background: #FBFCFE; border: 1px dashed var(--line); border-radius: 6px;
+}
+.ss-filter:focus { border-style: solid; border-color: var(--gold); background: #fff; }
+.ss-filter::placeholder { color: #B3BECD; }

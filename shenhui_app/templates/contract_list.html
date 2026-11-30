@@ -31,7 +31,7 @@
       {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}
       <option value="{{ v }}" {{ 'selected' if filters.get('status')==v }}>{{ l }}</option>{% endfor %}
     </select></div>
-    <div class="field"><label>责任人</label><select name="owner_id"><option value="">全部</option>
+    <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">全部</option>
       {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if filters.get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}
     </select></div>
     <div class="field"><label>地区</label><input name="region" value="{{ filters.get('region','') }}" placeholder="如 邯郸"></div>
@@ -67,7 +67,7 @@
         <td class="mono nowrap">{{ c.contract_no }}</td>
         <td>
           <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
-          <div class="muted small" style="margin-top:1px">{{ c.counterparty or (c.customer.name if c.customer else '—') }}</div>
+          <div class="muted small" style="margin-top:1px">{{ c.party_name or '—' }}</div>
         </td>
         <td class="nowrap">{{ c.type or '—' }}</td>
         <td class="right num" style="font-family:var(--fm);font-weight:600;color:var(--ink)">{{ '{:,.0f}'.format(c.amount or 0) }}</td>

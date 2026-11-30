@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261126g') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261130a') }}">
+  <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261130a') }}" defer></script>
 </head>
 {% set embed = request.args.get('embed') == '1' %}
 <body class="{{ 'embed' if embed }}">
@@ -44,6 +45,12 @@
       <a href="{{ url_for('customers.list_customers') }}" class="{{ 'active' if request.path.startswith('/customers') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg></span>
         <span class="tx">客户维护</span>
+      </a>
+      {% endif %}
+      {% if current_user.has_permission('supplier', 'view') %}
+      <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg></span>
+        <span class="tx">供应商维护</span><i class="ndot" title="新增"></i>
       </a>
       {% endif %}
       {% if current_user.has_permission('employee', 'view') %}
@@ -198,5 +205,10 @@ document.addEventListener('change', function (e) {
   box.classList.toggle('has-file', !!(el.files && el.files.length));
 });
 </script>
+{# 全局地区提示：客户 / 合同 / 供应商表单共用 <input list="regionOptions">。
+   字典可后台维护（后台 → 基础字典 → 地区），输入框仍允许手填，历史自由文本不会丢。 #}
+<datalist id="regionOptions">
+  {% for v, l in dict_options('region') %}<option value="{{ l }}"></option>{% endfor %}
+</datalist>
 </body>
 </html>

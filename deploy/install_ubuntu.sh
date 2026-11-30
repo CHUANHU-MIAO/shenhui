@@ -12,7 +12,11 @@
 #      sudo bash deploy/install_ubuntu.sh jinfangzhuan.cn
 #
 # WEBSITE=0 时只生成业务系统反代配置，不复制官网文件、不改 demo-config.js、
-# 不占用 80 端口；数据库首次启动由 app.py init-db 自动建立。
+# 不占用 80 端口。
+#
+# 数据库用 PostgreSQL（本机安装）：脚本自动建角色/库、把连接串写进
+# /etc/shenhui/db.env（640 root:www-data），并执行一次 init-db 建表。
+# 重跑脚本会复用已有密码与数据；PG_DB / PG_USER 可用环境变量覆盖。
 #
 # 端口冲突时可覆盖（三个都能改）：
 #   APP_PORT=8100 DEMO_PORT=8181 WEB_PORT=8081 \
@@ -97,6 +101,7 @@ command -v python3   >/dev/null 2>&1 || need+=(python3)
 command -v nginx     >/dev/null 2>&1 || need+=(nginx)
 command -v unzip     >/dev/null 2>&1 || need+=(unzip)
 command -v curl      >/dev/null 2>&1 || need+=(curl)
+command -v psql      >/dev/null 2>&1 || need+=(postgresql postgresql-client libpq-dev)
 python3 -c 'import ensurepip' >/dev/null 2>&1 || need+=(python3-venv)
 if (( ${#need[@]} )); then
   echo "需要安装：${need[*]}"
@@ -118,8 +123,8 @@ if [[ "$WEBSITE" == "1" ]]; then
 else
   echo "第一阶段：官网文件暂不释放，80/443 现有站点保持原样"
 fi
-# 仓库里不含 runtime/：首次启动由 app.py init-db 自动建库
-echo "程序目录：$DEST（数据库首次启动自动生成）"
+# 仓库里不含 runtime/：附件与备份落在这里，库本身在 PostgreSQL 里
+echo "程序目录：$DEST（附件 runtime/，数据库 PostgreSQL）"
 echo
 
 echo "== 3. 创建 Python 虚拟环境并安装依赖 =="
@@ -127,10 +132,67 @@ if [[ ! -x "$DEST/.venv/bin/python3" ]]; then
   python3 -m venv "$DEST/.venv"
 fi
 "$DEST/.venv/bin/pip" install -q -r "$DEST/requirements.txt"
-echo "依赖安装完成（Flask / Flask-Login / Flask-SQLAlchemy / Flask-WTF / openpyxl / waitress）"
+echo "依赖安装完成（Flask / Flask-Login / Flask-SQLAlchemy / Flask-WTF / openpyxl / waitress / psycopg）"
 echo
 
-echo "== 4. 官网上业务系统入口按钮的地址 =="
+echo "== 4. 数据库（PostgreSQL）=="
+PG_DB="${PG_DB:-shenhui}"
+PG_USER="${PG_USER:-shenhui}"
+DB_ENV=/etc/shenhui/db.env
+mkdir -p /etc/shenhui
+
+systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql
+
+# 复用上次生成的密码：重跑脚本不能让库密码和配置文件对不上
+if [[ -f "$DB_ENV" ]]; then
+  EXIST_URL="$(grep -m1 '^SHENHUI_DATABASE_URL=' "$DB_ENV" | cut -d= -f2- || true)"
+  PG_PASSWORD="$(printf '%s' "$EXIST_URL" | sed -n 's|.*://[^:]*:\([^@]*\)@.*|\1|p')"
+fi
+if [[ -z "${PG_PASSWORD:-}" ]]; then
+  PG_PASSWORD="$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+  echo "已生成新的数据库密码"
+fi
+
+if su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='${PG_USER}'\"" | grep -q 1; then
+  su - postgres -c "psql -q -c \"ALTER ROLE ${PG_USER} WITH LOGIN PASSWORD '${PG_PASSWORD}'\"" >/dev/null
+  echo "角色 ${PG_USER} 已存在，密码已与配置文件对齐"
+else
+  su - postgres -c "psql -q -c \"CREATE ROLE ${PG_USER} LOGIN PASSWORD '${PG_PASSWORD}'\"" >/dev/null
+  echo "已创建角色 ${PG_USER}"
+fi
+
+if su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='${PG_DB}'\"" | grep -q 1; then
+  echo "数据库 ${PG_DB} 已存在，保留现有数据"
+else
+  su - postgres -c "psql -q -c \"CREATE DATABASE ${PG_DB} OWNER ${PG_USER} ENCODING 'UTF8'\"" >/dev/null
+  echo "已创建数据库 ${PG_DB}（UTF8）"
+fi
+
+umask 077
+cat > "$DB_ENV" <<ENVEOF
+SHENHUI_DATABASE_URL=postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB}
+ENVEOF
+umask 022
+chown root:www-data "$DB_ENV"
+chmod 640 "$DB_ENV"
+echo "连接串已写入 $DB_ENV（root:www-data 640，密码不落日志）"
+echo
+
+echo "== 5. 初始化数据库结构（建表 + 权限播种 + 视图）=="
+chown -R www-data:www-data "$DEST"
+sudo -u www-data env \
+  SHENHUI_ENV=prod \
+  SHENHUI_DATA_DIR="$DEST/runtime" \
+  SHENHUI_DATABASE_URL="postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB}" \
+  "$DEST/.venv/bin/python3" "$DEST/shenhui_app/app.py" init-db 2>&1 | tail -5
+sudo -u www-data env \
+  SHENHUI_ENV=prod \
+  SHENHUI_DATA_DIR="$DEST/runtime" \
+  SHENHUI_DATABASE_URL="postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB}" \
+  "$DEST/.venv/bin/python3" -m flask --app "$DEST/shenhui_app/app.py" db-info 2>&1 | tail -5 || true
+echo
+
+echo "== 6. 官网上业务系统入口按钮的地址 =="
 echo "本次采用地址：$DEMO_PUBLIC_URL"
 if [[ "$WEBSITE" == "1" ]]; then
   sed -i "s|^window.DEMO_URL = .*|window.DEMO_URL = \"${DEMO_PUBLIC_URL}\";|" \
@@ -143,14 +205,14 @@ else
 fi
 echo
 
-echo "== 5. 生成 systemd 服务 =="
-sed -e "s|Environment=PORT=8000|Environment=PORT=${APP_PORT}|" \
+echo "== 7. 生成 systemd 服务 =="
+sed -e "s|Environment=SHENHUI_PORT=8000|Environment=SHENHUI_PORT=${APP_PORT}|" \
     "$PKG_ROOT/deploy/shenhui.service" \
     > /etc/systemd/system/shenhui.service
-echo "ExecStart=$DEST/.venv/bin/python3 app.py  PORT=$APP_PORT"
+echo "ExecStart=$DEST/.venv/bin/python3 $DEST/shenhui_app/app.py  PORT=$APP_PORT"
 echo
 
-echo "== 6. 生成 Nginx 配置 =="
+echo "== 8. 生成 Nginx 配置 =="
 CONF=/etc/nginx/sites-available/jinfangzhuan
 if [[ "$WEBSITE" == "1" ]]; then
   cp "$PKG_ROOT/deploy/nginx-all.conf" "$CONF"
@@ -181,7 +243,7 @@ ln -sfn "$CONF" /etc/nginx/sites-enabled/jinfangzhuan
 nginx -t
 echo
 
-echo "== 7. 权限与防火墙 =="
+echo "== 9. 权限与防火墙 =="
 chown -R www-data:www-data "$DEST"
 if [[ "$WEBSITE" == "1" ]]; then
   chown -R www-data:www-data "$WEBROOT"
@@ -196,7 +258,7 @@ else
 fi
 echo
 
-echo "== 8. 启动服务 =="
+echo "== 10. 启动服务 =="
 systemctl daemon-reload
 systemctl enable shenhui >/dev/null
 # 重复安装（git pull 后重跑）必须 restart，否则 waitress 仍跑旧代码
@@ -207,7 +269,7 @@ systemctl reload nginx
 systemctl is-active shenhui | sed 's/^/shenhui: /'
 echo
 
-echo "== 9. 本机健康检查（首次启动需建库，最多等 30 秒）=="
+echo "== 11. 本机健康检查（最多等 30 秒）=="
 for i in $(seq 1 15); do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${APP_PORT}/" || true)
   [[ "$code" == "200" ]] && break
@@ -243,4 +305,8 @@ echo "  systemctl restart shenhui      # 重启业务系统"
 echo "  journalctl -u shenhui -f             # 看实时日志"
 echo "  sudo bash deploy/check_ports.sh     # 查端口与服务"
 echo "  更新代码：在仓库目录执行 sudo git pull，再重跑本脚本（不会清空业务数据）"
+echo
+echo "数据库：PostgreSQL ${PG_DB}（连接串 /etc/shenhui/db.env）"
+echo "  手动备份库：sudo -u postgres pg_dump -Fc ${PG_DB} > /tmp/${PG_DB}.dump"
+echo "  看库表数量：cd /opt/shenhui && sudo -u www-data env SHENHUI_ENV=prod SHENHUI_DATA_DIR=/opt/shenhui/runtime SHENHUI_DATABASE_URL=\"\$(grep -m1 SHENHUI_DATABASE_URL /etc/shenhui/db.env | cut -d= -f2-)\" .venv/bin/python3 -m flask --app shenhui_app/app.py db-info"
 echo "=================================================="

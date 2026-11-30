@@ -13,7 +13,7 @@ from flask_login import current_user, login_required
 from config import UPLOAD_DIR, RECYCLE_DIR, BACKUP_DIR, DATA_DIR
 from decorators import is_super_admin
 from extensions import db
-from models import OpLog, get_setting, set_setting
+from models import Dept, OpLog, get_setting, set_setting
 from utils.audit import write_log
 
 bp = Blueprint("settings", __name__)
@@ -25,6 +25,8 @@ SETTING_KEYS = [
     "expiry_categories", "backup_mirror",
     "ai_enabled", "ai_base_url", "ai_api_key", "ai_model", "ai_timeout",
     "ai_max_pages", "ai_ocr_purpose", "ai_ocr_api_key",
+    # 只读数据接口：令牌不在此列表，避免被普通保存覆盖（单独走「重新生成」）
+    "api_enabled", "api_scope_dept",
 ]
 
 # 上次 AI 连接测试结果（仅内存，重启即清）：user_id -> result
@@ -69,6 +71,8 @@ def settings_page():
         backups=list_backups()[:30],
         logs=OpLog.query.order_by(OpLog.created_at.desc()).limit(50).all(),
         ai_test=_AI_TEST_CACHE.get(current_user.id),
+        api_token=(get_setting("api_token", "") or ""),
+        depts=Dept.query.order_by(Dept.sort, Dept.id).all(),
     )
 
 
@@ -124,6 +128,20 @@ def save_settings():
         flash("提醒/备份时间格式必须为 HH:MM（如 09:00），请检查", "error")
     else:
         flash("设置已保存。" + _sync_schtasks(remind_at, backup_at), "success")
+    return redirect(url_for("settings.settings_page"))
+
+
+@bp.route("/settings/api-token", methods=["POST"])
+@login_required
+@admin_required
+def regenerate_api_token():
+    """生成新的只读接口令牌：旧令牌立即失效，需重新发给对接方。"""
+    from blueprints.api import generate_token
+
+    set_setting("api_token", generate_token())
+    write_log("生成接口令牌", "系统设置", "只读数据接口", "旧令牌立即失效")
+    db.session.commit()
+    flash("已生成新的接口令牌，旧令牌立即失效，请复制给对接方。", "success")
     return redirect(url_for("settings.settings_page"))
 
 

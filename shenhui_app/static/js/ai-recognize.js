@@ -29,6 +29,14 @@
   var previewDownload = document.getElementById('previewDownload');
   var csrf = form ? form.querySelector('[name="csrf_token"]') : null;
 
+  var typeEl = document.getElementById('cType');
+  var fC = document.getElementById('fCustomer');
+  var fS = document.getElementById('fSupplier');
+  var selC = document.getElementById('cCustomer');
+  var selS = document.getElementById('cSupplier');
+  var cpEl = document.getElementById('cCounterparty');
+  var hintEl = document.getElementById('partyHint');
+
   var STEPS = ['upload', 'ocr', 'extract', 'done'];
   var pollTimer = null;
   var animTimer = null;
@@ -188,6 +196,64 @@
     el.value = v;
   }
 
+  /* 对方单位 → 客户/供应商档案：按合同类型切换下拉，名称归一后自动匹配 */
+  function partyKey(text) {
+    return String(text || '').replace(/\s+/g, '')
+      .replace(/（/g, '(').replace(/）/g, ')').replace(/[，,。.;；、]+$/, '');
+  }
+
+  function roleForType() {
+    var v = typeEl ? typeEl.value : '';
+    if (v === '销售合同') return 'customer';
+    if (v === '采购合同') return 'supplier';
+    return '';
+  }
+
+  function partyNames() {
+    if (!cpEl || !cpEl.value) return [];
+    return cpEl.value.split(/[，,、;；]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  function matchOption(select, names) {
+    for (var i = 0; i < names.length; i += 1) {
+      for (var j = 0; j < select.options.length; j += 1) {
+        var opt = select.options[j];
+        if (opt.value && partyKey(opt.textContent) === partyKey(names[i])) return opt.value;
+      }
+    }
+    return '';
+  }
+
+  function syncParty() {
+    var role = roleForType();
+    if (fC) fC.hidden = (role === 'supplier');
+    if (fS) fS.hidden = (role === 'customer');
+    if (selC) selC.disabled = (role === 'supplier');
+    if (selS) selS.disabled = (role === 'customer');
+    if (!role) {
+      if (hintEl) hintEl.textContent = '请先确认合同类型：销售合同的对方是客户，采购合同的对方是供应商。';
+      return;
+    }
+    var select = role === 'supplier' ? selS : selC;
+    var names = partyNames();
+    if (!select) return;
+    if (!select.value && names.length) {
+      var hit = matchOption(select, names);
+      if (hit) select.value = hit;
+    }
+    if (!hintEl) return;
+    var label = role === 'supplier' ? '供应商' : '客户';
+    if (select.value) {
+      var chosen = select.options[select.selectedIndex];
+      hintEl.textContent = '已关联' + label + '档案：' + (chosen ? chosen.textContent.trim() : '');
+    } else if (names.length) {
+      hintEl.textContent = '未匹配到' + label + '档案，保存时将自动建档：' + names[0]
+        + '（信息不全的会在首页待办里提醒补全）';
+    } else {
+      hintEl.textContent = '未识别到对方单位，请手动选择' + label + '档案。';
+    }
+  }
+
   function showPreview(d) {
     if (!previewBody) return;
     if (previewName) previewName.textContent = d.filename || '';
@@ -228,18 +294,7 @@
     });
     if (d.extra) setField('extra_info', d.extra);
 
-    // 对方单位与客户档案完全同名时自动关联，多个单位取第一个能匹配的
-    var cp = form ? form.querySelector('[name="counterparty"]') : null;
-    var cs = form ? form.querySelector('[name="customer_id"]') : null;
-    if (cp && cs && cp.value.trim() && !cs.value) {
-      var names = cp.value.split(/[，,、;；]+/).map(function (s) { return s.trim(); }).filter(Boolean);
-      for (var i = 0; i < names.length && !cs.value; i += 1) {
-        for (var j = 0; j < cs.options.length; j += 1) {
-          var opt = cs.options[j];
-          if (opt.value && opt.textContent.trim() === names[i]) { cs.value = opt.value; break; }
-        }
-      }
-    }
+    syncParty();
     if (d.apply_url && form) form.action = d.apply_url;
 
     showPreview(d);
@@ -288,6 +343,10 @@
   var againBtn = document.getElementById('aiAgainBtn');
   if (retryBtn) retryBtn.addEventListener('click', retry);
   if (againBtn) againBtn.addEventListener('click', retry);
+
+  if (typeEl) typeEl.addEventListener('change', syncParty);
+  if (cpEl) cpEl.addEventListener('input', syncParty);
+  syncParty();
 
   var applyError = document.getElementById('aiApplyError');
   if (form) {

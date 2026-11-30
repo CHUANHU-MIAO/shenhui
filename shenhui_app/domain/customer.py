@@ -67,3 +67,28 @@ def sort_followups(followups):
         key=lambda f: (f.follow_date or date.min),
         reverse=True,
     )
+
+
+# 跟进记录可见状态：已软删除的记录不再出现在详情页与导出里
+FOLLOWUP_ACTIVE = "active"
+FOLLOWUP_DELETED = "deleted"
+
+
+def active_followups(followups):
+    return [f for f in followups if (getattr(f, "status", None) or FOLLOWUP_ACTIVE) == FOLLOWUP_ACTIVE]
+
+
+def can_modify_followup(followup, customer, actor, *, is_super=False,
+                        is_dept_admin=False, same_dept=False):
+    """跟进记录的删改权限：记录本人 / 客户责任人 / 本部门管理员 / 超管。
+
+    以前"有 customer:edit 就能删任何人的跟进"，客户要求收口到上面这四类人。
+    """
+    if is_super:
+        return True
+    actor_id = getattr(actor, "id", None)
+    if actor_id and getattr(followup, "owner_id", None) == actor_id:
+        return True
+    if actor_id and getattr(customer, "owner_id", None) == actor_id:
+        return True
+    return bool(is_dept_admin and same_dept)
