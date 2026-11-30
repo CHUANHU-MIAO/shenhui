@@ -33,7 +33,8 @@
     <div class="form-actions"><button class="btn" type="submit">保存设置</button></div>
   </div>
   <div class="card">
-    <h2>AI 合同识别</h2>
+    <h2>AI 识别与对话</h2>
+    <p class="muted small" style="margin:-6px 0 14px">OCR 只负责把图片/PDF 变成文字，固定走 DeepSeek 官方接口；字段归纳与对话助手走下面的「对话 API」，两者 Key 分开，可各自更换互不影响。</p>
 
     <div class="ocr-fixed">
       <div class="lf">
@@ -51,11 +52,16 @@
           <option value="rich_layout_recognition" {{ 'selected' if s.ai_ocr_purpose == 'rich_layout_recognition' }}>版面还原（慢、细）</option>
         </select>
       </div>
-      <div class="field"><label>对话模型</label><input name="ai_model" value="{{ s.ai_model }}" placeholder="deepseek-chat" list="aiModels"><datalist id="aiModels"><option value="deepseek-chat"><option value="deepseek-reasoner"></datalist></div>
+      <div class="field full"><label>OCR 专用 API Key（留空不修改）</label><input type="password" name="ai_ocr_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_ocr_api_key else '尚未填写，填 DeepSeek 平台的 API Key' }}"></div>
+    </div>
+
+    <h3 style="margin:20px 0 10px;font-size:14px">对话 API <span class="muted small" style="font-weight:400">（OpenAI 兼容接口，可填 DeepSeek / 通义 / 智谱 / 本地模型等）</span></h3>
+    <div class="form-grid cols-4">
+      <div class="field"><label>对话模型</label><input name="ai_model" value="{{ s.ai_model }}" placeholder="deepseek-chat" list="aiModels"><datalist id="aiModels"><option value="deepseek-chat"><option value="deepseek-reasoner"><option value="qwen-plus"><option value="glm-4"></datalist></div>
       <div class="field"><label>超时（秒）</label><input name="ai_timeout" type="number" value="{{ s.ai_timeout }}" placeholder="120"></div>
-      <div class="field full"><label>API Key（留空不修改）</label><input type="password" name="ai_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_api_key else '尚未填写，填 DeepSeek 平台的 API Key' }}"></div>
-      <div class="field full"><label>对话模型 Base URL <span class="muted small">（一般不用改）</span></label><input name="ai_base_url" value="{{ s.ai_base_url }}" placeholder="https://api.deepseek.com/v1"></div>
       <div class="field"><label>送模型的页数</label><input name="ai_max_pages" type="number" value="{{ s.ai_max_pages }}" placeholder="5"></div>
+      <div class="field full"><label>对话模型 Base URL</label><input name="ai_base_url" value="{{ s.ai_base_url }}" placeholder="https://api.deepseek.com/v1"></div>
+      <div class="field full"><label>对话 API Key（留空不修改）</label><input type="password" name="ai_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_api_key else '尚未填写，填对话模型的 API Key' }}"></div>
     </div>
 
     <div class="form-actions"><button class="btn" type="submit">保存设置</button></div>
@@ -80,6 +86,7 @@
       <div class="st">{{ '①' }} 对话模型 <em>{{ '可用' if ai_test.chat.ok else '不可用' }}</em>
         {% if ai_test.chat.elapsed %}<span class="t">{{ ai_test.chat.elapsed }} 秒</span>{% endif %}</div>
       <div class="row"><b>地址</b><code>{{ ai_test.chat.url or '未配置' }}</code></div>
+      <div class="row"><b>凭据</b><code>{{ ai_test.chat.key or '未填' }}</code></div>
       {% if ai_test.chat.reply %}<div class="row"><b>模型回复</b><code>{{ ai_test.chat.reply }}</code></div>{% endif %}
       {% if ai_test.chat.finish %}<div class="row"><b>结束原因</b><code>{{ ai_test.chat.finish }}</code></div>{% endif %}
       <div class="row"><b>{{ '说明' if ai_test.chat.ok else '失败原因' }}</b><span class="msg">{{ ai_test.chat.message }}</span></div>
@@ -92,6 +99,7 @@
       <div class="st">{{ '②' }} OCR 接口 <em>{{ '可用' if ai_test.ocr.ok else '不可用' }}</em>
         {% if ai_test.ocr.elapsed %}<span class="t">{{ ai_test.ocr.elapsed }} 秒</span>{% endif %}</div>
       <div class="row"><b>地址</b><code>{{ ai_test.ocr.url }}</code></div>
+      <div class="row"><b>凭据</b><code>{{ ai_test.ocr.key or '未填' }}</code></div>
       {% if ai_test.ocr.status %}<div class="row"><b>响应</b><code>{{ ai_test.ocr.status }} · {{ ai_test.ocr.pages }} 页</code></div>{% endif %}
       {% if ai_test.ocr.text %}<div class="row"><b>识别文字</b><code>{{ ai_test.ocr.text }}</code></div>{% endif %}
       <div class="row"><b>{{ '说明' if ai_test.ocr.ok else '失败原因' }}</b><span class="msg">{{ ai_test.ocr.message }}</span></div>

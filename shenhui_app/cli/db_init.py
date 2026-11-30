@@ -24,7 +24,8 @@ def migrate_columns():
         "customer_followups": {"owner_name": "VARCHAR(64)"},
         "contracts": {"owner_name": "VARCHAR(64)", "extra_info": "TEXT"},
         "contract_status_logs": {"operator_name": "VARCHAR(64)"},
-        "expiry_items": {"owner_name": "VARCHAR(64)", "apply_note": "TEXT"},
+        "expiry_items": {"owner_name": "VARCHAR(64)", "apply_note": "TEXT",
+                         "cert_no": "VARCHAR(64)", "holder": "VARCHAR(255)"},
     }
     changed = False
     for table, cols_wanted in wanted.items():
@@ -222,11 +223,12 @@ def init_db():
         "remind_enabled": "1",
         "last_backup_at": "",
         "backup_mirror": "",
-        # AI 识别：DeepSeek OCR 取文字 → 对话模型归纳字段
+        # AI 识别：OCR 接口（固定 DeepSeek，专用 Key）→ 对话 API（可填任意兼容模型）
         "ai_enabled": "0",
-        "ai_base_url": "https://api.deepseek.com/v1",
-        "ai_api_key": "",
-        "ai_model": "deepseek-chat",
+        "ai_ocr_api_key": "",          # OCR 专用 Key（老库留空时回退到 ai_api_key）
+        "ai_base_url": "https://api.deepseek.com/v1",  # 对话 API 地址
+        "ai_api_key": "",              # 对话 API Key
+        "ai_model": "deepseek-chat",   # 对话模型名
         "ai_timeout": "120",
         "ai_max_pages": "5",
         "ai_ocr_purpose": "text_recognition",

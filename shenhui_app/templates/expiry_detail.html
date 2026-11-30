@@ -24,8 +24,11 @@
   </div>
   <div class="act">
     <span class="badge {{ 'danger' if danger else 'warn' if warnlv else 'gold' if goldlv else 'ok' }}">{{ LEVEL_LABELS[item.level] }}</span>
+    {% if ocr_eligible %}
+    <a class="btn gold sm" href="{{ url_for('expiry.ocr_page', iid=item.id) }}" title="OCR 识别证书/专利，自动抽取编号、权利人、有效期">OCR 识别</a>
+    {% endif %}
     {% if ai_ready %}
-    <a class="btn gold sm" href="{{ url_for('expiry.ai_apply', iid=item.id) }}">AI 辅助申报</a>
+    <a class="btn ghost sm" href="{{ url_for('expiry.ai_apply', iid=item.id) }}">AI 辅助申报</a>
     {% endif %}
     {% if current_user.has_permission('expiry','edit') %}
     <a class="btn sm ghost" href="{{ url_for('expiry.edit_item', iid=item.id) }}" onclick="shOpen('{{ url_for('expiry.edit_item', iid=item.id) }}?embed=1','编辑文件');return false">编辑</a>

@@ -28,8 +28,8 @@
     {% if current_user.has_permission('contract','edit') %}
     <a class="btn sm ghost" href="{{ url_for('contracts.edit_contract', cid=contract.id) }}" onclick="shOpen('{{ url_for('contracts.edit_contract', cid=contract.id) }}?embed=1','编辑合同');return false">编辑</a>
     {% endif %}
-    {% if ai_ready and current_user.has_permission('contract','edit') %}
-    <a class="btn sm gold" href="{{ url_for('contracts.ai_recognize_page', cid=contract.id) }}">AI 识别</a>
+    {% if current_user.has_permission('contract','edit') %}
+    <a class="btn sm gold" href="{{ url_for('contracts.ai_recognize_page', cid=contract.id) }}" title="OCR 识别合同扫描件，自动填表">AI 识别</a>
     {% endif %}
   </div>
 </div>

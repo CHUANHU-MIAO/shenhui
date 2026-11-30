@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}员工档案{% endblock %}
+{% block crumb %}员工档案 / 档案台账{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>员工档案</h1>
+    <div class="sub">离职只改状态与交接，客户/合同/资料全部保留</div>
+  </div>
+  <div class="act">
+    {% if current_user.has_permission('employee','edit') %}
+    <a class="btn" href="{{ url_for('employees.new_employee') }}">+ 登记员工</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card tight">
+  <form method="get" class="flex" style="gap:10px">
+    <select name="status" style="max-width:160px">
+      <option value="">全部状态</option>
+      {% for s in ['在职','离职'] %}<option value="{{ s }}" {{ 'selected' if request.args.get('status')==s }}>{{ s }}</option>{% endfor %}
+    </select>
+    <button class="btn sm" type="submit">筛选</button>
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th style="width:100px">工号</th><th style="width:90px">姓名</th><th style="width:110px">岗位</th>
+      <th style="width:110px">部门</th><th style="width:110px">入职日</th><th style="width:80px">状态</th>
+      <th style="width:100px">交接状态</th><th>接手人</th>
+      {% if current_user.has_permission('employee','edit') %}<th style="width:150px"></th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for e in employees %}
+      <tr>
+        <td class="mono">{{ e.employee_no }}</td>
+        <td><b>{{ e.name }}</b></td>
+        <td>{{ e.position or '—' }}</td>
+        <td>{{ e.dept.name if e.dept else '—' }}</td>
+        <td>{{ e.entry_date or '—' }}</td>
+        <td><span class="badge {{ 'danger' if e.status=='离职' else 'ok' }}">{{ e.status }}</span></td>
+        <td>{{ e.handover_status or '—' }}</td>
+        <td>{{ e.handover_to or '—' }}</td>
+        {% if current_user.has_permission('employee','edit') %}
+        <td>
+          {% if e.status != '离职' %}
+          <details style="display:inline"><summary style="color:var(--gold);cursor:pointer;font-size:12px">办理离职交接</summary>
+            <form method="post" action="{{ url_for('employees.handover', eid=e.id) }}" class="mt8">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="field"><label>接手人 *</label><input name="handover_to" required placeholder="接手人姓名"></div>
+              <div class="field"><label>交接说明</label><input name="handover_note" placeholder="客户/合同/资料交接要点"></div>
+              <button class="btn sm mt8" type="submit">确认交接</button>
+            </form>
+          </details>
+          {% endif %}
+          <a class="btn ghost sm" href="{{ url_for('employees.edit_employee', eid=e.id) }}">编辑</a>
+        </td>
+        {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="muted" style="text-align:center;padding:28px">暂无员工档案</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card mt16">
+  <h2>离职交接清单</h2>
+  <ol style="line-height:1.9;margin:0;padding-left:22px" class="muted">
+  {% for item in checklist %}<li>{{ item }}</li>{% endfor %}
+  </ol>
+</div>
+{% endblock %}

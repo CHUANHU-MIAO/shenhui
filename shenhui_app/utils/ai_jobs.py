@@ -36,7 +36,7 @@ def _cleanup_locked():
             _remove_temp(job)
 
 
-def create(user_id, user_name, cid, aid, temp_path, source_path, filename, mime, preview_kind):
+def create(user_id, user_name, cid, aid, temp_path, source_path, filename, mime, preview_kind, **extra):
     """登记一个作业。temp_path 为 None 表示识别已入库的附件。"""
     job_id = uuid.uuid4().hex
     now = time.time()
@@ -63,6 +63,7 @@ def create(user_id, user_name, cid, aid, temp_path, source_path, filename, mime,
         "created_at": now,
         "updated_at": now,
     }
+    job.update(extra)  # 扩展字段（如时效识别的 biz_no），不影响既有调用
     with _LOCK:
         _cleanup_locked()
         _JOBS[job_id] = job

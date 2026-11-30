@@ -20,23 +20,27 @@ def available():
     return is_configured()
 
 
-def chat(messages, model=None, timeout=None, meta=None):
+def chat(messages, model=None, timeout=None, meta=None, tools=None):
     """对话调用。messages 为 OpenAI 格式 [{'role','content'}, ...]。
 
     委托 ai_ocr._post，保持与现有识别链路一致的超时、重试与错误口径。
+    tools 为 Function Calling 工具描述（可选），传了就带上让模型决定调用。
     返回响应 JSON；调用方负责从 choices 里取内容。
     """
-    from utils.ai_ocr import _post, ai_config
+    from utils.ai_ocr import AiError, _post, ai_config
 
     cfg = ai_config()
     if not cfg.get("api_key"):
-        raise ValueError("AI 未配置，请先在系统设置中填写 API Key")
+        raise AiError("对话 API 未配置，请让超级管理员在系统设置中填写 Key。")
     url = f"{cfg['base_url']}/chat/completions"
     payload = {
         "model": model or cfg["model"],
         "messages": messages,
         "stream": False,
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     return _post(url, payload, cfg["api_key"], timeout or cfg["timeout"], meta=meta)
 
 

@@ -190,6 +190,31 @@ CREATE TABLE dict_items (
 	CONSTRAINT uq_dict_category_value UNIQUE (category, value)
 );
 
+-- table: employees
+CREATE TABLE employees (
+	id INTEGER NOT NULL, 
+	employee_no VARCHAR(32) NOT NULL, 
+	name VARCHAR(64) NOT NULL, 
+	gender VARCHAR(8), 
+	phone VARCHAR(32), 
+	email VARCHAR(128), 
+	id_no VARCHAR(32), 
+	position VARCHAR(64), 
+	dept_id INTEGER, 
+	entry_date DATE, 
+	leave_date DATE, 
+	status VARCHAR(16), 
+	handover_to VARCHAR(64), 
+	handover_status VARCHAR(16), 
+	handover_note TEXT, 
+	remark TEXT, 
+	created_at DATETIME, 
+	updated_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_employee_no UNIQUE (employee_no), 
+	FOREIGN KEY(dept_id) REFERENCES depts (id)
+);
+
 -- table: expiry_items
 CREATE TABLE expiry_items (
 	id INTEGER NOT NULL, 
@@ -205,11 +230,29 @@ CREATE TABLE expiry_items (
 	status VARCHAR(16), 
 	remark TEXT, 
 	apply_note TEXT, 
+	cert_no VARCHAR(64), 
+	holder VARCHAR(255), 
 	created_at DATETIME, 
 	updated_at DATETIME, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(dept_id) REFERENCES depts (id), 
 	FOREIGN KEY(owner_id) REFERENCES users (id)
+);
+
+-- table: file_shares
+CREATE TABLE file_shares (
+	id INTEGER NOT NULL, 
+	token VARCHAR(64) NOT NULL, 
+	attachment_id INTEGER NOT NULL, 
+	passcode VARCHAR(16), 
+	expires_at DATETIME, 
+	status VARCHAR(16), 
+	created_by INTEGER, 
+	created_name VARCHAR(64), 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(attachment_id) REFERENCES attachments (id), 
+	FOREIGN KEY(created_by) REFERENCES users (id)
 );
 
 -- table: invoice_contracts
@@ -341,6 +384,40 @@ CREATE TABLE roles (
 	UNIQUE (name)
 );
 
+-- table: seal_uses
+CREATE TABLE seal_uses (
+	id INTEGER NOT NULL, 
+	seal_id INTEGER NOT NULL, 
+	use_no VARCHAR(32) NOT NULL, 
+	borrower VARCHAR(64) NOT NULL, 
+	purpose VARCHAR(255), 
+	contract_no VARCHAR(32), 
+	borrow_date DATE NOT NULL, 
+	return_date DATE, 
+	status VARCHAR(16), 
+	operator_id INTEGER, 
+	operator_name VARCHAR(64), 
+	remark TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(seal_id) REFERENCES seals (id), 
+	FOREIGN KEY(operator_id) REFERENCES users (id)
+);
+
+-- table: seals
+CREATE TABLE seals (
+	id INTEGER NOT NULL, 
+	seal_no VARCHAR(32) NOT NULL, 
+	name VARCHAR(128) NOT NULL, 
+	seal_type VARCHAR(32), 
+	custodian VARCHAR(64), 
+	status VARCHAR(16), 
+	remark TEXT, 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_seal_no UNIQUE (seal_no)
+);
+
 -- table: settings
 CREATE TABLE settings (
 	"key" VARCHAR(64) NOT NULL, 
@@ -403,11 +480,20 @@ CREATE UNIQUE INDEX ix_customers_customer_no ON customers (customer_no);
 -- index: ix_dict_items_category
 CREATE INDEX ix_dict_items_category ON dict_items (category);
 
+-- index: ix_employees_employee_no
+CREATE INDEX ix_employees_employee_no ON employees (employee_no);
+
+-- index: ix_employees_status
+CREATE INDEX ix_employees_status ON employees (status);
+
 -- index: ix_expiry_items_expiry_date
 CREATE INDEX ix_expiry_items_expiry_date ON expiry_items (expiry_date);
 
 -- index: ix_expiry_items_item_no
 CREATE UNIQUE INDEX ix_expiry_items_item_no ON expiry_items (item_no);
+
+-- index: ix_file_shares_token
+CREATE UNIQUE INDEX ix_file_shares_token ON file_shares (token);
 
 -- index: ix_invoices_invoice_no
 CREATE INDEX ix_invoices_invoice_no ON invoices (invoice_no);
@@ -426,6 +512,12 @@ CREATE INDEX ix_op_logs_created_at ON op_logs (created_at);
 
 -- index: ix_payments_payment_no
 CREATE INDEX ix_payments_payment_no ON payments (payment_no);
+
+-- index: ix_seal_uses_use_no
+CREATE INDEX ix_seal_uses_use_no ON seal_uses (use_no);
+
+-- index: ix_seals_seal_no
+CREATE INDEX ix_seals_seal_no ON seals (seal_no);
 
 -- index: ix_suppliers_supplier_no
 CREATE INDEX ix_suppliers_supplier_no ON suppliers (supplier_no);

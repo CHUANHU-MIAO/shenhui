@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}OCR 识别发票{% endblock %}
+{% block crumb %}应收账龄 / <a href="{{ url_for('receivables.aging_report') }}" style="color:var(--ink-4)">账龄看板</a> / <b>OCR 识别发票</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>OCR 识别发票</h1>
+    <div class="sub">上传发票 → 自动识别 → 人工确认关联合同 → 计入"已开票"</div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('receivables.new_invoice') }}">手动登记</a></div>
+</div>
+
+{% if not ai_status.ready %}
+<div class="card">
+  <h2>OCR 识别尚未就绪</h2>
+  <p class="muted">需要启用 AI 识别，并分别配置对话 API Key 与 OCR 专用 Key。</p>
+  {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
+  <a class="btn" href="{{ url_for('settings.settings_page') }}">去系统设置配置</a>
+  {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
+</div>
+{% else %}
+
+<div id="invOcr"
+     data-start-url="{{ url_for('receivables.invoice_ocr_start') }}"
+     data-discard-url="{{ url_for('receivables.invoice_ocr_discard', job_id='__JOB__') }}"></div>
+
+<div class="card" id="invPick">
+  <h2>选择发票文件</h2>
+  {% call file_upload('file', 'invFile',
+        accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx',
+        empty='未选择文件', hint='支持 PDF / Word / 图片，单个文件不超过 100MB。') %}
+  {% endcall %}
+  <div class="form-actions"><button class="btn gold" type="button" id="invStartBtn" disabled>开始识别</button></div>
+</div>
+
+<div class="card" id="invProgress" hidden>
+  <h2>识别进度</h2>
+  <div class="ai-progress-head"><b id="invFilename"></b><span class="muted small" id="invPct">4%</span></div>
+  <div class="bar gold"><i id="invBar" style="width:4%"></i></div>
+  <ol class="ai-steps" id="invSteps">
+    <li data-step="upload"><span class="dot"></span><b>准备文件</b></li>
+    <li data-step="ocr"><span class="dot"></span><b>OCR 识别文字</b></li>
+    <li data-step="extract"><span class="dot"></span><b>归纳发票字段</b></li>
+    <li data-step="done"><span class="dot"></span><b>完成</b></li>
+  </ol>
+  <div class="ai-status" id="invStatus">正在上传…</div>
+  <div class="ai-error" id="invError" hidden></div>
+</div>
+
+<div id="invReview" hidden>
+  <form method="post" id="invApplyForm" action="">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="card">
+      <h2>识别结果（请人工核对）</h2>
+      <p class="muted small">开票 ≠ 收款：识别只解决开票，应收账龄还需登记收款。AI 只给建议，不自动写库。</p>
+      <div class="form-grid cols-2">
+        <div class="field"><label>发票号码 *</label><input name="invoice_no" id="fNo" required></div>
+        <div class="field"><label>发票抬头</label><input name="title" id="fTitle"></div>
+        <div class="field"><label>金额（元）*</label><input name="amount" type="number" step="0.01" min="0" id="fAmount" required></div>
+        <div class="field"><label>开票日期</label><input type="date" name="invoice_date" id="fDate"></div>
+        <div class="field full"><label>关联合同（可多选，人工确认）</label>
+          <div id="fContracts" style="display:flex;flex-wrap:wrap;gap:8px 18px;padding:6px 0"></div>
+        </div>
+        <div class="field full"><label>备注</label><textarea name="remark" id="fRemark" rows="3"></textarea></div>
+      </div>
+      <div class="form-actions">
+        <button class="btn" type="submit">确认登记</button>
+        <button class="btn ghost" type="button" id="invResetBtn">重新识别</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  var root = document.getElementById('invOcr');
+  if (!root) return;
+  var startUrl = root.dataset.startUrl;
+  var discardTpl = root.dataset.discardUrl;
+  var pick = document.getElementById('invPick');
+  var progress = document.getElementById('invProgress');
+  var review = document.getElementById('invReview');
+  var form = document.getElementById('invApplyForm');
+  var startBtn = document.getElementById('invStartBtn');
+  var fileInput = document.getElementById('invFile');
+  var chosenFile = null, jobId = null, timer = null;
+
+  if (fileInput) fileInput.addEventListener('change', function () {
+    chosenFile = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+    startBtn.disabled = !chosenFile;
+    if (chosenFile) startBtn.textContent = '识别「' + chosenFile.name + '」';
+  });
+
+  function showStage(stage) {
+    var order = ['upload','ocr','extract','done'];
+    document.querySelectorAll('#invSteps li').forEach(function (li) {
+      li.classList.toggle('done', order.indexOf(li.dataset.step) < order.indexOf(stage));
+      li.classList.toggle('active', li.dataset.step === stage);
+    });
+  }
+  function fail(msg) {
+    clearInterval(timer);
+    document.getElementById('invError').hidden = false;
+    document.getElementById('invError').textContent = msg;
+  }
+  function fill(f, contracts) {
+    document.getElementById('fNo').value = f.invoice_no || '';
+    document.getElementById('fTitle').value = f.title || f.buyer || '';
+    document.getElementById('fAmount').value = f.amount || '';
+    document.getElementById('fDate').value = f.invoice_date || '';
+    document.getElementById('fRemark').value = f.remark || '';
+    var box = document.getElementById('fContracts');
+    box.innerHTML = '';
+    (contracts || []).forEach(function (c) {
+      var label = document.createElement('label');
+      label.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:13px';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.name = 'contract_ids'; cb.value = c.id;
+      label.appendChild(cb); label.appendChild(document.createTextNode(' ' + c.label));
+      box.appendChild(label);
+    });
+  }
+  function poll() {
+    fetch('{{ url_for("receivables.invoice_ocr_status", job_id="__JOB__") }}'.replace('__JOB__', jobId), {credentials:'same-origin'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { fail(d.error || '查询进度失败'); return; }
+        document.getElementById('invFilename').textContent = d.filename || '';
+        document.getElementById('invPct').textContent = (d.progress || 0) + '%';
+        document.getElementById('invBar').style.width = (d.progress || 0) + '%';
+        document.getElementById('invStatus').textContent = d.message || '';
+        showStage(d.stage);
+        if (d.stage === 'done') {
+          clearInterval(timer);
+          fill(d.fields || {}, d.contracts || []);
+          progress.hidden = true; review.hidden = false;
+          form.action = '{{ url_for("receivables.invoice_ocr_apply", job_id="__JOB__") }}'.replace('__JOB__', jobId);
+        } else if (d.stage === 'error') { fail(d.error || d.message || '识别失败'); }
+      })
+      .catch(function (e) { fail('网络错误：' + e); });
+  }
+  startBtn.addEventListener('click', function () {
+    if (!chosenFile) return;
+    var fd = new FormData(); fd.append('file', chosenFile);
+    startBtn.disabled = true; startBtn.textContent = '上传中…';
+    fetch(startUrl, {method:'POST', body:fd, credentials:'same-origin'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { startBtn.disabled = false; alert(d.error || '启动失败'); return; }
+        jobId = d.job_id; pick.hidden = true; progress.hidden = false;
+        document.getElementById('invError').hidden = true;
+        poll(); timer = setInterval(poll, 1200);
+      })
+      .catch(function (e) { startBtn.disabled = false; alert('网络错误：' + e); });
+  });
+  document.getElementById('invResetBtn').addEventListener('click', function () {
+    if (jobId) fetch(discardTpl.replace('__JOB__', jobId), {method:'POST', credentials:'same-origin'});
+    location.reload();
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

@@ -2,8 +2,13 @@
 {% block title %}登记发票{% endblock %}
 {% block crumb %}应收账龄 / 登记发票{% endblock %}
 {% block content %}
-<h1 class="mb16">登记发票</h1>
-<p class="muted mb16">一张发票可覆盖多份合同，勾选即可；开票只更新"已开票"口径，不替代收款。</p>
+<div class="page-head">
+  <div>
+    <h1>登记发票</h1>
+    <div class="sub">一张发票可覆盖多份合同，勾选即可；开票只更新"已开票"口径，不替代收款。</div>
+  </div>
+  <div class="act"><a class="btn gold" href="{{ url_for('receivables.invoice_ocr_page') }}" title="上传发票扫描件，OCR 识别后自动填表">OCR 识别发票</a></div>
+</div>
 <form method="post" class="card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="form-grid cols-2">

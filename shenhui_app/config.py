@@ -14,12 +14,14 @@ DB_PATH = INSTANCE_DIR / "system.db"
 SUPER_ADMIN = "超级管理员"
 # 权限矩阵只列已落地的模块。后期新增模块（如贡献文件）时在此追加 key、
 # 在 app.py 的 grants 中给默认权限、在对应蓝图加 module_permission 装饰器即可。
-MODULE_KEYS = ["contract", "expiry", "customer", "dept"]
+MODULE_KEYS = ["contract", "expiry", "customer", "dept", "employee", "seal"]
 MODULE_LABELS = {
     "contract": "合同管理",
     "expiry": "时效档案",
     "customer": "客户维护",
     "dept": "部门与账号",
+    "employee": "员工档案",
+    "seal": "印章登记",
 }
 DEPT_ADMIN = "部门管理员"
 # 只保留实际被校验的动作。

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}用章登记{% endblock %}
+{% block crumb %}印章登记 / 用章登记{% endblock %}
+{% block content %}
+
+<h1 class="mb16">用章登记</h1>
+<form method="post" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="form-grid cols-2">
+    <div class="field"><label>登记号</label><input name="use_no" value="{{ default_no }}"></div>
+    <div class="field"><label>印章 *</label><select name="seal_id" required>
+      <option value="">请选择</option>
+      {% for s in seals if s.status=='在库' %}<option value="{{ s.id }}">{{ s.name }}（在库）</option>{% endfor %}
+    </select></div>
+    <div class="field"><label>借用人 *</label><input name="borrower" required></div>
+    <div class="field"><label>借出日</label><input type="date" name="borrow_date"></div>
+    <div class="field full"><label>用途 / 盖了什么</label><input name="purpose" placeholder="如：XX 项目合同盖章"></div>
+    <div class="field"><label>关联合同编号</label><input name="contract_no" placeholder="可选"></div>
+    <div class="field"><label>预计归还日</label><input type="date" name="return_date"></div>
+    <div class="field full"><label>备注</label><textarea name="remark" rows="2"></textarea></div>
+  </div>
+  <div class="form-actions">
+    <button class="btn" type="submit">登记</button>
+    <a class="btn ghost" href="{{ url_for('seals.list_seals') }}">取消</a>
+  </div>
+</form>
+{% endblock %}

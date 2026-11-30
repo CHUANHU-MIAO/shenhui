@@ -323,12 +323,20 @@ def ai_recognize_page():
         abort(403)
     cid = request.args.get("cid", type=int)
     contract = get_scoped_or_404(Contract, cid) if cid else None
-    from utils.ai_ocr import is_configured
+    from utils.ai_ocr import ai_config, ocr_config
+    achat, aocr = ai_config(), ocr_config()
+    ai_status = {
+        "ready": bool(achat["enabled"] and achat["api_key"] and aocr["api_key"]),
+        "enabled": achat["enabled"],
+        "chat_key": bool(achat["api_key"]),
+        "ocr_key": bool(aocr["api_key"]),
+    }
     return render_template(
         "contract_ai_recognize.html",
         contract=contract,
         attachments=attachments_for("contract", cid) if cid else [],
-        ai_ready=is_configured(),
+        ai_ready=ai_status["ready"],
+        ai_status=ai_status,
         default_no=rules.next_contract_no(repo.numbers_with_prefix(f"HT-{date.today().year}-")),
         customers=repo.all_customers(),
         users=User.query.filter_by(status="启用").all(),

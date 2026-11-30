@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}统一文件库{% endblock %}
+{% block crumb %}统一文件库 / 全部附件{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>统一文件库</h1>
+    <div class="sub">合同 / 时效 / 客户 / 发票等附件集中检索，可生成专属分享链接</div>
+  </div>
+</div>
+
+<div class="card tight">
+  <form method="get" class="flex" style="gap:10px">
+    <select name="biz_type" style="max-width:150px">
+      <option value="">全部业务</option>
+      {% for k, label in biz_types.items() %}<option value="{{ k }}" {{ 'selected' if biz==k }}>{{ label }}</option>{% endfor %}
+    </select>
+    <input name="q" value="{{ keyword }}" placeholder="文件名关键词" style="max-width:280px">
+    <button class="btn sm" type="submit">搜索</button>
+    <a class="btn ghost sm" href="{{ url_for('file_library.library') }}">重置</a>
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th>文件名</th><th style="width:100px">业务类型</th><th style="width:90px">大小</th>
+      <th style="width:130px">上传时间</th><th style="width:110px">上传人</th>
+      {% if current_user.has_permission('contract','edit') %}<th style="width:150px"></th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for f in files %}
+      <tr>
+        <td>
+          <a href="{{ url_for('contracts.attachment_download', aid=f.id) }}" target="_blank">{{ f.original_name }}</a>
+        </td>
+        <td>{{ biz_types.get(f.biz_type, f.biz_type) }}</td>
+        <td class="num">{{ (f.size / 1024)|round(1) if f.size else 0 }} KB</td>
+        <td>{{ f.created_at.strftime('%Y-%m-%d %H:%M') if f.created_at else '—' }}</td>
+        <td>{{ f.uploader_name or '—' }}</td>
+        {% if current_user.has_permission('contract','edit') %}
+        <td>
+          <details style="display:inline"><summary style="color:var(--gold);cursor:pointer;font-size:12px">生成分享链接</summary>
+            <form method="post" action="{{ url_for('file_library.create_share', fid=f.id) }}" class="mt8">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="field"><label>有效期（小时，0=永久）</label><input name="hours" type="number" value="72" min="0"></div>
+              <div class="field"><label>提取码（可选）</label><input name="passcode" placeholder="留空则无需提取码"></div>
+              <button class="btn sm mt8" type="submit">生成</button>
+            </form>
+          </details>
+        </td>
+        {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted" style="text-align:center;padding:28px">暂无附件</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card mt16">
+  <h2>已生成的分享链接</h2>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>文件</th><th>链接</th><th style="width:130px">有效期至</th><th style="width:80px">提取码</th><th style="width:80px">状态</th><th style="width:80px"></th></tr></thead>
+    <tbody>
+    {% for sh in shares %}
+      <tr>
+        <td>{{ sh.attachment.original_name if sh.attachment else '—' }}</td>
+        <td class="mono small"><a href="{{ url_for('file_library.public_file', token=sh.token) }}" target="_blank">/f/{{ sh.token[:16] }}…</a></td>
+        <td>{{ sh.expires_at.strftime('%Y-%m-%d %H:%M') if sh.expires_at else '永久' }}</td>
+        <td>{{ sh.passcode or '无' }}</td>
+        <td><span class="badge {{ 'ok' if sh.status=='有效' else '' }}">{{ sh.status }}</span></td>
+        <td>
+          {% if sh.status=='有效' and current_user.has_permission('contract','edit') %}
+          <form method="post" action="{{ url_for('file_library.revoke_share', sid=sh.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn ghost sm" type="submit">失效</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted" style="text-align:center;padding:20px">暂无分享链接</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

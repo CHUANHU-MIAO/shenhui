@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>文件分享</title>
+  <style>
+    body{font-family:-apple-system,"Microsoft YaHei",sans-serif;background:#f4f6fa;color:#222;margin:0;padding:40px 16px}
+    .box{max-width:480px;margin:0 auto;background:#fff;border-radius:14px;padding:28px;box-shadow:0 8px 30px rgba(16,27,58,.08)}
+    h1{font-size:20px;margin:0 0 12px}
+    .muted{color:#777;font-size:13px;line-height:1.7}
+    .err{background:#fff0f0;color:#b3261e;padding:10px 12px;border-radius:8px;margin:12px 0;font-size:14px}
+    label{display:block;font-size:13px;margin:16px 0 6px}
+    input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d8dce6;border-radius:8px;font-size:14px}
+    button{margin-top:16px;background:#101b3a;color:#fff;border:0;border-radius:8px;padding:10px 20px;font-size:14px;cursor:pointer}
+    a{color:#8a6d1f}
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>文件分享链接</h1>
+    {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    <p class="muted">本链接设了提取码，请输入后下载文件。</p>
+    <form method="post" action="{{ url_for('file_library.share_access', token=token) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>提取码</label>
+      <input name="code" placeholder="请输入提取码" autofocus>
+      <button type="submit">下载文件</button>
+    </form>
+    <p class="muted" style="margin-top:16px">若文件未设置提取码，可<a href="{{ url_for('file_library.public_file', token=token) }}">直接下载</a>。</p>
+  </div>
+</body>
+</html>

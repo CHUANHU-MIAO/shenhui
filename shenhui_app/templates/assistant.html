@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}AI 助手{% endblock %}
+{% block crumb %}AI 助手 / 自然语言查询{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>AI 助手</h1>
+    <div class="sub">用中文问合同、到期、应收欠款，系统查真实数据后回答；AI 只查询，不改数据。</div>
+  </div>
+</div>
+
+{% if not ready %}
+<div class="card">
+  <h2>AI 助手尚未就绪</h2>
+  <p class="muted">需要先在系统设置中配置「对话 API」（Base URL / Key / 模型）。</p>
+  {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
+  <a class="btn" href="{{ url_for('settings.settings_page') }}">去系统设置配置</a>
+  {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
+</div>
+{% else %}
+
+<div class="card" style="padding:0">
+  <div id="chatLog" style="height:min(62vh,560px);overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:14px">
+    <div class="chat-msg bot">
+      <div class="chat-bubble">你好，我是合同管理助手。可以问我：<br>
+        · 下个月有哪些合同到期？<br>
+        · 谁欠我钱最多，欠了多久？<br>
+        · 查一下「某某项目」的合同<br>
+        所有回答都来自系统里的真实数据，我不会修改任何记录。</div>
+    </div>
+  </div>
+  <div style="border-top:1px solid var(--line-2);padding:12px 16px">
+    <div style="display:flex;gap:8px;align-items:flex-start">
+      <textarea id="chatInput" rows="2" placeholder="输入你的问题，如：下个月到期的合同有哪些？" style="flex:1;resize:none"></textarea>
+      <button class="btn" id="chatSend" style="min-width:88px">发送</button>
+    </div>
+    <div class="muted small" style="margin-top:6px">Enter 发送 · Shift+Enter 换行 · 示例问法会调用真实查询工具</div>
+  </div>
+</div>
+
+<style>
+.chat-msg{display:flex;gap:10px;max-width:86%}
+.chat-msg.bot{align-self:flex-start}
+.chat-msg.user{align-self:flex-end;flex-direction:row-reverse}
+.chat-bubble{padding:10px 14px;border-radius:12px;line-height:1.7;font-size:14px;white-space:pre-wrap;word-break:break-word}
+.chat-msg.bot .chat-bubble{background:var(--bg-2,#f2f4f8);color:var(--ink-2,#333)}
+.chat-msg.user .chat-bubble{background:var(--gold,#c9a227);color:#fff}
+.chat-thinking{color:var(--ink-4,#999);font-style:italic}
+</style>
+
+<script>
+(function () {
+  var log = document.getElementById('chatLog');
+  var input = document.getElementById('chatInput');
+  var send = document.getElementById('chatSend');
+  var history = [];
+  var busy = false;
+
+  function addMsg(role, text) {
+    var wrap = document.createElement('div');
+    wrap.className = 'chat-msg ' + (role === 'user' ? 'user' : 'bot');
+    var bubble = document.createElement('div');
+    bubble.className = 'chat-bubble';
+    bubble.textContent = text;
+    wrap.appendChild(bubble);
+    log.appendChild(wrap);
+    log.scrollTop = log.scrollHeight;
+    return bubble;
+  }
+
+  function ask() {
+    if (busy) return;
+    var text = input.value.trim();
+    if (!text) return;
+    busy = true;
+    send.disabled = true;
+    input.value = '';
+    addMsg('user', text);
+    var thinking = addMsg('bot', '正在查询…');
+    thinking.classList.add('chat-thinking');
+
+    var fd = new FormData();
+    fd.append('message', text);
+    fd.append('history', JSON.stringify(history));
+    fetch('{{ url_for("assistant.send_message") }}', {method:'POST', body:fd, credentials:'same-origin'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        thinking.classList.remove('chat-thinking');
+        if (d.ok) {
+          thinking.textContent = d.reply || '（无回复）';
+          history.push({role:'user', content:text});
+          history.push({role:'assistant', content:d.reply || ''});
+          if (history.length > 20) history = history.slice(-20);
+        } else {
+          thinking.textContent = '出错了：' + (d.error || '未知错误');
+        }
+      })
+      .catch(function (e) {
+        thinking.classList.remove('chat-thinking');
+        thinking.textContent = '网络错误：' + e;
+      })
+      .finally(function () { busy = false; send.disabled = false; input.focus(); });
+  }
+
+  send.addEventListener('click', ask);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); }
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

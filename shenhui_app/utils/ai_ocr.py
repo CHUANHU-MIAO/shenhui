@@ -1,15 +1,16 @@
-"""AI 合同识别：DeepSeek OCR 接口取文字 + 对话模型抽字段。
+"""AI 识别：OCR 接口取文字 + 对话模型抽字段（两段式，凭据各自独立）。
 
-链路（两段式）：
-    附件 --multipart--> POST https://api.deepseek.com/v1/tools/ocr --> 每页文本
-         --清洗版面标记--> 对话模型（JSON 输出）--> 10 个标准字段
+链路：
+    附件 --multipart--> OCR 接口（固定：DeepSeek） --> 每页文本
+         --清洗版面标记--> 对话模型（设置页可填任意 OpenAI 兼容接口） --> 标准字段
 
-为什么分两段：DeepSeek OCR 只负责"把图变成字"，返回的是逐页原文，
-不做字段抽取；字段归纳交给对话模型，提示词和口径才能自己控制。
+两段凭据分开（2026-11-30）：
+- OCR 只能用 DeepSeek 官方接口，Key 单独存在 `ai_ocr_api_key`（老配置回退到 ai_api_key）；
+- 对话模型（字段抽取、AI 助手）用 `ai_base_url` + `ai_api_key` + `ai_model`，
+  可换成任意大模型。这样把对话 Key 换成别家时，OCR 不会跟着失效。
 
 设计要点：
 - 只用标准库（urllib/zlib/struct）发请求、生成探测图，不新增依赖。
-- OCR 接口地址是固定的，不放进设置页让用户乱填，避免拼错导致 404。
 - 接口限制：文件 ≤100MiB、≤1000 页、总时长 180 秒、同账号并发 15 路。
 - 识别过程中的错误统一抛 AiError，message 直接能展示给经办人。
 """
@@ -107,6 +108,47 @@ extra 用于收录上面没有对应字段、但经办人会用到的要点，�
 只输出这个 JSON 对象，字段必须齐全。金额不要带单位和逗号。日期必须补全为 YYYY-MM-DD。"""
 
 
+def store_temp_file(file_storage):
+    """把上传文件存到临时目录，供后台识别线程使用。返回 (路径, 安全文件名)。
+
+    合同/时效/发票识别共用，避免各处重复校验格式与大小。
+    """
+    import uuid
+    from config import ALLOWED_EXTENSIONS, UPLOAD_DIR
+    from utils.attachments import clean_filename
+
+    name = clean_filename(file_storage.filename)
+    if not name:
+        raise AiError("文件名无效，请重新选择。")
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in ALLOWED_EXTENSIONS:
+        raise AiError("文件类型不支持。")
+    if ext not in OCR_EXTS:
+        raise AiError(
+            f"识别不支持 .{ext} 格式：请选择 PDF、Word（doc/docx）、PPT 或图片。"
+        )
+    content = file_storage.read()
+    if not content:
+        raise AiError("文件内容为空，请重新选择。")
+    if len(content) > OCR_MAX_BYTES:
+        raise AiError(f"文件 {len(content) / 1024 / 1024:.1f}MB 超过上限 100MB，请压缩或拆分。")
+    tmp_dir = Path(UPLOAD_DIR) / ".ai_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    path = tmp_dir / f"{uuid.uuid4().hex}.{ext}"
+    path.write_bytes(content)
+    return path, name
+
+
+def preview_kind(filename):
+    """附件的预览类型：pdf / image / none。"""
+    ext = (filename or "").rsplit(".", 1)[-1].lower()
+    if ext == "pdf":
+        return "pdf"
+    if ext in {"jpg", "jpeg", "png", "gif", "bmp", "webp"}:
+        return "image"
+    return "none"
+
+
 class AiError(Exception):
     """AI 识别过程中的可预期错误，message 可直接展示给用户。"""
 
@@ -141,7 +183,11 @@ def _int_setting(key, default, low, high):
 
 
 def ai_config():
-    """读取并归一化 AI 配置。地址与模型都给默认值，运维只需填 Key。"""
+    """读取并归一化 AI 配置（对话模型 + 通用参数），地址与模型都给默认值。
+
+    保留该函数名供 ai_gateway 等既有调用方使用；OCR 专用 Key 单独从
+    ocr_config() 取，避免把对话 Key 误当成 OCR Key。
+    """
     purpose = (get_setting("ai_ocr_purpose", "") or "").strip()
     if purpose not in ("text_recognition", "rich_layout_recognition"):
         purpose = "text_recognition"
@@ -157,9 +203,27 @@ def ai_config():
     }
 
 
-def is_configured():
+def ocr_config():
+    """OCR 接口配置：地址固定，Key 独立。
+
+    老库没有 ai_ocr_api_key 时回退到 ai_api_key，升级后不丢配置。
+    """
     cfg = ai_config()
-    return bool(cfg["enabled"] and cfg["api_key"])
+    ocr_key = (get_setting("ai_ocr_api_key", "") or "").strip()
+    return {
+        "enabled": cfg["enabled"],
+        "api_key": ocr_key or cfg["api_key"],
+        "key_source": "ocr" if ocr_key else "legacy",
+        "purpose": cfg["purpose"],
+        "url": OCR_URL,
+    }
+
+
+def is_configured():
+    """合同/发票识别是否可用：启用 + 对话 Key + OCR Key 三者齐备。"""
+    cfg = ai_config()
+    ocr = ocr_config()
+    return bool(cfg["enabled"] and cfg["api_key"] and ocr["api_key"])
 
 
 # ---------------------------------------------------------------- 文本清洗
@@ -456,6 +520,7 @@ def test_connection():
     结果结构化返回，设置页常驻展示，不用再猜是哪一段没通。
     """
     cfg = ai_config()
+    ocr = ocr_config()
     chat_url = f"{cfg['base_url']}/chat/completions"
     result = {
         "ok": False,
@@ -463,16 +528,16 @@ def test_connection():
         "url": chat_url,
         "model": cfg["model"],
         "ocr_url": OCR_URL,
-        "chat": {"ok": False, "url": chat_url, "model": cfg["model"],
+        "chat": {"ok": False, "url": chat_url, "model": cfg["model"], "key": "已填" if cfg["api_key"] else "未填",
                  "elapsed": 0, "reply": "", "finish": "", "message": "", "raw": ""},
-        "ocr": {"ok": False, "url": OCR_URL, "elapsed": 0, "status": "",
-                "pages": 0, "text": "", "message": "", "raw": ""},
+        "ocr": {"ok": False, "url": OCR_URL, "key": "专用 Key" if ocr["key_source"] == "ocr" else "兼容旧配置",
+                "elapsed": 0, "status": "", "pages": 0, "text": "", "message": "", "raw": ""},
     }
     if not cfg["enabled"]:
         result["message"] = "AI 识别处于停用状态，请先把「启用 AI 识别」改成启用并保存。"
         return result
-    if not cfg["api_key"]:
-        result["message"] = "还没填 API Key，OCR 与模型接口都需要它。请在下面填写并保存后再测试。"
+    if not cfg["api_key"] and not ocr["api_key"]:
+        result["message"] = "两段都没填 Key：请在「对话 API」和「OCR 接口」分别填写并保存后再测试。"
         return result
 
     # ① 对话模型
@@ -483,6 +548,8 @@ def test_connection():
     }
     meta = {}
     try:
+        if not cfg["api_key"]:
+            raise AiError("对话 API Key 未填：请在「系统设置 → 对话 API」填写 Key 并保存。")
         data = _post(chat_url, payload, cfg["api_key"], min(cfg["timeout"], 60), meta)
         text, choice = extract_text(data)
         result["chat"].update(
@@ -497,11 +564,13 @@ def test_connection():
     except Exception as exc:  # noqa: BLE001
         result["chat"].update(elapsed=meta.get("elapsed", 0), message=f"调用异常：{exc}")
 
-    # ② OCR 接口
+    # ② OCR 接口（只用 OCR 专用 Key，与对话 Key 分开）
     ocr_meta = {}
     try:
+        if not ocr["api_key"]:
+            raise AiError("OCR 专用 Key 未填：请在「系统设置 → OCR 接口」填写 DeepSeek 平台的 Key。")
         data, raw = _ocr_post(
-            probe_png(), "probe.png", cfg["api_key"], "text_recognition",
+            probe_png(), "probe.png", ocr["api_key"], "text_recognition",
             max(cfg["timeout"], 60), ocr_meta,
         )
         pages = data.get("pages") or []
@@ -661,10 +730,10 @@ def _extra_text(result):
 
 
 def ocr_file(path, filename=None):
-    """对单个附件调 OCR，返回 (逐页文本列表, 元信息)。"""
-    cfg = ai_config()
+    """对单个附件调 OCR，返回 (逐页文本列表, 元信息)。只用 OCR 专用 Key。"""
+    cfg = ocr_config()
     if not cfg["api_key"]:
-        raise AiError("还没填写 DeepSeek API Key，请让超级管理员在「系统设置 → AI 合同识别」里填写。")
+        raise AiError("还没填写 OCR 专用 API Key，请让超级管理员在「系统设置 → OCR 接口」里填写。")
 
     name = filename or Path(path).name
     ext = Path(name).suffix.lstrip(".").lower()
@@ -681,6 +750,7 @@ def ocr_file(path, filename=None):
 
     meta = {}
     data, raw = _ocr_post(content, name, cfg["api_key"], cfg["purpose"], OCR_TIMEOUT, meta)
+    meta["key_source"] = cfg["key_source"]
     pages = data.get("pages") or []
     if not pages:
         raise AiError("OCR 没有返回任何页面内容，请确认文件不是空白页。")
@@ -697,13 +767,16 @@ def recognize_contract(path, extra_hint="", filename=None, on_stage=None):
     """识别单个合同附件，返回 (标准字段, 补充要点文本, 原始记录文本)。
 
     on_stage(name, message, **meta) 用于向进度页汇报当前阶段：
-    ocr（取文字）→ extract（归纳字段）→ done。
+    ocr（取文字，用 OCR 专用 Key）→ extract（对话模型归纳字段，用对话 API）→ done。
     """
     cfg = ai_config()
+    ocr = ocr_config()
     if not cfg["enabled"]:
         raise AiError("AI 识别未启用，请让超级管理员在「系统设置」中开启。")
     if not cfg["api_key"]:
-        raise AiError("AI 配置不完整：请填写 DeepSeek API Key 并保存。")
+        raise AiError("对话 API 未配置：请在「系统设置 → 对话 API」填写 Key 并保存。")
+    if not ocr["api_key"]:
+        raise AiError("OCR 接口未配置：请在「系统设置 → OCR 接口」填写专用 Key 并保存。")
 
     def stage(name, message, **meta):
         if on_stage is not None:
@@ -749,6 +822,7 @@ def recognize_contract(path, extra_hint="", filename=None, on_stage=None):
     header = (
         f"OCR：{meta['pages']} 页 / {meta.get('elapsed', 0)} 秒 / purpose={meta['purpose']}"
         f"｜字段提取：{cfg['model']} / {chat_meta.get('elapsed', 0)} 秒"
+        f"｜OCR 凭据：{'专用 Key' if meta.get('key_source') == 'ocr' else '兼容旧配置'}"
     )
     if meta.get("truncated"):
         header += f"｜注意：第 {[i + 1 for i in meta['truncated']]} 页输出达到上限，文字可能不完整"

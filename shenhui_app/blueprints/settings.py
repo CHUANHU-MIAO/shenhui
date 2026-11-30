@@ -24,14 +24,14 @@ SETTING_KEYS = [
     "smtp_password", "smtp_use_tls", "mail_mode", "remind_enabled",
     "expiry_categories", "backup_mirror",
     "ai_enabled", "ai_base_url", "ai_api_key", "ai_model", "ai_timeout",
-    "ai_max_pages", "ai_ocr_purpose",
+    "ai_max_pages", "ai_ocr_purpose", "ai_ocr_api_key",
 ]
 
 # 上次 AI 连接测试结果（仅内存，重启即清）：user_id -> result
 _AI_TEST_CACHE = {}
 
 # 这些密钥类字段留空表示"不修改"，避免误清空
-SECRET_KEYS = {"smtp_password", "ai_api_key"}
+SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key"}
 
 
 def admin_required(fn):
@@ -51,6 +51,7 @@ def settings_page():
     values = {k: get_setting(k, "") for k in SETTING_KEYS}
     # 密钥只暴露"是否已填"，不回显明文
     values["ai_api_key"] = "1" if (get_setting("ai_api_key", "") or "").strip() else ""
+    values["ai_ocr_api_key"] = "1" if (get_setting("ai_ocr_api_key", "") or "").strip() else ""
     values["smtp_password"] = "1" if (get_setting("smtp_password", "") or "").strip() else ""
     values["upload_dir"] = get_setting("upload_dir", str(UPLOAD_DIR))
     values["recycle_dir"] = get_setting("recycle_dir", str(RECYCLE_DIR))

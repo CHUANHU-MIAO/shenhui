@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑员工' if employee else '登记员工' }}{% endblock %}
+{% block crumb %}员工档案 / {{ '编辑' if employee else '登记' }}{% endblock %}
+{% block content %}
+
+<h1 class="mb16">{{ '编辑员工' if employee else '登记员工' }}</h1>
+<form method="post" class="card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="form-grid cols-3">
+    <div class="field"><label>工号</label><input name="employee_no" value="{{ get('employee_no', default_no) }}"></div>
+    <div class="field"><label>姓名 *</label><input name="name" value="{{ get('name') }}" required></div>
+    <div class="field"><label>性别</label><select name="gender"><option value="">—</option>
+      {% for s in ['男','女'] %}<option value="{{ s }}" {{ 'selected' if get('gender')==s }}>{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label>岗位</label><input name="position" value="{{ get('position') }}"></div>
+    <div class="field"><label>部门</label><select name="dept_id"><option value="">—</option>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if employee and employee.dept_id==d.id }}>{{ d.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>状态</label><select name="status">
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if get('status')==s or (not employee and s=='在职') }}>{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label>手机</label><input name="phone" value="{{ get('phone') }}"></div>
+    <div class="field"><label>邮箱</label><input name="email" value="{{ get('email') }}"></div>
+    <div class="field"><label>身份证号</label><input name="id_no" value="{{ get('id_no') }}"></div>
+    <div class="field"><label>入职日</label><input type="date" name="entry_date" value="{{ get('entry_date') }}"></div>
+    <div class="field"><label>离职日</label><input type="date" name="leave_date" value="{{ get('leave_date') }}"></div>
+    <div class="field"><label>交接状态</label><select name="handover_status">
+      {% for s in handover_statuses %}<option value="{{ s }}" {{ 'selected' if get('handover_status')==s }}>{{ s }}</option>{% endfor %}</select></div>
+    <div class="field"><label>接手人</label><input name="handover_to" value="{{ get('handover_to') }}"></div>
+    <div class="field full"><label>交接说明</label><textarea name="handover_note" rows="2">{{ get('handover_note') }}</textarea></div>
+    <div class="field full"><label>备注</label><textarea name="remark" rows="2">{{ get('remark') }}</textarea></div>
+  </div>
+  <div class="form-actions">
+    <button class="btn" type="submit">保存</button>
+    <a class="btn ghost" href="{{ url_for('employees.list_employees') }}">取消</a>
+  </div>
+</form>
+{% endblock %}

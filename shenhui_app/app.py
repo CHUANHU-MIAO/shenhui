@@ -47,10 +47,15 @@ def create_app(config_class=Config):
     from blueprints.settings import bp as settings_bp
     from blueprints.lab import bp as lab_bp
     from blueprints.receivables import bp as receivables_bp
+    from blueprints.assistant import bp as assistant_bp
+    from blueprints.employees import bp as employees_bp
+    from blueprints.seals import bp as seals_bp
+    from blueprints.file_library import bp as file_library_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
-        customers_bp, admin_bp, settings_bp, lab_bp, receivables_bp,
+        customers_bp, admin_bp, settings_bp, lab_bp, receivables_bp, assistant_bp,
+        employees_bp, seals_bp, file_library_bp,
     ):
         app.register_blueprint(bp)
 

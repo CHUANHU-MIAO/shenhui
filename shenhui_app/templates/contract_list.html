@@ -14,8 +14,8 @@
     <a class="btn ghost" href="{{ url_for('contracts.import_contracts') }}">CSV 导入</a>
     {% endif %}
     <a class="btn ghost" href="{{ url_for('contracts.export_contracts', **filters) }}">导出 Excel</a>
-    {% if ai_ready and current_user.has_permission('contract','edit') %}
-    <a class="btn gold" href="{{ url_for('contracts.ai_recognize_page') }}">AI 识别合同</a>
+    {% if current_user.has_permission('contract','edit') %}
+    <a class="btn gold" href="{{ url_for('contracts.ai_recognize_page') }}" title="上传扫描件/PDF，OCR 识别后自动填表（需管理员先在设置中配好 AI）">AI 识别合同</a>
     {% endif %}
     {% if current_user.has_permission('contract','edit') %}
     <a class="btn" href="{{ url_for('contracts.new_contract') }}" onclick="shOpen('{{ url_for('contracts.new_contract') }}?embed=1','登记合同');return false">+ 登记合同</a>

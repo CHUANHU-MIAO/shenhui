@@ -46,12 +46,36 @@
         <span class="tx">客户维护</span>
       </a>
       {% endif %}
+      {% if current_user.has_permission('employee', 'view') %}
+      <a href="{{ url_for('employees.list_employees') }}" class="{{ 'active' if request.path.startswith('/employees') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 11l2 2 3-4"/></svg></span>
+        <span class="tx">员工档案</span><i class="ndot" title="新增"></i>
+      </a>
+      {% endif %}
+      {% if current_user.has_permission('seal', 'view') %}
+      <a href="{{ url_for('seals.list_seals') }}" class="{{ 'active' if request.path.startswith('/seals') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M20.5 12h-2"/></svg></span>
+        <span class="tx">印章登记</span><i class="ndot" title="新增"></i>
+      </a>
+      {% endif %}
       {% if current_user.has_permission('contract', 'view') %}
       <a href="{{ url_for('receivables.aging_report') }}" class="{{ 'active' if request.path.startswith('/receivables') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l3.5-4 3 2.5L18 7"/><circle cx="18" cy="7" r="1.2"/></svg></span>
         <span class="tx">应收账龄</span><i class="ndot" title="新增"></i>
       </a>
       {% endif %}
+
+      {% if current_user.has_permission('contract', 'view') %}
+      <a href="{{ url_for('file_library.library') }}" class="{{ 'active' if request.path.startswith('/files') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 11h18"/></svg></span>
+        <span class="tx">统一文件库</span><i class="ndot" title="新增"></i>
+      </a>
+      {% endif %}
+
+      <a href="{{ url_for('assistant.chat_page') }}" class="{{ 'active' if request.path.startswith('/assistant') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a4 4 0 00-4 4v2H6a2 2 0 00-2 2v6a2 2 0 002 2h2v2h8v-2h2a2 2 0 002-2v-6a2 2 0 00-2-2h-2V7a4 4 0 00-4-4z"/><path d="M9 13h.01M15 13h.01M10 17h4"/></svg></span>
+        <span class="tx">AI 助手</span><i class="ndot" title="自然语言查询"></i>
+      </a>
 
       <div class="group">扩展功能 <span class="gnew">NEW</span></div>
       {% for f in LAB_FEATURES %}

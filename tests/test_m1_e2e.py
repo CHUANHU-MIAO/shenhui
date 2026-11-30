@@ -28,12 +28,26 @@ class TestM1EndToEnd(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if DATA.exists():
-            shutil.rmtree(DATA)
+        # 不删整个目录（Windows 下其他测试的连接会占用 db 文件）；
+        # 只清理本测试自己插入的测试数据，保证可重复运行。
         cls.app = create_app()
         cls.app.config["WTF_CSRF_ENABLED"] = False
         with cls.app.app_context():
             init_db()
+            from models import Payment, Invoice, InvoiceContract
+            old = Contract.query.filter_by(contract_no="HT-M1-0001").all()
+            old_ids = [c.id for c in old]
+            if old_ids:
+                Payment.query.filter(Payment.contract_id.in_(old_ids)).delete(synchronize_session=False)
+                db.session.commit()
+            for inv in Invoice.query.filter(Invoice.invoice_no.in_(["FP-M1-001", "FP-AI-001"])).all():
+                db.session.delete(inv)
+            db.session.commit()
+            for c in old:
+                db.session.delete(c)
+            db.session.commit()
+            Payment.query.filter(Payment.payment_no == "SK-M1-001").delete(synchronize_session=False)
+            db.session.commit()
             admin = User.query.filter_by(username="admin").first()
             admin.must_change_password = False
             db.session.commit()

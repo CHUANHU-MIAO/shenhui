@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}证书 OCR 识别{% endblock %}
+{% block crumb %}<span>时效档案</span><i>/</i><a href="{{ url_for('expiry.expiry_detail', iid=item.id) }}" style="color:var(--ink-4)">{{ item.name }}</a><i>/</i><b>OCR 识别</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>证书 / 专利 OCR 识别</h1>
+    <div class="sub">{{ item.item_no }} · {{ item.name }}</div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('expiry.expiry_detail', iid=item.id) }}">返回</a></div>
+</div>
+
+{% if not ai_status.ready %}
+<div class="card">
+  <h2>OCR 识别尚未就绪</h2>
+  <p class="muted">证书/专利识别分两段：OCR 取文字（固定 DeepSeek 接口），对话模型归纳字段。需要配置：</p>
+  <ul style="line-height:1.9;margin:10px 0 14px">
+    <li>启用开关：{{ '已开启' if ai_status.enabled else '未开启' }}</li>
+    <li>对话 API Key：{{ '已填' if ai_status.chat_key else '未填 —— 「对话 API」可填任意大模型' }}</li>
+    <li>OCR 专用 Key：{{ '已填' if ai_status.ocr_key else '未填 —— 「OCR 接口」填 DeepSeek Key' }}</li>
+  </ul>
+  {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
+  <a class="btn" href="{{ url_for('settings.settings_page') }}">去系统设置配置</a>
+  {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
+</div>
+{% else %}
+
+<div id="certOcr"
+     data-start-url="{{ url_for('expiry.ocr_start', iid=item.id) }}"
+     data-discard-url="{{ url_for('expiry.ocr_discard', job_id='__JOB__') }}"></div>
+
+<div class="card" id="ocrPick">
+  <h2>选择证书 / 专利文件</h2>
+  {% if attachments %}
+  <div class="ai-file-label">已有附件</div>
+  <div class="ai-file-list">
+    {% for a in attachments %}
+    <button type="button" class="ai-file-item" data-aid="{{ a.id }}" data-name="{{ a.original_name }}">
+      <span class="ai-file-ext">{{ a.original_name.rsplit('.', 1)[-1][:4]|upper if '.' in a.original_name else 'FILE' }}</span>
+      <span class="ai-file-name">{{ a.original_name }}</span>
+      <span class="ai-file-meta">{{ (a.size / 1024)|round(1) }} KB</span>
+      <span class="ai-file-go">识别</span>
+    </button>
+    {% endfor %}
+  </div>
+  <div class="ai-or">或上传新文件</div>
+  {% endif %}
+  {% call file_upload('file', 'ocrFile',
+        accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx',
+        empty='未选择文件', hint='支持 PDF / Word / 图片，单个文件不超过 100MB。') %}
+  {% endcall %}
+  <div class="form-actions" id="ocrStartRow" hidden>
+    <button class="btn gold" type="button" id="ocrStartBtn" disabled>开始识别</button>
+  </div>
+</div>
+
+<div class="card" id="ocrProgress" hidden>
+  <h2>识别进度</h2>
+  <div class="ai-progress-head"><b id="ocrFilename"></b><span class="muted small" id="ocrPct">4%</span></div>
+  <div class="bar gold"><i id="ocrBar" style="width:4%"></i></div>
+  <ol class="ai-steps" id="ocrSteps">
+    <li data-step="upload"><span class="dot"></span><b>准备文件</b></li>
+    <li data-step="ocr"><span class="dot"></span><b>OCR 识别文字</b></li>
+    <li data-step="extract"><span class="dot"></span><b>归纳证书字段</b></li>
+    <li data-step="done"><span class="dot"></span><b>完成</b></li>
+  </ol>
+  <div class="ai-status" id="ocrStatus">正在上传…</div>
+  <div class="ai-error" id="ocrError" hidden></div>
+</div>
+
+<div id="ocrReview" hidden>
+  <form method="post" id="ocrApplyForm" action="">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="card">
+      <h2>识别结果（请人工核对后保存）</h2>
+      <p class="muted small">AI 只给出建议字段，不会自动覆盖档案；确认无误再点保存。</p>
+      <div class="form-grid cols-2">
+        <div class="field"><label>证书/专利名称 *</label><input name="name" id="fName" required></div>
+        <div class="field"><label>证书号/专利号</label><input name="cert_no" id="fCertNo"></div>
+        <div class="field"><label>权利人 / 专利权人</label><input name="holder" id="fHolder"></div>
+        <div class="field"><label>发证机构</label><input name="issuer" id="fIssuer"></div>
+        <div class="field"><label>发证日期</label><input type="date" name="issue_date" id="fIssue"></div>
+        <div class="field"><label>有效期至</label><input type="date" name="expiry_date" id="fExpiry"></div>
+        <div class="field full"><label>补充要点（写入申报说明）</label><textarea name="remark" id="fRemark" rows="3"></textarea></div>
+      </div>
+      <div class="form-actions">
+        <button class="btn" type="submit">保存到档案</button>
+        <button class="btn ghost" type="button" id="ocrResetBtn">重新识别</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  var root = document.getElementById('certOcr');
+  if (!root) return;
+  var startUrl = root.dataset.startUrl;
+  var discardTpl = root.dataset.discardUrl;
+  var pick = document.getElementById('ocrPick');
+  var progress = document.getElementById('ocrProgress');
+  var review = document.getElementById('ocrReview');
+  var form = document.getElementById('ocrApplyForm');
+  var startBtn = document.getElementById('ocrStartBtn');
+  var startRow = document.getElementById('ocrStartRow');
+  var fileInput = document.getElementById('ocrFile');
+  var chosen = null;   // {aid} 或 {file}
+  var jobId = null;
+  var timer = null;
+
+  function selectExisting(btn) {
+    chosen = {aid: btn.dataset.aid, name: btn.dataset.name};
+    document.querySelectorAll('.ai-file-item').forEach(function (b) { b.classList.remove('sel'); });
+    btn.classList.add('sel');
+    if (fileInput) fileInput.value = '';
+    startRow.hidden = false;
+    startBtn.disabled = false;
+    startBtn.textContent = '识别「' + chosen.name + '」';
+  }
+  document.querySelectorAll('.ai-file-item').forEach(function (b) {
+    b.addEventListener('click', function () { selectExisting(b); });
+  });
+  if (fileInput) fileInput.addEventListener('change', function () {
+    if (fileInput.files && fileInput.files[0]) {
+      chosen = {file: fileInput.files[0]};
+      document.querySelectorAll('.ai-file-item').forEach(function (b) { b.classList.remove('sel'); });
+      startRow.hidden = false;
+      startBtn.disabled = false;
+      startBtn.textContent = '识别「' + fileInput.files[0].name + '」';
+    }
+  });
+
+  function showStage(stage) {
+    document.querySelectorAll('#ocrSteps li').forEach(function (li) {
+      var order = ['upload','ocr','extract','done'];
+      li.classList.toggle('done', order.indexOf(li.dataset.step) < order.indexOf(stage));
+      li.classList.toggle('active', li.dataset.step === stage);
+    });
+  }
+
+  function poll() {
+    fetch('{{ url_for("expiry.ocr_status", job_id="__JOB__") }}'.replace('__JOB__', jobId), {credentials:'same-origin'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { fail(d.error || '查询进度失败'); return; }
+        document.getElementById('ocrFilename').textContent = d.filename || '';
+        document.getElementById('ocrPct').textContent = (d.progress || 0) + '%';
+        document.getElementById('ocrBar').style.width = (d.progress || 0) + '%';
+        document.getElementById('ocrStatus').textContent = d.message || '';
+        showStage(d.stage);
+        if (d.stage === 'done') {
+          clearInterval(timer);
+          fillForm(d.fields || {});
+          progress.hidden = true;
+          review.hidden = false;
+          form.action = '{{ url_for("expiry.ocr_apply", job_id="__JOB__") }}'.replace('__JOB__', jobId);
+        } else if (d.stage === 'error') {
+          fail(d.error || d.message || '识别失败');
+        }
+      })
+      .catch(function (e) { fail('网络错误：' + e); });
+  }
+  function fail(msg) {
+    clearInterval(timer);
+    document.getElementById('ocrError').hidden = false;
+    document.getElementById('ocrError').textContent = msg;
+  }
+  function fillForm(f) {
+    document.getElementById('fName').value = f.name || '';
+    document.getElementById('fCertNo').value = f.cert_no || '';
+    document.getElementById('fHolder').value = f.holder || '';
+    document.getElementById('fIssuer').value = f.issuer || '';
+    document.getElementById('fIssue').value = f.issue_date || '';
+    document.getElementById('fExpiry').value = f.expiry_date || '';
+    document.getElementById('fRemark').value = f.remark || '';
+  }
+
+  startBtn.addEventListener('click', function () {
+    if (!chosen) return;
+    var fd = new FormData();
+    if (chosen.aid) fd.append('aid', chosen.aid);
+    else fd.append('file', chosen.file);
+    startBtn.disabled = true;
+    startBtn.textContent = '上传中…';
+    fetch(startUrl, {method:'POST', body:fd, credentials:'same-origin'})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { startBtn.disabled = false; alert(d.error || '启动失败'); return; }
+        jobId = d.job_id;
+        pick.hidden = true;
+        progress.hidden = false;
+        document.getElementById('ocrError').hidden = true;
+        poll();
+        timer = setInterval(poll, 1200);
+      })
+      .catch(function (e) { startBtn.disabled = false; alert('网络错误：' + e); });
+  });
+
+  document.getElementById('ocrResetBtn').addEventListener('click', function () {
+    if (jobId) fetch(discardTpl.replace('__JOB__', jobId), {method:'POST', credentials:'same-origin'});
+    location.reload();
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

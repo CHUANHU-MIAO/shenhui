@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}印章登记{% endblock %}
+{% block crumb %}印章登记 / 台账{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>印章登记</h1>
+    <div class="sub">谁借的、盖了什么、何时还，全部留痕</div>
+  </div>
+  <div class="act">
+    {% if current_user.has_permission('seal','edit') %}
+    <a class="btn ghost" href="{{ url_for('seals.new_use') }}">用章登记</a>
+    <a class="btn" href="{{ url_for('seals.new_seal') }}">+ 登记印章</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card" style="padding:0;overflow:hidden">
+  <h2 style="padding:16px 16px 4px;margin:0">印章台账</h2>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th style="width:100px">编号</th><th>印章名称</th><th style="width:110px">类型</th>
+      <th style="width:110px">保管人</th><th style="width:90px">状态</th>
+      {% if current_user.has_permission('seal','edit') %}<th style="width:80px"></th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for s in seals %}
+      <tr>
+        <td class="mono">{{ s.seal_no }}</td>
+        <td><b>{{ s.name }}</b></td>
+        <td>{{ s.seal_type or '—' }}</td>
+        <td>{{ s.custodian or '—' }}</td>
+        <td><span class="badge {{ 'danger' if s.status=='借出' else 'ok' if s.status=='在库' else '' }}">{{ s.status }}</span></td>
+        {% if current_user.has_permission('seal','edit') %}
+        <td><a class="btn ghost sm" href="{{ url_for('seals.edit_seal', sid=s.id) }}">编辑</a></td>
+        {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted" style="text-align:center;padding:24px">暂无印章，先登记一枚</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card mt16" style="padding:0;overflow:hidden">
+  <h2 style="padding:16px 16px 4px;margin:0">用章记录</h2>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr>
+      <th style="width:100px">登记号</th><th>印章</th><th style="width:100px">借用人</th>
+      <th>用途 / 盖章内容</th><th style="width:120px">关联合同</th><th style="width:110px">借出日</th>
+      <th style="width:110px">归还日</th><th style="width:80px">状态</th>
+      {% if current_user.has_permission('seal','edit') %}<th style="width:80px"></th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for u in uses %}
+      <tr>
+        <td class="mono">{{ u.use_no }}</td>
+        <td>{{ u.seal.name if u.seal else '—' }}</td>
+        <td>{{ u.borrower }}</td>
+        <td>{{ u.purpose or '—' }}</td>
+        <td class="mono">{{ u.contract_no or '—' }}</td>
+        <td>{{ u.borrow_date or '—' }}</td>
+        <td>{{ u.return_date or '—' }}</td>
+        <td><span class="badge {{ 'warn' if u.status=='借出' else 'ok' }}">{{ u.status }}</span></td>
+        {% if current_user.has_permission('seal','edit') %}
+        <td>
+          {% if u.status=='借出' %}
+          <form method="post" action="{{ url_for('seals.return_use', uid=u.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn sm" type="submit">归还</button>
+          </form>
+          {% endif %}
+        </td>
+        {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="muted" style="text-align:center;padding:24px">暂无用章记录</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

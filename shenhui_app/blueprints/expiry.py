@@ -1,7 +1,12 @@
 """时效性文件管理：三类档案、到期预警、附件、作废。提醒作业在 jobs/reminder_job.py。"""
+import threading
 from datetime import date
+from pathlib import Path
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import (
+    Blueprint, abort, current_app, flash, jsonify, redirect, render_template,
+    request, send_file, url_for,
+)
 from flask_login import current_user, login_required
 
 from config import CATEGORY_DEFAULT
@@ -13,8 +18,11 @@ from utils.people import user_name
 from utils.dateutil_cn import parse_cn_date
 from utils.scope import apply_scope, get_scoped_or_404
 from utils.attachments import (
-    save_attachment, save_form_files, attachments_for,
+    save_attachment, save_form_files, attachments_for, save_attachment_from_path,
+    resolve_path,
 )
+from utils import ai_jobs
+from services import certificate_ocr_service as cert_svc
 
 bp = Blueprint("expiry", __name__)
 PER_PAGE = 20
@@ -206,6 +214,7 @@ def expiry_detail(iid):
         item=item,
         attachments=attachments,
         ai_ready=ai_apply_ready(item, attachments),
+        ocr_eligible=expiry_rules.is_ocr_eligible(item.category, item.name),
     )
 
 
@@ -292,3 +301,203 @@ def upload_attachment(iid):
         db.session.rollback()
         flash(str(e), "error")
     return redirect(url_for("expiry.expiry_detail", iid=iid))
+
+
+# ---------------------------------------------------------------- 证书/专利 OCR 识别
+# 只给证书/专利类档案用；OCR 取文字 + 对话模型抽字段，AI 只建议、人工确认后写库。
+
+def _ocr_eligible_item(iid):
+    """取档案，非证书/专利类返回 None（调用方 404）。"""
+    item = get_scoped_or_404(ExpiryItem, iid)
+    if not expiry_rules.is_ocr_eligible(item.category, item.name):
+        return None
+    return item
+
+
+def _run_cert_ocr_job(app, job_id):
+    """后台线程：识别证书/专利 → 字段建议写进 ai_jobs，不写业务库。"""
+    with app.app_context():
+        job = ai_jobs.get(job_id)
+        if job is None:
+            return
+        from utils.ai_ocr import AiError
+
+        def on_stage(stage, message, **meta):
+            ai_jobs.update(job_id, stage=stage, message=message, **meta)
+
+        try:
+            fields, raw = cert_svc.recognize(
+                job["source_path"], filename=job["filename"], on_stage=on_stage,
+            )
+            ai_jobs.update(
+                job_id, stage="done", message="识别完成", progress=100,
+                fields=fields, raw=(raw or "")[:2000],
+            )
+            write_log(
+                "AI识别", "时效文件", job.get("biz_no") or "",
+                f"{job['filename']} 证书识别完成，待人工核对",
+                operator=job["user_name"], ip="本机",
+            )
+            db.session.commit()
+        except AiError as exc:
+            ai_jobs.update(job_id, stage="error", message=str(exc), error=str(exc))
+            write_log("AI识别失败", "时效文件", job.get("biz_no") or "",
+                      f"{job['filename']}：{exc}", result="失败",
+                      operator=job["user_name"], ip="本机")
+            db.session.commit()
+        except Exception as exc:  # noqa: BLE001
+            message = f"识别出错：{exc}"
+            ai_jobs.update(job_id, stage="error", message=message, error=message)
+            db.session.commit()
+        finally:
+            db.session.remove()
+
+
+@bp.route("/expiry/<int:iid>/ocr")
+@login_required
+@module_permission("expiry", "view")
+def ocr_page(iid):
+    """证书/专利 OCR 识别页面：选择附件 → 识别 → 人工核对回填。"""
+    item = _ocr_eligible_item(iid)
+    if item is None:
+        abort(404)
+    achat, aocr = ai_ocr_configs()
+    return render_template(
+        "expiry_ocr.html",
+        item=item,
+        attachments=attachments_for("expiry", iid),
+        ai_status={
+            "ready": bool(achat["enabled"] and achat["api_key"] and aocr["api_key"]),
+            "enabled": achat["enabled"],
+            "chat_key": bool(achat["api_key"]),
+            "ocr_key": bool(aocr["api_key"]),
+        },
+    )
+
+
+def ai_ocr_configs():
+    from utils.ai_ocr import ai_config, ocr_config
+    return ai_config(), ocr_config()
+
+
+@bp.route("/expiry/<int:iid>/ocr/start", methods=["POST"])
+@login_required
+@module_permission("expiry", "edit")
+def ocr_start(iid):
+    item = _ocr_eligible_item(iid)
+    if item is None:
+        abort(404)
+    if not cert_svc.is_ready():
+        return jsonify(ok=False, error="AI 识别未就绪，请让超级管理员在系统设置中配置 OCR 与对话 API。")
+
+    temp_path = None
+    aid = request.form.get("aid", type=int)
+    if aid:
+        att = db.session.get(Attachment, aid)
+        if (att is None or att.biz_type != "expiry" or att.biz_id != iid
+                or att.status != "active"):
+            return jsonify(ok=False, error="附件不存在或已作废，请重新选择。")
+        source_path = resolve_path(att)
+        filename = att.original_name
+        mime = att.mime or ""
+    else:
+        file = request.files.get("file")
+        if not file or not file.filename:
+            return jsonify(ok=False, error="请选择证书/专利文件。")
+        try:
+            from utils.ai_ocr import store_temp_file
+            temp_path, filename = store_temp_file(file)
+        except AiError as exc:
+            return jsonify(ok=False, error=str(exc))
+        source_path = temp_path
+        mime = file.mimetype or ""
+
+    from utils.ai_ocr import AiError, preview_kind
+    job_id = ai_jobs.create(
+        user_id=current_user.id,
+        user_name=current_user.real_name or current_user.username,
+        cid=iid, aid=aid, temp_path=temp_path, source_path=str(source_path),
+        filename=filename, mime=mime, preview_kind=preview_kind(filename),
+        biz_no=item.item_no,
+    )
+    app = current_app._get_current_object()
+    threading.Thread(target=_run_cert_ocr_job, args=(app, job_id), daemon=True).start()
+    return jsonify(
+        ok=True, job_id=job_id, filename=filename,
+        status_url=url_for("expiry.ocr_status", job_id=job_id),
+        discard_url=url_for("expiry.ocr_discard", job_id=job_id),
+    )
+
+
+@bp.route("/expiry/ocr/status/<job_id>")
+@login_required
+def ocr_status(job_id):
+    job = ai_jobs.get(job_id)
+    if job is None or job["user_id"] != current_user.id:
+        abort(404)
+    payload = {
+        "stage": job["stage"], "message": job["message"], "progress": job["progress"],
+        "pages": job["pages"], "elapsed": job["elapsed"], "error": job["error"],
+        "filename": job["filename"], "preview_kind": job["preview_kind"],
+    }
+    if job["stage"] == "done":
+        payload.update(fields=job["fields"])
+    return jsonify(ok=True, **payload)
+
+
+@bp.route("/expiry/ocr/discard/<job_id>", methods=["POST"])
+@login_required
+@module_permission("expiry", "edit")
+def ocr_discard(job_id):
+    job = ai_jobs.get(job_id)
+    if job is None or job["user_id"] != current_user.id:
+        abort(404)
+    ai_jobs.remove(job_id)
+    return jsonify(ok=True)
+
+
+@bp.route("/expiry/ocr/apply/<job_id>", methods=["POST"])
+@login_required
+@module_permission("expiry", "edit")
+def ocr_apply(job_id):
+    """人工核对后的字段写库：更新到时效档案，AI 不直接写业务库。"""
+    job = ai_jobs.get(job_id)
+    if job is None or job["user_id"] != current_user.id:
+        abort(404)
+    if job["stage"] != "done":
+        flash("识别尚未完成，请稍候。", "error")
+        return redirect(url_for("expiry.ocr_page", iid=job["cid"]))
+    item = get_scoped_or_404(ExpiryItem, job["cid"])
+
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        flash("证书名称必填", "error")
+        return redirect(url_for("expiry.ocr_page", iid=item.id))
+    item.name = name
+    item.cert_no = (request.form.get("cert_no") or "").strip() or None
+    item.holder = (request.form.get("holder") or "").strip() or None
+    item.issuer = (request.form.get("issuer") or "").strip() or None
+    item.issue_date = parse_cn_date(request.form.get("issue_date") or "")
+    item.expiry_date = parse_cn_date(request.form.get("expiry_date") or "")
+    note = (request.form.get("remark") or "").strip()
+    if note:
+        item.apply_note = note
+
+    if job["temp_path"]:
+        try:
+            att = save_attachment_from_path(
+                job["temp_path"], job["filename"], job["mime"], "expiry", item.id,
+                current_user.id, item.dept.name if item.dept else None,
+            )
+            if att:
+                write_log("上传附件", "时效文件", item.item_no, att.original_name)
+        except ValueError as exc:
+            db.session.rollback()
+            flash(f"附件保存失败：{exc}", "error")
+            return redirect(url_for("expiry.expiry_detail", iid=item.id))
+
+    write_log("AI录入", "时效文件", item.item_no, f"{job['filename']} 人工核对后保存")
+    db.session.commit()
+    ai_jobs.remove(job_id)
+    flash("证书信息已保存", "success")
+    return redirect(url_for("expiry.expiry_detail", iid=item.id))

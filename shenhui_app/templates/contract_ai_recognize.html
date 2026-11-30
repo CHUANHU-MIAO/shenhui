@@ -17,7 +17,20 @@
 </div>
 
 {% if not ai_ready %}
-<div class="card"><div class="empty">AI 识别未启用，请联系超级管理员在系统设置中配置。</div></div>
+<div class="card">
+  <h2>AI 识别尚未就绪</h2>
+  <p class="muted">合同识别分两段：OCR 把扫描件变成文字（固定 DeepSeek 接口），再由对话模型归纳成标准字段。两段都需要配置：</p>
+  <ul style="line-height:1.9;margin:10px 0 14px">
+    <li>启用开关：{{ '已开启' if ai_status.enabled else '未开启 —— 需在设置中启用 AI 识别' }}</li>
+    <li>对话 API Key：{{ '已填' if ai_status.chat_key else '未填 —— 需在「对话 API」填写，可填任意大模型' }}</li>
+    <li>OCR 专用 Key：{{ '已填' if ai_status.ocr_key else '未填 —— 需在「OCR 接口」填写 DeepSeek 平台的 Key' }}</li>
+  </ul>
+  {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
+  <a class="btn" href="{{ url_for('settings.settings_page') }}">去系统设置配置</a>
+  {% else %}
+  <p class="muted small">请联系超级管理员配置，配置刷新后本页会自动生效。</p>
+  {% endif %}
+</div>
 {% else %}
 
 <div id="aiRecog"

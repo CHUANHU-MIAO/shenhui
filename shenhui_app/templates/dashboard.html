@@ -22,6 +22,12 @@
     <h1>今日概览</h1>
     <div class="sub">{{ today.strftime('%Y 年 %m 月 %d 日') }} · 共 <b>{{ todos|length }}</b> 条事项进入提醒窗口</div>
   </div>
+  <div class="act">
+    {% if current_user.has_permission('contract','view') %}
+    <a class="btn ghost" href="{{ url_for('file_library.library') }}">统一文件库</a>
+    <a class="btn gold" href="{{ url_for('dashboard.export_report') }}" title="导出含概览/合同/应收/时效的经营报告 Excel">一键导出报告</a>
+    {% endif %}
+  </div>
 </div>
 
 <div class="stats">

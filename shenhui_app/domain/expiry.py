@@ -4,6 +4,17 @@ from datetime import date
 
 NOTE_HINTS = ("申报说明", "申报材料", "换证说明", "年审说明", "情况说明")
 
+# 证书/专利类时效文件才提供 OCR 识别（用户口径：其他类型可不识别）
+# 类别名或文件名命中任一关键词即视为可识别对象。
+OCR_CATEGORY_HINTS = ("证书", "专利", "资质", "著作权", "商标", "认证", "执照")
+OCR_NAME_HINTS = ("证书", "专利", "著作权", "商标", "资质", "认证")
+
+
+def is_ocr_eligible(category, name=""):
+    """判断时效文件是否属于证书/专利类，值得做 OCR。纯规则，可单测。"""
+    text = f"{category or ''} {name or ''}"
+    return any(h in text for h in OCR_CATEGORY_HINTS + OCR_NAME_HINTS)
+
 
 def window_for(days, w1=10, w2=3):
     """提醒窗口判定：已过期 / T-3 / T-10 / 不提醒。
