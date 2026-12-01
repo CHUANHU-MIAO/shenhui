@@ -64,6 +64,21 @@ class AiConfigTest(unittest.TestCase):
         self.assertEqual(ocr["url"], "https://api.deepseek.com/v1/tools/ocr")
         self.assertNotIn("/chat/completions", ocr["url"])
 
+    def test_assistant_ready_with_chat_key_only(self):
+        """助手只依赖对话 API：未开 OCR 识别、未填 OCR Key 也显示就绪。"""
+        from services import ai_gateway
+
+        self.values["ai_enabled"] = "0"
+        self.values["ai_ocr_api_key"] = ""
+        self.assertFalse(ai_ocr.is_configured())
+        self.assertTrue(ai_gateway.available())
+
+    def test_assistant_not_ready_without_chat_key(self):
+        from services import ai_gateway
+
+        self.values["ai_api_key"] = ""
+        self.assertFalse(ai_gateway.available())
+
 
 if __name__ == "__main__":
     unittest.main()

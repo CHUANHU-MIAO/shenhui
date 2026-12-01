@@ -16,6 +16,26 @@ CREATE TABLE account_subjects (
 -- index: ix_account_subjects_code
 CREATE INDEX ix_account_subjects_code ON account_subjects (code);
 
+-- table: custom_fields
+CREATE TABLE custom_fields (
+	id SERIAL NOT NULL, 
+	biz_type VARCHAR(32) NOT NULL, 
+	field_key VARCHAR(48) NOT NULL, 
+	label VARCHAR(64) NOT NULL, 
+	field_type VARCHAR(16) NOT NULL, 
+	options_text TEXT, 
+	required BOOLEAN, 
+	show_in_list BOOLEAN, 
+	sort INTEGER, 
+	status VARCHAR(16), 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_custom_field_key UNIQUE (biz_type, field_key)
+);
+
+-- index: ix_custom_fields_biz_type
+CREATE INDEX ix_custom_fields_biz_type ON custom_fields (biz_type);
+
 -- table: depts
 CREATE TABLE depts (
 	id SERIAL NOT NULL, 
@@ -120,23 +140,6 @@ CREATE TABLE roles (
 	UNIQUE (name)
 );
 
--- table: seals
-CREATE TABLE seals (
-	id SERIAL NOT NULL, 
-	seal_no VARCHAR(32) NOT NULL, 
-	name VARCHAR(128) NOT NULL, 
-	seal_type VARCHAR(32), 
-	custodian VARCHAR(64), 
-	status VARCHAR(16), 
-	remark TEXT, 
-	created_at TIMESTAMP WITHOUT TIME ZONE, 
-	PRIMARY KEY (id), 
-	CONSTRAINT uq_seal_no UNIQUE (seal_no)
-);
-
--- index: ix_seals_seal_no
-CREATE INDEX ix_seals_seal_no ON seals (seal_no);
-
 -- table: settings
 CREATE TABLE settings (
 	key VARCHAR(64) NOT NULL, 
@@ -144,6 +147,24 @@ CREATE TABLE settings (
 	updated_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (key)
 );
+
+-- table: custom_field_values
+CREATE TABLE custom_field_values (
+	id SERIAL NOT NULL, 
+	field_id INTEGER NOT NULL, 
+	biz_type VARCHAR(32) NOT NULL, 
+	biz_id INTEGER NOT NULL, 
+	value TEXT, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_custom_field_value UNIQUE (field_id, biz_id), 
+	FOREIGN KEY(field_id) REFERENCES custom_fields (id)
+);
+
+-- index: ix_custom_field_values_biz_id
+CREATE INDEX ix_custom_field_values_biz_id ON custom_field_values (biz_id);
+-- index: ix_custom_field_values_field_id
+CREATE INDEX ix_custom_field_values_field_id ON custom_field_values (field_id);
 
 -- table: employees
 CREATE TABLE employees (
@@ -306,29 +327,6 @@ CREATE TABLE ledger_entries (
 CREATE INDEX ix_ledger_entries_biz_type ON ledger_entries (biz_type);
 -- index: ix_ledger_entries_entry_no
 CREATE UNIQUE INDEX ix_ledger_entries_entry_no ON ledger_entries (entry_no);
-
--- table: seal_uses
-CREATE TABLE seal_uses (
-	id SERIAL NOT NULL, 
-	seal_id INTEGER NOT NULL, 
-	use_no VARCHAR(32) NOT NULL, 
-	borrower VARCHAR(64) NOT NULL, 
-	purpose VARCHAR(255), 
-	contract_no VARCHAR(32), 
-	borrow_date DATE NOT NULL, 
-	return_date DATE, 
-	status VARCHAR(16), 
-	operator_id INTEGER, 
-	operator_name VARCHAR(64), 
-	remark TEXT, 
-	created_at TIMESTAMP WITHOUT TIME ZONE, 
-	PRIMARY KEY (id), 
-	FOREIGN KEY(seal_id) REFERENCES seals (id), 
-	FOREIGN KEY(operator_id) REFERENCES users (id)
-);
-
--- index: ix_seal_uses_use_no
-CREATE INDEX ix_seal_uses_use_no ON seal_uses (use_no);
 
 -- table: suppliers
 CREATE TABLE suppliers (

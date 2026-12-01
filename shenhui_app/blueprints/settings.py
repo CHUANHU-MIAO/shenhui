@@ -1,12 +1,15 @@
-"""系统设置：单位信息、提醒窗口、SMTP、目录迁移、备份恢复、操作日志。"""
+"""系统设置：拆成邮件 / AI / 数据接口 / 基础 / 最近操作五个二级页。
+
+规则：
+- 每个页面只提交自己的字段；保存时按 section 白名单取字段，避免空表单清掉别的配置。
+- 密钥类字段留空表示"不修改"，页面只显示"是否已保存"，不回显明文。
+"""
 import shutil
-import smtplib
 from functools import wraps
-from email.message import EmailMessage
 from pathlib import Path
 
 from flask import (
-    Blueprint, abort, flash, redirect, render_template, request, session, url_for,
+    Blueprint, abort, flash, redirect, render_template, request, url_for,
 )
 from flask_login import current_user, login_required
 
@@ -18,16 +21,31 @@ from utils.audit import write_log
 
 bp = Blueprint("settings", __name__)
 
-SETTING_KEYS = [
-    "unit_name", "system_name", "remind_w1", "remind_w2", "remind_at",
-    "backup_at", "attachment_max_mb", "smtp_host", "smtp_port", "smtp_user",
-    "smtp_password", "smtp_use_tls", "mail_mode", "remind_enabled",
-    "expiry_categories", "backup_mirror",
-    "ai_enabled", "ai_base_url", "ai_api_key", "ai_model", "ai_timeout",
-    "ai_max_pages", "ai_ocr_purpose", "ai_ocr_api_key",
-    # 只读数据接口：令牌不在此列表，避免被普通保存覆盖（单独走「重新生成」）
-    "api_enabled", "api_scope_dept",
-]
+# 每个二级页只认自己的字段；没出现在表单里的字段一律不动
+SECTION_KEYS = {
+    "mail": [
+        "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_security",
+        "mail_mode", "remind_enabled", "remind_w1", "remind_w2", "remind_at",
+    ],
+    "ai": [
+        "ai_enabled", "ai_ocr_url", "ai_ocr_api_key", "ai_ocr_purpose", "ai_ocr_timeout",
+        "ai_base_url", "ai_api_key", "ai_model", "ai_temperature", "ai_max_tokens",
+        "ai_reasoning_effort", "ai_timeout", "ai_max_pages",
+    ],
+    "api": ["api_enabled", "api_scope_dept"],
+    "basic": [
+        "unit_name", "system_name", "attachment_max_mb", "expiry_categories",
+        "backup_at", "backup_mirror",
+    ],
+}
+
+SECTION_TITLES = {
+    "mail": "邮件设置",
+    "ai": "AI 设置",
+    "api": "数据接口设置",
+    "basic": "基础设置",
+    "logs": "最近操作",
+}
 
 # 上次 AI 连接测试结果（仅内存，重启即清）：user_id -> result
 _AI_TEST_CACHE = {}
@@ -46,15 +64,12 @@ def admin_required(fn):
     return wrapper
 
 
-@bp.route("/settings")
-@login_required
-@admin_required
-def settings_page():
-    values = {k: get_setting(k, "") for k in SETTING_KEYS}
+def _settings_values():
+    values = {k: get_setting(k, "") for k in
+              set().union(*SECTION_KEYS.values())}
     # 密钥只暴露"是否已填"，不回显明文
-    values["ai_api_key"] = "1" if (get_setting("ai_api_key", "") or "").strip() else ""
-    values["ai_ocr_api_key"] = "1" if (get_setting("ai_ocr_api_key", "") or "").strip() else ""
-    values["smtp_password"] = "1" if (get_setting("smtp_password", "") or "").strip() else ""
+    for key in SECRET_KEYS:
+        values[key] = "1" if (values.get(key) or "").strip() else ""
     values["upload_dir"] = get_setting("upload_dir", str(UPLOAD_DIR))
     values["recycle_dir"] = get_setting("recycle_dir", str(RECYCLE_DIR))
     values["backup_dir"] = get_setting("backup_dir", str(BACKUP_DIR))
@@ -63,17 +78,52 @@ def settings_page():
     for key in ("upload_dir", "recycle_dir", "backup_dir"):
         full = str(values[key])
         values[key + "_short"] = full.replace(root + "\\", "").replace(root + "/", "")
+    return values
+
+
+def _render_settings(tab):
     from jobs.backup_job import list_backups
 
     return render_template(
-        "settings.html",
-        s=values,
+        f"settings_{tab}.html",
+        s=_settings_values(),
+        active_tab=tab,
+        title=SECTION_TITLES[tab],
         backups=list_backups()[:30],
         logs=OpLog.query.order_by(OpLog.created_at.desc()).limit(50).all(),
-        ai_test=_AI_TEST_CACHE.get(current_user.id),
+        ai_test=_AI_TEST_CACHE.get(current_user.id) if tab == "ai" else None,
         api_token=(get_setting("api_token", "") or ""),
         depts=Dept.query.order_by(Dept.sort, Dept.id).all(),
     )
+
+
+@bp.route("/settings")
+@bp.route("/settings/mail")
+@login_required
+@admin_required
+def settings_page():
+    return _render_settings("mail")
+
+
+@bp.route("/settings/ai")
+@login_required
+@admin_required
+def ai_settings():
+    return _render_settings("ai")
+
+
+@bp.route("/settings/api")
+@login_required
+@admin_required
+def api_settings():
+    return _render_settings("api")
+
+
+@bp.route("/settings/basic")
+@login_required
+@admin_required
+def basic_settings():
+    return _render_settings("basic")
 
 
 def _valid_hhmm(value):
@@ -93,6 +143,8 @@ def _sync_schtasks(remind_at, backup_at):
         return "（非 Windows 环境，计划任务未同步）"
     notes = []
     for task, value in (("金方砖平台-每日提醒", remind_at), ("金方砖平台-每日备份", backup_at)):
+        if not value:
+            continue
         if not _valid_hhmm(value):
             notes.append(f"{task} 时间格式无效（{value}），未更新")
             continue
@@ -114,21 +166,38 @@ def _sync_schtasks(remind_at, backup_at):
 @login_required
 @admin_required
 def save_settings():
-    for key in SETTING_KEYS:
+    section = (request.form.get("section") or "mail").strip()
+    if section not in SECTION_KEYS:
+        abort(400)
+    for key in SECTION_KEYS[section]:
+        if key not in request.form:
+            continue  # 其他页面的字段不在这次提交里，绝不能清掉
         value = request.form.get(key, "")
         if key in SECRET_KEYS and not value:
-            continue  # 留空表示不修改
+            continue
         set_setting(key, value.strip())
-    write_log("修改设置", "系统设置", None, "保存系统参数")
+
+    # 老库兼容：加密方式同步回 smtp_use_tls（老作业只读这个键）
+    if "smtp_security" in request.form:
+        set_setting("smtp_use_tls", "1" if request.form["smtp_security"] == "starttls" else "0")
+
+    write_log("修改设置", "系统设置", SECTION_TITLES[section], f"保存{SECTION_TITLES[section]}")
     db.session.commit()
 
-    remind_at = request.form.get("remind_at", "09:00").strip()
-    backup_at = request.form.get("backup_at", "02:00").strip()
-    if not _valid_hhmm(remind_at) or not _valid_hhmm(backup_at):
-        flash("提醒/备份时间格式必须为 HH:MM（如 09:00），请检查", "error")
+    notes = []
+    for key, label in (("remind_at", "提醒时间"), ("backup_at", "备份时间")):
+        if key in request.form and not _valid_hhmm(request.form[key]):
+            notes.append(f"{label}格式必须为 HH:MM（如 09:00）")
+    if notes:
+        flash("；".join(notes) + "，请检查", "error")
     else:
-        flash("设置已保存。" + _sync_schtasks(remind_at, backup_at), "success")
-    return redirect(url_for("settings.settings_page"))
+        synced = []
+        if "remind_at" in request.form:
+            synced.append(_sync_schtasks(request.form["remind_at"], ""))
+        if "backup_at" in request.form:
+            synced.append(_sync_schtasks("", request.form["backup_at"]))
+        flash("设置已保存。" + ("；".join(s for s in synced if s) if synced else ""), "success")
+    return redirect(url_for(f"settings.{section}_settings" if section != "mail" else "settings.settings_page"))
 
 
 @bp.route("/settings/api-token", methods=["POST"])
@@ -142,7 +211,7 @@ def regenerate_api_token():
     write_log("生成接口令牌", "系统设置", "只读数据接口", "旧令牌立即失效")
     db.session.commit()
     flash("已生成新的接口令牌，旧令牌立即失效，请复制给对接方。", "success")
-    return redirect(url_for("settings.settings_page"))
+    return redirect(url_for("settings.api_settings"))
 
 
 @bp.route("/settings/test-mail", methods=["POST"])
@@ -174,12 +243,12 @@ def test_ai():
     _AI_TEST_CACHE[current_user.id] = result
     write_log(
         "测试AI连接", "系统设置", result.get("model") or "AI",
-        f"{result.get('url') or '未配置地址'} ｜ {result['message']}",
+        f"{result.get('ocr_url') or result.get('url') or '未配置地址'} ｜ {result['message']}",
         result="成功" if result["ok"] else "失败",
     )
     db.session.commit()
     flash(result["message"], "success" if result["ok"] else "error")
-    return redirect(url_for("settings.settings_page"))
+    return redirect(url_for("settings.ai_settings"))
 
 
 @bp.route("/settings/migrate", methods=["POST"])
@@ -193,10 +262,10 @@ def migrate_dir():
     new = Path((request.form.get("new_dir") or "").strip())
     if not str(new):
         flash("请填写新目录", "error")
-        return redirect(url_for("settings.settings_page"))
+        return redirect(url_for("settings.basic_settings"))
     if new == old:
         flash("新旧目录相同", "error")
-        return redirect(url_for("settings.settings_page"))
+        return redirect(url_for("settings.basic_settings"))
     try:
         new.mkdir(parents=True, exist_ok=True)
         copied, mismatch = 0, []
@@ -212,7 +281,7 @@ def migrate_dir():
                     mismatch.append(str(src))
         if mismatch:
             flash(f"迁移校验失败 {len(mismatch)} 个文件，未切换目录", "error")
-            return redirect(url_for("settings.settings_page"))
+            return redirect(url_for("settings.basic_settings"))
         set_setting(key, str(new))
         write_log("迁移目录", "系统设置", key, f"{old} → {new}，复制 {copied} 个文件，原目录保留")
         db.session.commit()
@@ -220,7 +289,7 @@ def migrate_dir():
     except Exception as e:
         db.session.rollback()
         flash(f"迁移失败：{e}", "error")
-    return redirect(url_for("settings.settings_page"))
+    return redirect(url_for("settings.basic_settings"))
 
 
 @bp.route("/settings/backup/run", methods=["POST"])
@@ -233,7 +302,7 @@ def run_backup():
     write_log("手动备份", "备份", None, str(result))
     db.session.commit()
     flash(str(result), "success")
-    return redirect(url_for("settings.settings_page"))
+    return redirect(url_for("settings.basic_settings"))
 
 
 @bp.route("/settings/backup/<path:name>/restore", methods=["POST"])
@@ -246,7 +315,7 @@ def restore_backup(name):
     write_log("恢复备份", "备份", name, message, result="成功" if ok else "失败")
     db.session.commit()
     flash(message, "success" if ok else "error")
-    return redirect(url_for("settings.settings_page"))
+    return redirect(url_for("settings.basic_settings"))
 
 
 @bp.route("/settings/logs")
@@ -254,4 +323,6 @@ def restore_backup(name):
 @admin_required
 def op_logs():
     logs = OpLog.query.order_by(OpLog.created_at.desc()).limit(300).all()
-    return render_template("op_logs.html", logs=logs)
+    return render_template(
+        "op_logs.html", logs=logs, active_tab="logs", title=SECTION_TITLES["logs"],
+    )

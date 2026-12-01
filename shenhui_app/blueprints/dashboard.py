@@ -36,7 +36,7 @@ def export_report():
         "本月新增合同": data["month_contracts"],
         "本月新增客户": data["month_customers"],
         "待办事项": len(data["todos"]),
-        "应收账龄汇总": str(rs.aging_summary()),
+        "应收账款汇总": str(rs.aging_summary()),
     }
     contracts = apply_scope(
         Contract.query, Contract

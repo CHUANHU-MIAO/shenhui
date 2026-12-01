@@ -10,8 +10,8 @@ cd "$ROOT/shenhui_app"
 export SHENHUI_PORT="${SHENHUI_PORT:-8000}"
 export SHENHUI_HOST="${SHENHUI_HOST:-127.0.0.1}"
 export SHENHUI_DATA_DIR="${SHENHUI_DATA_DIR:-$ROOT/runtime}"
-# 交付裁剪（与 deploy/shenhui.service 保持一致）：员工档案、印章登记、统一文件库、AI 助手、扩展功能
-# 可关的 key：contract expiry customer supplier dept employee seal file_library assistant lab
-export SHENHUI_OFF_MODULES="${SHENHUI_OFF_MODULES:-employee,seal,file_library,assistant,lab}"
+# 交付裁剪（与 deploy/shenhui.service 保持一致）：统一文件库（AI 助手已交付）
+# 可关的 key：contract expiry customer supplier dept employee file_library assistant
+export SHENHUI_OFF_MODULES="${SHENHUI_OFF_MODULES:-file_library}"
 
 exec python3 app.py

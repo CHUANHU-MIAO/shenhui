@@ -15,11 +15,9 @@ BLUEPRINT_MODULE = {
     "custom_fields": "customer",
     "suppliers": "supplier",
     "employees": "employee",
-    "seals": "seal",
-    # 下面三个不在权限矩阵里（没有模块权限行），但同样支持交付裁剪
+    # 下面两个不在权限矩阵里（没有模块权限行），但同样支持交付裁剪
     "file_library": "file_library",
     "assistant": "assistant",
-    "lab": "lab",
 }
 
 

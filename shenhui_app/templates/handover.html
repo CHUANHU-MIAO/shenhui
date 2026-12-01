@@ -31,7 +31,7 @@
   <form method="get" class="flex" style="gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line-2)">
     <div class="field" style="flex:1;max-width:420px">
       <label>离任人</label>
-      <select name="from_user_id" onchange="this.form.submit()" data-searchable data-ss-placeholder="筛选姓名/工号">
+      <select name="from_user_id" onchange="this.form.requestSubmit()" data-searchable data-ss-placeholder="筛选姓名/工号">
         <option value="">— 请选择 —</option>
         {% for u in users %}
         <option value="{{ u.id }}" {{ 'selected' if source and source.id==u.id }}>

@@ -21,10 +21,6 @@ STATUS_LABELS = {
 def inject_common():
     from flask import current_app
 
-    def _lab_features():
-        from blueprints.lab import FEATURES
-        return FEATURES
-
     def contract_status_options(current):
         # 唯一真相在领域层状态机（阶段 3），表现层只做选项映射
         from domain.contract import ALLOWED_TRANSITIONS, STATUS_LABELS
@@ -49,8 +45,7 @@ def inject_common():
         "contract_status_options": contract_status_options,
         "previewable": previewable,
         "dict_options": dict_options,
-        "LAB_FEATURES": _lab_features(),
-        # 模板里用它隐藏交付时关掉的入口（含不在权限矩阵里的 file_library / assistant / lab）
+        # 模板里用它隐藏交付时关掉的入口（含不在权限矩阵里的 file_library / assistant）
         "module_enabled": module_enabled,
         "MODULE_KEYS": MODULE_KEYS,
         "MODULE_LABELS": MODULE_LABELS,

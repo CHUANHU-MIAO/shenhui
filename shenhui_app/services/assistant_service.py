@@ -5,6 +5,7 @@
 - AI 不写库、不改状态；所有工具都是只读查询，且沿用登录用户的数据范围。
 - 不单独收费，卖点落在结果上。
 """
+import json
 from datetime import date, timedelta
 
 from utils import money
@@ -149,7 +150,6 @@ def chat(user_message, history=None, max_rounds=4, meta=None):
             name = func.get("name") or ""
             raw_args = func.get("arguments") or "{}"
             try:
-                import json
                 args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
                 result = ai_gateway.invoke_tool(name, args)
             except Exception as exc:  # noqa: BLE001

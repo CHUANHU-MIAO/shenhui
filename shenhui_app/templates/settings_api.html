@@ -1,0 +1,46 @@
+{% extends "settings_base.html" %}
+{% block page_sub %}只读数据接口 · 供 BI / OA / 第三方系统取数，不支持写入{% endblock %}
+{% block page_act %}<button class="btn" type="submit" form="apiForm">保存设置</button>{% endblock %}
+
+{% block settings_body %}
+<form id="apiForm" method="post" action="{{ url_for('settings.save_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="section" value="api">
+
+  <div class="card">
+    <h2>接口权限</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      开启并生成令牌后，对方用 <code>GET /api/v1/contracts</code>、<code>/customers</code>、
+      <code>/suppliers</code>、<code>/expiry-items</code> 取数，请求头带
+      <code>Authorization: Bearer 令牌</code>。接口只读、支持分页与 <code>updated_since</code> 增量，
+      接入说明见 <code>docs/二次开发指南.md</code>。
+    </p>
+    <div class="form-grid cols-4">
+      <div class="field"><label>接口状态</label>
+        <select name="api_enabled">
+          <option value="1" {{ 'selected' if s.api_enabled == '1' }}>启用</option>
+          <option value="0" {{ 'selected' if s.api_enabled != '1' }}>停用</option>
+        </select>
+      </div>
+      <div class="field"><label>数据范围</label>
+        <select name="api_scope_dept">
+          <option value="" {{ 'selected' if not s.api_scope_dept }}>全公司（不限部门）</option>
+          {% for d in depts %}
+          <option value="{{ d.id }}" {{ 'selected' if s.api_scope_dept|string == d.id|string }}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field full"><label>接口令牌（发给对接方，点击可全选）</label>
+        <input value="{{ api_token or '' }}" placeholder="尚未生成" readonly onclick="this.select()" class="mono">
+      </div>
+    </div>
+    <div class="form-actions" style="margin-top:4px">
+      <button class="btn ghost" type="submit" formnovalidate
+              formaction="{{ url_for('settings.regenerate_api_token') }}">
+        {{ '重新生成令牌' if api_token else '生成令牌' }}
+      </button>
+      <span class="muted small">重新生成后旧令牌立即失效；停用接口后所有调用返回 403。</span>
+    </div>
+  </div>
+</form>
+{% endblock %}

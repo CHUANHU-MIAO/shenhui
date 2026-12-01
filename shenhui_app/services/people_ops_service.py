@@ -1,13 +1,11 @@
-"""M3 应用服务：员工档案（含离职交接）、印章台账与用章登记。
+"""M3 应用服务：员工档案（含离职交接、发放账号）。
 
 规则在 domain/people_ops.py，本层编排校验、编号、写日志。
 离职只改状态与交接字段，不删档案、不动其名下客户/合同/附件。
 """
-from datetime import date
-
 from domain import people_ops as rules
 from extensions import db
-from models import Employee, Seal, SealUse
+from models import Dept, Employee, Role, User
 from utils.audit import write_log
 from utils.dateutil_cn import parse_cn_date
 
@@ -36,7 +34,8 @@ def parse_employee(form):
         "employee_no", "name", "gender", "phone", "email", "id_no", "position",
         "status", "handover_to", "handover_status", "handover_note", "remark",
     )}
-    data["dept_id"] = int(data["dept_id"]) if (form.get("dept_id") or "").isdigit() else None
+    dept = (form.get("dept_id") or "").strip()
+    data["dept_id"] = int(dept) if dept.isdigit() else None
     data["entry_date"] = parse_cn_date(form.get("entry_date") or "")
     data["leave_date"] = parse_cn_date(form.get("leave_date") or "")
     return data
@@ -76,95 +75,37 @@ def handover(employee, to_whom, note, actor):
     return employee
 
 
-# ---------------------------------------------------------------- 印章台账
+def issue_account(employee, actor):
+    """按工号发放账号：登录名=工号，初始密码 123456，部门取员工档案登记部门。
 
-def list_seals():
-    return Seal.query.order_by(Seal.seal_no.asc()).all()
+    角色固定为「普通成员」，不授予管理员；离职员工、缺部门、账号已存在一律不发。
+    首次登录强制改密，避免弱口令长期存在。
+    """
+    if employee.status == "离职":
+        raise ValidationError("离职员工不发放账号")
+    username = (employee.employee_no or "").strip() or next_employee_no()
+    if not employee.dept_id or db.session.get(Dept, employee.dept_id) is None:
+        raise ValidationError("请先在员工档案登记有效部门，再发放账号")
+    if User.query.filter_by(username=username).first() is not None:
+        raise ValidationError(f"工号 {username} 的账号已存在，请勿重复发放")
+    role = Role.query.filter_by(name=rules.ISSUE_ACCOUNT_ROLE).first()
+    if role is None:
+        raise ValidationError("系统缺少「普通成员」角色，请先执行数据库初始化")
 
-
-def list_uses(seal_id=None, limit=100):
-    q = SealUse.query
-    if seal_id:
-        q = q.filter(SealUse.seal_id == seal_id)
-    return q.order_by(SealUse.created_at.desc()).limit(limit).all()
-
-
-def next_seal_no():
-    return rules.next_seal_no([r[0] for r in db.session.query(Seal.seal_no).all()])
-
-
-def next_use_no():
-    return rules.next_use_no([r[0] for r in db.session.query(SealUse.use_no).all()])
-
-
-def save_seal(form, actor, seal=None):
-    data = {k: (form.get(k) or "").strip() for k in (
-        "seal_no", "name", "seal_type", "custodian", "status", "remark",
-    )}
-    if not data["name"]:
-        raise ValidationError("印章名称必填")
-    if not data["seal_no"]:
-        data["seal_no"] = next_seal_no()
-    if seal is None:
-        seal = Seal(**data)
-        db.session.add(seal)
-        action = "登记印章"
-    else:
-        for key, value in data.items():
-            setattr(seal, key, value)
-        action = "编辑印章"
-    write_log(action, "印章登记", seal.seal_no, seal.name, operator=actor, ip="本机")
-    db.session.commit()
-    return seal
-
-
-def record_use(form, actor):
-    """用章登记：借用人、用途、关联合同、借出日。印章必须在库。"""
-    seal_id = int(form.get("seal_id") or 0)
-    seal = db.session.get(Seal, seal_id)
-    if seal is None:
-        raise ValidationError("请选择印章")
-    if not rules.is_seal_available(seal.status):
-        raise ValidationError(f"印章「{seal.name}」当前 {seal.status}，不可借出")
-    borrower = (form.get("borrower") or "").strip()
-    if not borrower:
-        raise ValidationError("借用人必填")
-    borrow_date = parse_cn_date(form.get("borrow_date") or "")
-    if not borrow_date:
-        borrow_date = date.today()
-    use = SealUse(
-        seal_id=seal.id,
-        use_no=(form.get("use_no") or "").strip() or next_use_no(),
-        borrower=borrower,
-        purpose=(form.get("purpose") or "").strip(),
-        contract_no=(form.get("contract_no") or "").strip() or None,
-        borrow_date=borrow_date,
-        return_date=parse_cn_date(form.get("return_date") or ""),
-        status=rules.use_status_for(parse_cn_date(form.get("return_date") or "")),
-        operator_id=actor.id if hasattr(actor, "id") else None,
-        operator_name=(actor.real_name or actor.username) if hasattr(actor, "username") else str(actor),
-        remark=(form.get("remark") or "").strip() or None,
+    if not employee.employee_no:
+        employee.employee_no = username
+    user = User(
+        username=username,
+        real_name=employee.name,
+        email=employee.email or "",
+        role_id=role.id,
+        dept_id=employee.dept_id,
     )
-    db.session.add(use)
-    # 借出时印章状态改为借出（有归还日表示当场归还，则保持在库）
-    if not use.return_date:
-        seal.status = "借出"
-    write_log("用章登记", "印章登记", use.use_no,
-              f"{seal.name} 借给 {borrower}", operator=use.operator_name, ip="本机")
+    user.set_password(rules.ISSUE_ACCOUNT_PASSWORD)
+    user.must_change_password = True
+    db.session.add(user)
+    dept = db.session.get(Dept, employee.dept_id)
+    write_log("发放账号", "员工档案", username,
+              f"{employee.name} / 普通成员 / {dept.name}", operator=actor, ip="本机")
     db.session.commit()
-    return use
-
-
-def return_seal(use, actor):
-    """归还印章：更新用章记录与印章状态。"""
-    if use.status == "已归还":
-        raise ValidationError("该印章已归还")
-    use.return_date = date.today()
-    use.status = "已归还"
-    seal = db.session.get(Seal, use.seal_id)
-    if seal and seal.status == "借出":
-        seal.status = "在库"
-    write_log("归还印章", "印章登记", use.use_no,
-              f"{use.borrower} 归还", operator=actor, ip="本机")
-    db.session.commit()
-    return use
+    return user

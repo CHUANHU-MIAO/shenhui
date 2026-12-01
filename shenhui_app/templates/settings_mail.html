@@ -1,0 +1,71 @@
+{% extends "settings_base.html" %}
+{% block page_sub %}SMTP 发件、提醒窗口与测试收件 · 改完先保存再测试{% endblock %}
+{% block page_act %}<button class="btn" type="submit" form="mailForm">保存设置</button>{% endblock %}
+
+{% block settings_body %}
+<form id="mailForm" method="post" action="{{ url_for('settings.save_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="section" value="mail">
+
+  <div class="card">
+    <h2>发件服务器（SMTP）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      常用组合：<b>QQ / 163 邮箱 → SSL/TLS + 465</b>，企业邮箱多为 <b>STARTTLS + 587</b>；
+      端口 25 常被运营商和云平台封禁，密码栏填<b>授权码</b>而不是登录密码。
+    </p>
+    <div class="form-actions" style="margin:-6px 0 12px">
+      <button type="button" class="btn ghost sm" data-smtp data-host="smtp.qq.com" data-port="465" data-sec="ssl">套用 QQ 邮箱</button>
+      <button type="button" class="btn ghost sm" data-smtp data-host="smtp.163.com" data-port="465" data-sec="ssl">套用 163 邮箱</button>
+      <button type="button" class="btn ghost sm" data-smtp data-host="smtp.exmail.qq.com" data-port="465" data-sec="ssl">套用腾讯企业邮</button>
+    </div>
+    <script>
+      document.querySelectorAll('[data-smtp]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelector('[name=smtp_host]').value = btn.dataset.host;
+          document.querySelector('[name=smtp_port]').value = btn.dataset.port;
+          document.querySelector('[name=smtp_security]').value = btn.dataset.sec;
+        });
+      });
+    </script>
+    <div class="form-grid cols-4">
+      <div class="field"><label>SMTP 服务器</label><input name="smtp_host" value="{{ s.smtp_host }}" placeholder="smtp.qq.com" list="smtpHosts"></div>
+      <datalist id="smtpHosts">
+        <option value="smtp.qq.com"><option value="smtp.163.com"><option value="smtp.126.com"><option value="smtp.exmail.qq.com">
+      </datalist>
+      <div class="field"><label>端口</label><input name="smtp_port" value="{{ s.smtp_port }}" placeholder="465" class="mono"></div>
+      <div class="field"><label>加密方式</label>
+        <select name="smtp_security">
+          <option value="" {{ 'selected' if s.smtp_security not in ('ssl','starttls','none') }}>自动（按端口推断）</option>
+          <option value="ssl" {{ 'selected' if s.smtp_security=='ssl' }}>SSL/TLS（465，QQ / 163 推荐）</option>
+          <option value="starttls" {{ 'selected' if s.smtp_security=='starttls' }}>STARTTLS（587，常见企业邮箱）</option>
+          <option value="none" {{ 'selected' if s.smtp_security=='none' }}>不加密（25，不推荐）</option>
+        </select>
+      </div>
+      <div class="field"><label>发件账号</label><input name="smtp_user" value="{{ s.smtp_user }}" placeholder="完整邮箱地址"></div>
+      <div class="field"><label>授权码（留空不修改）</label><input type="password" name="smtp_password" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.smtp_password else '尚未填写' }}"></div>
+      <div class="field"><label>送达方式</label><select name="mail_mode"><option value="owner" {{ 'selected' if s.mail_mode=='owner' }}>按责任人送达</option><option value="summary" {{ 'selected' if s.mail_mode=='summary' }}>汇总发全部管理员</option></select></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>到期提醒</h2>
+    <div class="form-grid cols-4">
+      <div class="field"><label>启用提醒</label><select name="remind_enabled"><option value="1" {{ 'selected' if s.remind_enabled=='1' }}>是</option><option value="0" {{ 'selected' if s.remind_enabled!='1' }}>否</option></select></div>
+      <div class="field"><label>提醒窗口一级（天）</label><input name="remind_w1" type="number" value="{{ s.remind_w1 }}"></div>
+      <div class="field"><label>提醒窗口二级（天）</label><input name="remind_w2" type="number" value="{{ s.remind_w2 }}"></div>
+      <div class="field"><label>发送时间（HH:MM）</label><input name="remind_at" value="{{ s.remind_at }}" placeholder="09:00" class="mono"></div>
+    </div>
+    <p class="muted small" style="margin:12px 0 0">发送时间同步到 Windows 计划任务「金方砖平台-每日提醒」，需以管理员权限运行一次一键启动。</p>
+  </div>
+</form>
+
+<div class="card">
+  <h2>测试邮件</h2>
+  <form method="post" action="{{ url_for('settings.test_mail') }}" class="flex" style="gap:8px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input name="recipient" placeholder="测试收件人邮箱" style="width:280px">
+    <button class="btn ghost sm" type="submit">测试发送</button>
+  </form>
+  <p class="muted small" style="margin:8px 0 0">先保存上面的服务器、账号、授权码和加密方式；失败时右上角会给出具体原因，同时写入「最近操作」。</p>
+</div>
+{% endblock %}

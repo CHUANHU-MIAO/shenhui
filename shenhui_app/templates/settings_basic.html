@@ -1,0 +1,54 @@
+{% extends "settings_base.html" %}
+{% block page_sub %}单位信息、附件与时效类别、文件本地位置、备份与恢复{% endblock %}
+{% block page_act %}<button class="btn" type="submit" form="basicForm">保存设置</button>{% endblock %}
+
+{% block settings_body %}
+<form id="basicForm" method="post" action="{{ url_for('settings.save_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="section" value="basic">
+
+  <div class="card">
+    <h2>单位与业务参数</h2>
+    <div class="form-grid cols-4">
+      <div class="field"><label>单位名称</label><input name="unit_name" value="{{ s.unit_name }}"></div>
+      <div class="field"><label>系统名称</label><input name="system_name" value="{{ s.system_name }}"></div>
+      <div class="field"><label>附件上限（MB）</label><input name="attachment_max_mb" type="number" value="{{ s.attachment_max_mb }}"></div>
+      <div class="field"><label>每日备份时间（HH:MM）</label><input name="backup_at" value="{{ s.backup_at }}" placeholder="02:00" class="mono"></div>
+      <div class="field full"><label>时效文件类别（用 | 分隔）</label><input name="expiry_categories" value="{{ s.expiry_categories }}"></div>
+      <div class="field full"><label>第三处备份介质路径</label><input name="backup_mirror" value="{{ s.backup_mirror }}" placeholder="异地 / 移动硬盘挂载点，选填"></div>
+    </div>
+    <p class="muted small" style="margin:12px 0 0">备份时间同步到 Windows 计划任务「金方砖平台-每日备份」，需以管理员权限运行一次一键启动。</p>
+  </div>
+</form>
+
+<div class="card">
+  <h2>文件本地保存位置</h2>
+  <p class="muted small" style="margin:-6px 0 12px">当前：附件 {{ s.upload_dir_short }} ｜ 回收站 {{ s.recycle_dir_short }} ｜ 备份 {{ s.backup_dir_short }}</p>
+  {% for kind, label in [('upload','附件目录'),('recycle','回收站目录'),('backup','备份目录')] %}
+  <form method="post" action="{{ url_for('settings.migrate_dir') }}" class="flex mb8" style="gap:8px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="kind" value="{{ kind }}">
+    <span class="fb-l" style="width:80px">{{ label }}</span><input name="new_dir" placeholder="新的绝对路径，如 D:\shenhui2\uploads" style="flex:1;max-width:420px"><button class="btn ghost sm" type="submit">保存并迁移</button>
+  </form>{% endfor %}
+  <p class="muted small" style="margin:10px 0 0">迁移时先复制文件到新目录并校验，确认无误后再切换；原目录保留不删除。</p>
+</div>
+
+<div class="card flush">
+  <div class="card-head">
+    <h2 style="border:0;margin:0;padding:0">备份与恢复</h2>
+    <form method="post" action="{{ url_for('settings.run_backup') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn ghost sm" type="submit">立即备份</button>
+    </form>
+  </div>
+  <div class="tbl-wrap"><table><thead><tr><th>备份时间</th><th>大小</th><th>附件数</th><th>数据库</th><th style="width:88px">操作</th></tr></thead><tbody>
+    {% for b in backups %}<tr><td class="mono nowrap">{{ b.time }}</td><td class="num">{{ b.size_mb }} MB</td><td class="num">{{ b.files }}</td><td>{{ '完整' if b.has_db else '缺失' }}</td>
+      <td><form method="post" action="{{ url_for('settings.restore_backup', name=b.name) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn danger sm" type="submit">恢复</button></form></td></tr>
+    {% else %}<tr><td colspan="5">
+      <div class="empty" style="padding:30px 16px">
+        <p>暂无备份</p>
+        <span>系统按设定的时间每日自动备份，也可以点上面的「立即备份」</span>
+      </div>
+    </td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+{% endblock %}

@@ -13,7 +13,7 @@
       {% for s in ['男','女'] %}<option value="{{ s }}" {{ 'selected' if get('gender')==s }}>{{ s }}</option>{% endfor %}</select></div>
     <div class="field"><label>岗位</label><input name="position" value="{{ get('position') }}"></div>
     <div class="field"><label>部门</label><select name="dept_id"><option value="">—</option>
-      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if employee and employee.dept_id==d.id }}>{{ d.name }}</option>{% endfor %}</select></div>
+      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}</select></div>
     <div class="field"><label>状态</label><select name="status">
       {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if get('status')==s or (not employee and s=='在职') }}>{{ s }}</option>{% endfor %}</select></div>
     <div class="field"><label>手机</label><input name="phone" value="{{ get('phone') }}"></div>

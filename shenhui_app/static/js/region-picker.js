@@ -160,9 +160,14 @@
     for (var i = 0; i < list.length; i += 1) enhance(list[i]);
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
+  function boot() {
     init();
+    // 异步换页后对新插入的输入框重新加持（enhance 内部幂等）
+    document.addEventListener('sh:page', init);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
   }
 })();

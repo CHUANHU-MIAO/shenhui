@@ -169,32 +169,33 @@ class ApiAndModulesTest(unittest.TestCase):
         self.assertEqual(self.client.get("/customers/fields").status_code, 200)
 
     def test_delivery_profile_off_modules(self):
-        """交付裁剪档：员工档案、印章登记、统一文件库、AI 助手、扩展功能整组。
+        """交付裁剪档：统一文件库、AI 助手；员工档案已交付可用。"""
+        os.environ[MODULE_OFF_ENV] = "file_library,assistant"
 
-        后三个没有权限矩阵行，只靠导航判断 + 路由 404 裁剪，
-        所以这里既验证页面，也验证导航与首页卡片确实渲染不出来。
-        """
-        os.environ[MODULE_OFF_ENV] = "employee,seal,file_library,assistant,lab"
-
-        for path in ("/employees", "/seals", "/files", "/assistant", "/lab", "/lab/quote"):
+        for path in ("/files", "/assistant"):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+        self.assertEqual(self.client.get("/employees").status_code, 200)
+        # 印章与扩展功能整组已从产品中删除，直达地址一律 404
+        for path in ("/seals", "/lab", "/lab/quote"):
             self.assertEqual(self.client.get(path).status_code, 404, path)
 
         html = self.client.get("/").get_data(as_text=True)
-        for word in ("员工档案", "印章登记", "统一文件库", "AI 助手", "扩展功能"):
+        for word in ("统一文件库", "AI 助手", "扩展功能", "印章登记", "应收账龄"):
             self.assertNotIn(word, html, word)
+        self.assertIn("员工档案", html)
+        self.assertIn("应收账款", html)
 
         admin_html = self.client.get("/admin").get_data(as_text=True)
-        self.assertNotIn("员工档案", admin_html)
+        self.assertIn("员工档案", admin_html)
         self.assertNotIn("印章登记", admin_html)
 
     def test_delivery_profile_can_restore_one(self):
-        """只恢复扩展功能：其余仍关闭，说明 key 是逐个生效的。"""
-        os.environ[MODULE_OFF_ENV] = "employee,seal,file_library,assistant"
-        self.assertEqual(self.client.get("/lab/quote").status_code, 200)
-        self.assertEqual(self.client.get("/assistant").status_code, 404)
+        """只恢复 AI 助手：文件库仍关闭，说明 key 是逐个生效的。"""
+        os.environ[MODULE_OFF_ENV] = "file_library"
+        self.assertEqual(self.client.get("/assistant").status_code, 200)
         html = self.client.get("/").get_data(as_text=True)
-        self.assertIn("扩展功能", html)
-        self.assertNotIn("AI 助手", html)
+        self.assertIn("AI 助手", html)
+        self.assertNotIn("统一文件库", html)
 
 
 if __name__ == "__main__":

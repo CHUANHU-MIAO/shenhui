@@ -1,15 +1,6 @@
-{% extends "base.html" %}
-{% block title %}操作日志{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><b>操作日志</b>{% endblock %}
-{% block content %}
-<div class="page-head">
-  <div>
-    <h1>操作日志</h1>
-    <div class="sub">全平台操作留痕，按时间倒序 · 仅展示最近 <b>300</b> 条 · 审计口径以数据库为准，不受本页条数限制</div>
-  </div>
-  <div class="act"><a class="btn ghost" href="{{ url_for('settings.settings_page') }}">返回设置</a></div>
-</div>
-
+{% extends "settings_base.html" %}
+{% block page_sub %}全平台操作留痕，按时间倒序 · 仅展示最近 300 条 · 审计口径以数据库为准，不受本页条数限制{% endblock %}
+{% block settings_body %}
 <div class="card flush">
   <div class="tbl-wrap tbl-scroll">
   <table>

@@ -14,7 +14,7 @@ DB_PATH = INSTANCE_DIR / "system.db"
 SUPER_ADMIN = "超级管理员"
 # 权限矩阵只列已落地的模块。后期新增模块（如贡献文件）时在此追加 key、
 # 在 app.py 的 grants 中给默认权限、在对应蓝图加 module_permission 装饰器即可。
-MODULE_KEYS = ["contract", "expiry", "customer", "supplier", "dept", "employee", "seal"]
+MODULE_KEYS = ["contract", "expiry", "customer", "supplier", "dept", "employee"]
 MODULE_LABELS = {
     "contract": "合同管理",
     "expiry": "时效档案",
@@ -22,7 +22,6 @@ MODULE_LABELS = {
     "supplier": "供应商维护",
     "dept": "部门与账号",
     "employee": "员工档案",
-    "seal": "印章登记",
 }
 DEPT_ADMIN = "部门管理员"
 # 只保留实际被校验的动作。
@@ -71,11 +70,11 @@ ALLOWED_EXTENSIONS = {
 # ---------------------------------------------------------------- 交付模块开关
 # 客户只买部分模块时，用环境变量关掉其余模块：导航隐藏、路由 404、权限判定直接无权，
 # 表结构与源码保持完整（数据还在，日后加购只需改一个环境变量）。
-#   SHENHUI_OFF_MODULES=supplier,employee,seal
-#   SHENHUI_OFF_MODULES=employee,seal,file_library,assistant,lab
+#   SHENHUI_OFF_MODULES=supplier,employee
+#   SHENHUI_OFF_MODULES=file_library
 # 可用的 key：
-#   contract expiry customer supplier dept employee seal   ← 权限矩阵里的模块
-#   file_library（统一文件库） assistant（AI 助手） lab（扩展功能整组）← 无权限行，只做入口裁剪
+#   contract expiry customer supplier dept employee   ← 权限矩阵里的模块
+#   file_library（统一文件库） assistant（AI 助手）← 无权限行，只做入口裁剪
 # 也可写进 systemd 的 Environment= 或 start.sh，不建议让客户在界面里自行开关。
 MODULE_OFF_ENV = "SHENHUI_OFF_MODULES"
 

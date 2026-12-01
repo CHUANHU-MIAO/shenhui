@@ -16,8 +16,14 @@ def config():
 
 
 def available():
-    from utils.ai_ocr import is_configured
-    return is_configured()
+    """AI 助手是否就绪：只依赖对话 API。
+
+    助手只调 /chat/completions，不碰 OCR。原实现复用 is_configured()，
+    要求「启用 AI 识别 + 对话 Key + OCR Key」三者齐备，导致只配了对话 API
+    的用户在助手页看到"尚未就绪"。字段抽取/识别链路仍各自用 is_configured()。
+    """
+    from utils.ai_ocr import ai_config
+    return bool(ai_config().get("api_key"))
 
 
 def chat(messages, model=None, timeout=None, meta=None, tools=None):
@@ -27,20 +33,13 @@ def chat(messages, model=None, timeout=None, meta=None, tools=None):
     tools 为 Function Calling 工具描述（可选），传了就带上让模型决定调用。
     返回响应 JSON；调用方负责从 choices 里取内容。
     """
-    from utils.ai_ocr import AiError, _post, ai_config
+    from utils.ai_ocr import AiError, _post, ai_config, build_chat_payload
 
     cfg = ai_config()
     if not cfg.get("api_key"):
-        raise AiError("对话 API 未配置，请让超级管理员在系统设置中填写 Key。")
+        raise AiError("对话 API 未配置，请让超级管理员在「系统设置 → AI 设置」填写 Key。")
     url = f"{cfg['base_url']}/chat/completions"
-    payload = {
-        "model": model or cfg["model"],
-        "messages": messages,
-        "stream": False,
-    }
-    if tools:
-        payload["tools"] = tools
-        payload["tool_choice"] = "auto"
+    payload = build_chat_payload(cfg, messages, tools=tools, model=model or cfg["model"])
     return _post(url, payload, cfg["api_key"], timeout or cfg["timeout"], meta=meta)
 
 

@@ -583,8 +583,8 @@ class Payment(db.Model):
     contract = db.relationship("Contract", backref="payments")
 
 
-# ---------------------------------------------------------------- M3 员工档案 + 印章登记
-# 规划：员工离职后客户/合同/资料全留下；印章谁借、盖什么、何时还全部留痕。
+# ---------------------------------------------------------------- M3 员工档案
+# 规划：员工离职后客户/合同/资料全留下；发放账号按工号与登记部门归属。
 
 class Employee(db.Model):
     """员工档案：含离职交接状态。离职只改状态与交接字段，不删档案、不删其名下业务。"""
@@ -613,42 +613,6 @@ class Employee(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
     dept = db.relationship("Dept")
-
-
-class Seal(db.Model):
-    """印章台账：一枚章一个档案，使用记录全部留痕。"""
-    __tablename__ = "seals"
-    __table_args__ = (
-        db.UniqueConstraint("seal_no", name="uq_seal_no"),
-    )
-    id = db.Column(db.Integer, primary_key=True)
-    seal_no = db.Column(db.String(32), nullable=False, index=True)
-    name = db.Column(db.String(128), nullable=False)
-    seal_type = db.Column(db.String(32))       # 公章 / 合同章 / 财务章 / 法人章
-    custodian = db.Column(db.String(64))       # 保管人
-    status = db.Column(db.String(16), default="在库")
-    remark = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.now)
-
-
-class SealUse(db.Model):
-    """用章登记：谁借的、盖了什么、何时还，不可删除只可作废。"""
-    __tablename__ = "seal_uses"
-    id = db.Column(db.Integer, primary_key=True)
-    seal_id = db.Column(db.Integer, db.ForeignKey("seals.id"), nullable=False)
-    use_no = db.Column(db.String(32), nullable=False, index=True)
-    borrower = db.Column(db.String(64), nullable=False)   # 借用人
-    purpose = db.Column(db.String(255))                    # 用途 / 盖了什么
-    contract_no = db.Column(db.String(32))                 # 关联合同编号（可选）
-    borrow_date = db.Column(db.Date, nullable=False)
-    return_date = db.Column(db.Date)
-    status = db.Column(db.String(16), default="借出")      # 借出 / 已归还 / 已作废
-    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
-    operator_name = db.Column(db.String(64))
-    remark = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.now)
-
-    seal = db.relationship("Seal", backref="uses")
 
 
 # ---------------------------------------------------------------- M4 统一文件库（专属链接分享）

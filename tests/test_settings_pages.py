@@ -1,0 +1,193 @@
+"""系统设置二级页、分区保存、邮件加密方式与 AI 可填参数验证。"""
+import os
+import re
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_settings_test"))
+sys.path.insert(0, str(ROOT / "shenhui_app"))
+
+from app import create_app, init_db  # noqa: E402
+from extensions import db  # noqa: E402
+from jobs import reminder_job  # noqa: E402
+from models import OpLog, User, get_setting, set_setting  # noqa: E402
+from utils import ai_ocr  # noqa: E402
+
+
+class SettingsPagesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app()
+        cls.app.config["WTF_CSRF_ENABLED"] = False
+        with cls.app.app_context():
+            init_db()
+            admin = User.query.filter_by(username="admin").first()
+            admin.must_change_password = False
+            cls.admin_id = admin.id
+            db.session.commit()
+        cls.client = cls.app.test_client()
+        with cls.client.session_transaction() as sess:
+            sess["_user_id"] = str(cls.admin_id)
+            sess["_fresh"] = True
+
+    def test_tabs_render(self):
+        cases = {
+            "/settings": "邮件设置",
+            "/settings/ai": "AI 设置",
+            "/settings/api": "数据接口设置",
+            "/settings/basic": "基础设置",
+            "/settings/logs": "最近操作",
+        }
+        for path, title in cases.items():
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertEqual(resp.status_code, 200, path)
+                html = resp.get_data(as_text=True)
+                self.assertIn(title, html)
+                self.assertIn("settings-tabs", html)
+                self.assertIn("邮件设置", html)
+                self.assertIn("最近操作", html)
+
+    def test_sidebar_subnav_collapses_by_default(self):
+        """只有系统设置带二级导航：默认收起，进入设置页或点击父项才展开。"""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn('data-nav-toggle="settings"', html)
+        match = re.search(r'<div class="subnav"([^>]*)>', html)
+        self.assertIsNotNone(match)
+        self.assertIn("hidden", match.group(1))
+        self.assertIn('aria-expanded="false"', html)
+
+        html = self.client.get("/settings/ai").get_data(as_text=True)
+        match = re.search(r'<div class="subnav"([^>]*)>', html)
+        self.assertIsNotNone(match)
+        self.assertNotIn("hidden", match.group(1))
+        self.assertIn('aria-expanded="true"', html)
+
+    def test_async_ui_asset_loaded(self):
+        """站内跳转由异步层接管，静态资源必须随页面一起交付。"""
+        html = self.client.get("/").get_data(as_text=True)
+        self.assertIn("async-ui.js", html)
+        asset = ROOT / "shenhui_app" / "static" / "js" / "async-ui.js"
+        self.assertTrue(asset.exists())
+        source = asset.read_text(encoding="utf-8")
+        self.assertIn("shNavigate", source)
+        self.assertIn("sh:page", source)
+
+    def test_save_one_section_keeps_others(self):
+        with self.app.app_context():
+            set_setting("ai_model", "keep-me")
+            set_setting("smtp_host", "keep-smtp")
+            db.session.commit()
+        with patch("blueprints.settings._sync_schtasks", return_value="（测试跳过）"):
+            resp = self.client.post("/settings/save", data={
+                "section": "mail", "smtp_host": "smtp.qq.com", "smtp_port": "465",
+                "smtp_security": "ssl", "remind_at": "09:30",
+            }, follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(get_setting("smtp_host"), "smtp.qq.com")
+            self.assertEqual(get_setting("ai_model"), "keep-me")
+            self.assertEqual(get_setting("smtp_use_tls"), "0")
+
+        resp = self.client.post("/settings/save", data={
+            "section": "ai", "ai_model": "deepseek-flash", "ai_temperature": "0.2",
+            "ai_reasoning_effort": "none", "ai_ocr_url": "https://ocr.example.com/v1/tools/ocr",
+        }, follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(get_setting("ai_model"), "deepseek-flash")
+            self.assertEqual(get_setting("smtp_host"), "smtp.qq.com")
+            self.assertEqual(get_setting("ai_temperature"), "0.2")
+
+    def test_invalid_section_rejected(self):
+        resp = self.client.post("/settings/save", data={"section": "__all__", "unit_name": "x"})
+        self.assertEqual(resp.status_code, 400)
+
+    def test_test_mail_uses_smtp(self):
+        result = {"ok": True, "message": "发送成功（ssl / 465）"}
+        with patch.object(reminder_job, "send_mail", return_value=(True, result["message"])) as mock:
+            resp = self.client.post("/settings/test-mail", data={"recipient": "a@example.com"},
+                                    follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        mock.assert_called_once()
+        self.assertEqual(mock.call_args.args[2], "a@example.com")
+        with self.app.app_context():
+            log = OpLog.query.filter_by(action="测试邮件").order_by(OpLog.id.desc()).first()
+            self.assertIn("发送成功", log.detail)
+
+    def test_test_ai_stays_on_ai_tab(self):
+        stub = {
+            "ok": True, "message": "两段都通", "model": "deepseek-flash", "url": "x", "ocr_url": "y",
+            "chat": {"ok": True}, "ocr": {"ok": True},
+        }
+        with patch("utils.ai_ocr.test_connection", return_value=stub):
+            resp = self.client.post("/settings/test-ai", follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("两段都通", resp.get_data(as_text=True))
+        self.assertIn("AI 设置", resp.get_data(as_text=True))
+
+
+class MailSecurityTest(unittest.TestCase):
+    def test_port_and_legacy_compat(self):
+        values = {"smtp_security": "", "smtp_use_tls": "0"}
+        with patch.object(reminder_job, "get_setting", side_effect=lambda k, d=None: values.get(k, d)):
+            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 465), "ssl")
+            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 587), "starttls")
+            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 25), "none")
+            values["smtp_use_tls"] = "1"
+            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 25), "starttls")
+        with patch.object(reminder_job, "get_setting", side_effect=lambda k, d=None: {"smtp_security": "ssl"}.get(k, d)):
+            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 587), "ssl")
+
+    def test_closed_connection_hint(self):
+        hint = reminder_job._mail_error_hint(ConnectionError("Connection unexpectedly closed"), "none", 25)
+        self.assertIn("加密方式与端口不匹配", hint)
+        self.assertIn("465", hint)
+
+
+class AiFillableConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.values = {
+            "ai_enabled": "1", "ai_base_url": "https://api.deepseek.com",
+            "ai_api_key": "K", "ai_model": "deepseek-flash", "ai_timeout": "120",
+            "ai_max_pages": "5", "ai_ocr_purpose": "text_recognition",
+            "ai_ocr_api_key": "OCR", "ai_ocr_url": "https://ocr.example.com/v1/tools/ocr",
+            "ai_ocr_timeout": "240", "ai_temperature": "0.2", "ai_max_tokens": "4096",
+            "ai_reasoning_effort": "none",
+        }
+        self.orig = ai_ocr.get_setting
+        ai_ocr.get_setting = lambda key, default=None: self.values.get(key, default)
+
+    def tearDown(self):
+        ai_ocr.get_setting = self.orig
+
+    def test_all_fields_read(self):
+        cfg = ai_ocr.ai_config()
+        self.assertEqual(cfg["temperature"], 0.2)
+        self.assertEqual(cfg["max_tokens"], 4096)
+        self.assertEqual(cfg["reasoning_effort"], "none")
+        ocr = ai_ocr.ocr_config()
+        self.assertEqual(ocr["url"], "https://ocr.example.com/v1/tools/ocr")
+        self.assertEqual(ocr["timeout"], 240)
+
+    def test_payload_build(self):
+        payload = ai_ocr.build_chat_payload(ai_ocr.ai_config(), [{"role": "user", "content": "hi"}])
+        self.assertEqual(payload["temperature"], 0.2)
+        self.assertEqual(payload["max_tokens"], 4096)
+        self.assertEqual(payload["reasoning_effort"], "none")
+        self.assertEqual(payload["model"], "deepseek-flash")
+
+    def test_blank_optional_fields_not_sent(self):
+        for key in ("ai_temperature", "ai_max_tokens", "ai_reasoning_effort"):
+            self.values[key] = ""
+        payload = ai_ocr.build_chat_payload(ai_ocr.ai_config(), [])
+        self.assertNotIn("temperature", payload)
+        self.assertNotIn("max_tokens", payload)
+        self.assertNotIn("reasoning_effort", payload)
+
+
+if __name__ == "__main__":
+    unittest.main()

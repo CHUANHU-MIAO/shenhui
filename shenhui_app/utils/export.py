@@ -62,7 +62,7 @@ def export_contracts_xlsx(contracts, fields=None, values_map=None):
 
 
 def export_business_report(overview, contracts, receivables, expiries, today_str):
-    """M5 经营报告：一个 Excel 多 sheet（概览/合同/应收账龄/时效），一键导出给领导看。"""
+    """M5 经营报告：一个 Excel 多 sheet（概览/合同/应收账款/时效），一键导出给领导看。"""
     from openpyxl.styles import Font as _Font
 
     wb = Workbook()
@@ -99,8 +99,8 @@ def export_business_report(overview, contracts, receivables, expiries, today_str
     for col, width in zip("ABCDEFGHIJKL", [18, 38, 30, 10, 16, 13, 13, 12, 12, 10, 10, 30]):
         ws.column_dimensions[col].width = width
 
-    # 应收账龄
-    ws = wb.create_sheet("应收账龄")
+    # 应收账款
+    ws = wb.create_sheet("应收账款")
     ws.append(["合同编号", "合同名称", "合同额", "已收款", "应收余额", "账龄天数", "账龄分桶"])
     for r in receivables:
         ws.append([

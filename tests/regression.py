@@ -151,9 +151,13 @@ def main():
     for url, name in [
         ("/contracts/dashboard", "合同看板"),
         ("/admin", "后台首页"),
-        ("/settings", "设置页"),
-        ("/settings/logs", "操作日志"),
-        ("/lab", "实验室入口"),
+        ("/settings", "邮件设置"),
+        ("/settings/ai", "AI 设置"),
+        ("/settings/api", "数据接口设置"),
+        ("/settings/basic", "基础设置"),
+        ("/settings/logs", "最近操作"),
+        ("/employees", "员工档案"),
+        ("/receivables", "应收账款"),
     ]:
         r = c.get(url)
         check(f"{name} 200", r.status_code == 200, f"got {r.status_code}")

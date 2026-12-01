@@ -29,8 +29,8 @@ def _table_names():
     return set(inspect(db.engine).get_table_names())
 
 
-def migrate_columns():
-    """轻量迁移：老库缺列时补列，不重建表、不丢数据。"""
+def ensure_columns():
+    """只补缺列，不做数据回填；启动时自检用。"""
     from sqlalchemy import text
 
     wanted = {
@@ -68,6 +68,26 @@ def migrate_columns():
                 changed = True
     if changed:
         db.session.commit()
+    return changed
+
+
+def ensure_schema():
+    """启动自检：补齐缺表、缺列与视图，不动业务数据。
+
+    一键启动只在库文件不存在时跑 init-db；老库换新版本后会缺新表
+    （如 custom_fields），请求直接 500。这里每次启动做一次幂等自检。
+    """
+    db.create_all()
+    ensure_columns()
+    create_views()
+    db.session.commit()
+
+
+def migrate_columns():
+    """完整轻量迁移：补列 + 历史数据回填 + 权限口径清洗。"""
+    from sqlalchemy import text
+
+    ensure_columns()
 
     # 权限表从"角色维度"迁移到"部门维度"：重建表，旧的角色权限语义作废。
     # 仅 SQLite 老库需要（PG 从空库建起，create_all 直接就是新结构）。
@@ -370,19 +390,29 @@ def init_db():
         "smtp_user": "",
         "smtp_password": "",
         "smtp_use_tls": "0",
+        # 加密方式：starttls（587）/ ssl（465）/ none（25，多数邮箱已禁用）
+        # 留空时按端口推断，兼容老库；QQ / 163 选 ssl + 465
+        "smtp_security": "",
         "mail_mode": "owner",
         "remind_enabled": "1",
         "last_backup_at": "",
         "backup_mirror": "",
-        # AI 识别：OCR 接口（固定 DeepSeek，专用 Key）→ 对话 API（可填任意兼容模型）
+        # AI 识别：OCR 接口（专用 Key）→ 对话 API（可填任意 OpenAI 兼容模型）
         "ai_enabled": "0",
+        # 两项地址都可改；留空时回退到 DeepSeek 官方地址
+        "ai_ocr_url": "https://api.deepseek.com/v1/tools/ocr",
         "ai_ocr_api_key": "",          # OCR 专用 Key（老库留空时回退到 ai_api_key）
-        "ai_base_url": "https://api.deepseek.com/v1",  # 对话 API 地址
+        "ai_base_url": "https://api.deepseek.com",  # 官方 OpenAI 格式 Base URL
         "ai_api_key": "",              # 对话 API Key
-        "ai_model": "deepseek-chat",   # 对话模型名
+        "ai_model": "deepseek-flash",  # 官方当前模型名
         "ai_timeout": "120",
         "ai_max_pages": "5",
         "ai_ocr_purpose": "text_recognition",
+        "ai_ocr_timeout": "200",       # 官方总时长上限 180 秒，留余量
+        # 以下留空 = 不传该参数，用接口默认值（第三方模型更兼容）
+        "ai_temperature": "0",         # 字段抽取建议 0，对话建议 0.6
+        "ai_max_tokens": "",           # 官方默认 8K（思考模式 64K）
+        "ai_reasoning_effort": "",     # DeepSeek：none / low / high / max
     }
     for key, value in defaults.items():
         if db.session.get(Setting, key) is None:

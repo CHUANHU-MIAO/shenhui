@@ -199,7 +199,8 @@
       window.shOpen(row.url + "?embed=1", row.drawer);
       return;
     }
-    window.location.href = row.url;
+    if (typeof window.shNavigate === "function") window.shNavigate(row.url);
+    else window.location.href = row.url;
   }
 
   /* ---------------------------------------------------------- 绑定 */

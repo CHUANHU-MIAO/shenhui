@@ -15,7 +15,7 @@
   <h2>AI 助手尚未就绪</h2>
   <p class="muted">需要先在系统设置中配置「对话 API」（Base URL / Key / 模型）。</p>
   {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
-  <a class="btn" href="{{ url_for('settings.settings_page') }}">去系统设置配置</a>
+  <a class="btn" href="{{ url_for('settings.ai_settings') }}">去系统设置配置</a>
   {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
 </div>
 {% else %}

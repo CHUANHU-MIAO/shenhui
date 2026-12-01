@@ -140,23 +140,6 @@ CREATE TABLE roles (
 	UNIQUE (name)
 );
 
--- table: seals
-CREATE TABLE seals (
-	id INTEGER NOT NULL, 
-	seal_no VARCHAR(32) NOT NULL, 
-	name VARCHAR(128) NOT NULL, 
-	seal_type VARCHAR(32), 
-	custodian VARCHAR(64), 
-	status VARCHAR(16), 
-	remark TEXT, 
-	created_at DATETIME, 
-	PRIMARY KEY (id), 
-	CONSTRAINT uq_seal_no UNIQUE (seal_no)
-);
-
--- index: ix_seals_seal_no
-CREATE INDEX ix_seals_seal_no ON seals (seal_no);
-
 -- table: settings
 CREATE TABLE settings (
 	"key" VARCHAR(64) NOT NULL, 
@@ -344,29 +327,6 @@ CREATE TABLE ledger_entries (
 CREATE INDEX ix_ledger_entries_biz_type ON ledger_entries (biz_type);
 -- index: ix_ledger_entries_entry_no
 CREATE UNIQUE INDEX ix_ledger_entries_entry_no ON ledger_entries (entry_no);
-
--- table: seal_uses
-CREATE TABLE seal_uses (
-	id INTEGER NOT NULL, 
-	seal_id INTEGER NOT NULL, 
-	use_no VARCHAR(32) NOT NULL, 
-	borrower VARCHAR(64) NOT NULL, 
-	purpose VARCHAR(255), 
-	contract_no VARCHAR(32), 
-	borrow_date DATE NOT NULL, 
-	return_date DATE, 
-	status VARCHAR(16), 
-	operator_id INTEGER, 
-	operator_name VARCHAR(64), 
-	remark TEXT, 
-	created_at DATETIME, 
-	PRIMARY KEY (id), 
-	FOREIGN KEY(seal_id) REFERENCES seals (id), 
-	FOREIGN KEY(operator_id) REFERENCES users (id)
-);
-
--- index: ix_seal_uses_use_no
-CREATE INDEX ix_seal_uses_use_no ON seal_uses (use_no);
 
 -- table: suppliers
 CREATE TABLE suppliers (

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}OCR 识别发票{% endblock %}
-{% block crumb %}应收账龄 / <a href="{{ url_for('receivables.aging_report') }}" style="color:var(--ink-4)">账龄看板</a> / <b>OCR 识别发票</b>{% endblock %}
+{% block crumb %}应收账款 / <a href="{{ url_for('receivables.aging_report') }}" style="color:var(--ink-4)">账龄看板</a> / <b>OCR 识别发票</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -16,7 +16,7 @@
   <h2>OCR 识别尚未就绪</h2>
   <p class="muted">需要启用 AI 识别，并分别配置对话 API Key 与 OCR 专用 Key。</p>
   {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
-  <a class="btn" href="{{ url_for('settings.settings_page') }}">去系统设置配置</a>
+  <a class="btn" href="{{ url_for('settings.ai_settings') }}">去系统设置配置</a>
   {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
 </div>
 {% else %}
@@ -53,7 +53,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="card">
       <h2>识别结果（请人工核对）</h2>
-      <p class="muted small">开票 ≠ 收款：识别只解决开票，应收账龄还需登记收款。AI 只给建议，不自动写库。</p>
+      <p class="muted small">开票 ≠ 收款：识别只解决开票，应收账款还需登记收款。AI 只给建议，不自动写库。</p>
       <div class="form-grid cols-2">
         <div class="field"><label>发票号码 *</label><input name="invoice_no" id="fNo" required></div>
         <div class="field"><label>发票抬头</label><input name="title" id="fTitle"></div>

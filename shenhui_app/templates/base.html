@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261201e') }}">
-  <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261201d') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261201f') }}">
+  <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261201e') }}" defer></script>
   <script>
     /* 折叠状态在首帧前就贴到 <html>，避免侧栏先展开再收起的闪动 */
     try {
@@ -56,60 +56,34 @@
       {% if current_user.has_permission('supplier', 'view') %}
       <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg></span>
-        <span class="tx">供应商维护</span><i class="ndot" title="新增"></i>
+        <span class="tx">供应商维护</span>
       </a>
       {% endif %}
       {% if current_user.has_permission('employee', 'view') %}
       <a href="{{ url_for('employees.list_employees') }}" class="{{ 'active' if request.path.startswith('/employees') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 11l2 2 3-4"/></svg></span>
-        <span class="tx">员工档案</span><i class="ndot" title="新增"></i>
-      </a>
-      {% endif %}
-      {% if current_user.has_permission('seal', 'view') %}
-      <a href="{{ url_for('seals.list_seals') }}" class="{{ 'active' if request.path.startswith('/seals') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M20.5 12h-2"/></svg></span>
-        <span class="tx">印章登记</span><i class="ndot" title="新增"></i>
+        <span class="tx">员工档案</span>
       </a>
       {% endif %}
       {% if current_user.has_permission('contract', 'view') %}
       <a href="{{ url_for('receivables.aging_report') }}" class="{{ 'active' if request.path.startswith('/receivables') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l3.5-4 3 2.5L18 7"/><circle cx="18" cy="7" r="1.2"/></svg></span>
-        <span class="tx">应收账龄</span><i class="ndot" title="新增"></i>
+        <span class="tx">应收账款</span>
       </a>
       {% endif %}
 
       {% if current_user.has_permission('contract', 'view') and module_enabled('file_library') %}
       <a href="{{ url_for('file_library.library') }}" class="{{ 'active' if request.path.startswith('/files') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 11h18"/></svg></span>
-        <span class="tx">统一文件库</span><i class="ndot" title="新增"></i>
+        <span class="tx">统一文件库</span>
       </a>
       {% endif %}
 
       {% if module_enabled('assistant') %}
       <a href="{{ url_for('assistant.chat_page') }}" class="{{ 'active' if request.path.startswith('/assistant') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a4 4 0 00-4 4v2H6a2 2 0 00-2 2v6a2 2 0 002 2h2v2h8v-2h2a2 2 0 002-2v-6a2 2 0 00-2-2h-2V7a4 4 0 00-4-4z"/><path d="M9 13h.01M15 13h.01M10 17h4"/></svg></span>
-        <span class="tx">AI 助手</span><i class="ndot" title="自然语言查询"></i>
+        <span class="tx">AI 助手</span>
       </a>
-      {% endif %}
-
-      {% if module_enabled('lab') %}
-      <div class="group">扩展功能 <span class="gnew">NEW</span></div>
-      {% for f in LAB_FEATURES %}
-      <a href="{{ url_for('lab.feature', key=f.key) }}" class="{{ 'active' if request.path.startswith('/lab/' ~ f.key) }}">
-        <span class="ni">
-        {% if f.key == 'quote' %}
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="3" width="14" height="18" rx="2"/><rect x="8" y="6" width="8" height="3.5" rx="1"/><path d="M8.5 13h.01M12 13h.01M15.5 13h.01M8.5 17h.01M12 17h.01M15.5 17h.01"/></svg>
-        {% elif f.key == 'knowledge' %}
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5c3-1.6 6-1.2 8 .6 2-1.8 5-2.2 8-.6v13c-3-1.6-6-1.2-8 .6-2-1.8-5-2.2-8-.6z"/><path d="M12 6.1v13"/><path d="M18 2.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6z"/></svg>
-        {% elif f.key == 'qc' %}
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M10 14.5l1.8 1.8 3.4-3.6"/><path d="M9 19h6"/></svg>
-        {% else %}
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 2 5-6"/><circle cx="19" cy="7" r="1.2"/></svg>
-        {% endif %}
-        </span>
-        <span class="tx">{{ f.name }}</span><i class="ndot" title="建设中"></i>
-      </a>
-      {% endfor %}
       {% endif %}
 
       <div class="group">账户</div>
@@ -126,10 +100,18 @@
       </a>
       {% endif %}
       {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
-      <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path.startswith('/settings') }}">
+      <button type="button" class="nav-toggle" data-nav-toggle="settings" aria-expanded="{{ 'true' if request.path.startswith('/settings') else 'false' }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg></span>
         <span class="tx">系统设置</span>
-      </a>
+        <span class="caret" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
+      </button>
+      <div class="subnav" {{ '' if request.path.startswith('/settings') else 'hidden' }}>
+        <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path in ('/settings','/settings/mail') }}"><span class="tx">邮件设置</span></a>
+        <a href="{{ url_for('settings.ai_settings') }}" class="{{ 'active' if request.path.startswith('/settings/ai') }}"><span class="tx">AI 设置</span></a>
+        <a href="{{ url_for('settings.api_settings') }}" class="{{ 'active' if request.path.startswith('/settings/api') }}"><span class="tx">数据接口设置</span></a>
+        <a href="{{ url_for('settings.basic_settings') }}" class="{{ 'active' if request.path.startswith('/settings/basic') }}"><span class="tx">基础设置</span></a>
+        <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">最近操作</span></a>
+      </div>
       {% endif %}
     </nav>
     <div class="side-foot">
@@ -234,7 +216,9 @@ function shClose() {
 window.addEventListener('message', function (e) {
   if (e.data && e.data.sh === 'done') {
     shClose();
-    if (e.data.url) { window.location.href = e.data.url; }
+    if (typeof window.shNavigate === 'function') window.shNavigate(e.data.url || location.href);
+    else if (e.data.url) window.location.href = e.data.url;
+    else location.reload();
   }
 });
 </script>
@@ -268,16 +252,30 @@ document.addEventListener('change', function (e) {
 <script>
 (function () {
   var btn = document.getElementById('foldBtn');
+  /* 二级导航默认收起，点父项才展开；当前就在设置页时由模板保持展开 */
+  document.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest && e.target.closest('[data-nav-toggle]');
+    if (!t) return;
+    e.preventDefault();
+    var sub = t.nextElementSibling;
+    if (!sub || !sub.classList.contains('subnav')) return;
+    var open = sub.hasAttribute('hidden');
+    if (open) sub.removeAttribute('hidden'); else sub.setAttribute('hidden', '');
+    t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
   if (!btn) return;
-  var links = document.querySelectorAll('.sidebar nav a');
-  /* 折叠后只剩图标，靠原生 title 补回名称；展开时去掉，避免多余浮层 */
+  /* 折叠后只剩图标，靠原生 title 补回名称；展开时去掉，避免多余浮层。
+     每次实时查询，异步换页后新插入的入口也能补上 title。 */
   function labelLinks(fold) {
-    Array.prototype.forEach.call(links, function (a) {
-      var tx = a.querySelector('.tx');
-      if (!tx) return;
-      if (fold) a.title = tx.textContent.trim();
-      else a.removeAttribute('title');
-    });
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.sidebar nav a, .sidebar nav .nav-toggle'),
+      function (a) {
+        var tx = a.querySelector('.tx');
+        if (!tx) return;
+        if (fold) a.title = tx.textContent.trim();
+        else a.removeAttribute('title');
+      }
+    );
   }
   function apply(fold) {
     document.documentElement.classList.toggle('fold', fold);
@@ -296,6 +294,9 @@ document.addEventListener('change', function (e) {
   });
 })();
 </script>
-<script src="/static/js/command-palette.js?v=20261201a" defer></script>
+{# 异步交互层：站内链接与表单走 fetch + 局部替换，避免整页白屏刷新。
+   必须在命令面板之前加载（面板的跳转调用它暴露的 shNavigate）。 #}
+<script src="/static/js/async-ui.js?v=20261201a" defer></script>
+<script src="/static/js/command-palette.js?v=20261201b" defer></script>
 </body>
 </html>

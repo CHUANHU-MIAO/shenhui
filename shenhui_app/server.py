@@ -70,7 +70,7 @@ def print_banner(port, engine):
 def main():
     sys.path.insert(0, os.path.dirname(__file__))
     from app import create_app
-    from cli.db_init import init_db
+    from cli.db_init import ensure_schema, init_db
 
     application = create_app()
 
@@ -79,6 +79,10 @@ def main():
             init_db()
         print("数据库初始化完成")
         return
+
+    # 老库升级：补缺表/缺列/视图后再接请求，避免出现 no such table 的 500。
+    with application.app_context():
+        ensure_schema()
 
     host = os.environ.get("SHENHUI_HOST", "0.0.0.0")
     port = int(os.environ.get("SHENHUI_PORT", "8000"))

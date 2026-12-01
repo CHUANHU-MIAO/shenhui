@@ -4,7 +4,7 @@ from flask_login import current_user, login_required
 
 from decorators import module_permission
 from extensions import db
-from models import Employee, Dept
+from models import Employee, Dept, User
 from domain import people_ops as rules
 from services import people_ops_service as svc
 
@@ -22,6 +22,7 @@ def list_employees():
     return render_template(
         "employee_list.html",
         employees=svc.list_employees(request.args.get("status", "").strip()),
+        issued={u.username for u in User.query.all()},
         checklist=rules.HANDOVER_CHECKLIST,
     )
 
@@ -69,6 +70,21 @@ def edit_employee(eid):
         flash(e.message, "error")
         return redirect(url_for("employees.edit_employee", eid=eid))
     flash("已保存", "success")
+    return redirect(url_for("employees.list_employees"))
+
+
+@bp.route("/employees/<int:eid>/issue-account", methods=["POST"])
+@login_required
+@module_permission("employee", "edit")
+def issue_account(eid):
+    """从员工档案直接发放账号，工号即登录名，部门沿用档案登记值。"""
+    emp = db.session.get(Employee, eid) or abort(404)
+    try:
+        user = svc.issue_account(emp, _actor())
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+    else:
+        flash(f"账号 {user.username} 已发放：初始密码 123456，首次登录需修改密码", "success")
     return redirect(url_for("employees.list_employees"))
 
 

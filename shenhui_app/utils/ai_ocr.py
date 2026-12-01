@@ -29,10 +29,12 @@ from utils import money
 
 from models import get_setting
 
-# DeepSeek OCR 接口（固定地址，官方文档：https://api-docs.deepseek.com/zh-cn/api/ocr）
+# DeepSeek 官方默认地址（可在设置页改；官方文档：
+# https://api-docs.deepseek.com/zh-cn/api/ocr 、
+# https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/）
 OCR_URL = "https://api.deepseek.com/v1/tools/ocr"
-DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
-DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_BASE_URL = "https://api.deepseek.com"   # 官方 OpenAI 格式 Base URL
+DEFAULT_MODEL = "deepseek-flash"                # 官方当前模型名
 
 # OCR 接口能吃的格式（官方：PDF / Word / PowerPoint / 常见图片）
 OCR_EXTS = {
@@ -184,15 +186,41 @@ def _int_setting(key, default, low, high):
     return max(low, min(high, value))
 
 
+def _float_or_none(key):
+    try:
+        text = (get_setting(key, "") or "").strip()
+        return None if not text else float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _int_or_none(key):
+    try:
+        text = (get_setting(key, "") or "").strip()
+        return None if not text else int(text)
+    except (TypeError, ValueError):
+        return None
+
+
 def ai_config():
     """读取并归一化 AI 配置（对话模型 + 通用参数），地址与模型都给默认值。
 
     保留该函数名供 ai_gateway 等既有调用方使用；OCR 专用 Key 单独从
     ocr_config() 取，避免把对话 Key 误当成 OCR Key。
+    温度 / 最大输出 / 思考强度留空时不放进请求，兼容第三方模型。
     """
     purpose = (get_setting("ai_ocr_purpose", "") or "").strip()
     if purpose not in ("text_recognition", "rich_layout_recognition"):
         purpose = "text_recognition"
+    temperature = _float_or_none("ai_temperature")
+    if temperature is not None and not 0 <= temperature <= 2:
+        temperature = None
+    max_tokens = _int_or_none("ai_max_tokens")
+    if max_tokens is not None and not 1 <= max_tokens <= 393216:
+        max_tokens = None
+    effort = (get_setting("ai_reasoning_effort", "") or "").strip()
+    if effort not in ("none", "low", "high", "max"):
+        effort = ""
     return {
         "enabled": (get_setting("ai_enabled", "0") or "0") == "1",
         "base_url": normalize_base_url(get_setting("ai_base_url", "")) or DEFAULT_BASE_URL,
@@ -200,25 +228,50 @@ def ai_config():
         "model": (get_setting("ai_model", "") or "").strip() or DEFAULT_MODEL,
         "timeout": _int_setting("ai_timeout", 120, 30, 300),
         "max_pages": _int_setting("ai_max_pages", 5, 1, 20),
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "reasoning_effort": effort,
         "purpose": purpose,
         "ocr_url": OCR_URL,
     }
 
 
 def ocr_config():
-    """OCR 接口配置：地址固定，Key 独立。
+    """OCR 接口配置：地址可改，Key 独立。
 
-    老库没有 ai_ocr_api_key 时回退到 ai_api_key，升级后不丢配置。
+    老库没有 ai_ocr_api_key 时回退到 ai_api_key，升级后不丢配置；
+    没有 ai_ocr_url 时回退到 DeepSeek 官方地址。
     """
     cfg = ai_config()
     ocr_key = (get_setting("ai_ocr_api_key", "") or "").strip()
+    url = (get_setting("ai_ocr_url", "") or "").strip().rstrip("/") or OCR_URL
     return {
         "enabled": cfg["enabled"],
         "api_key": ocr_key or cfg["api_key"],
         "key_source": "ocr" if ocr_key else "legacy",
         "purpose": cfg["purpose"],
-        "url": OCR_URL,
+        "url": url,
+        "timeout": _int_setting("ai_ocr_timeout", 200, 30, 300),
     }
+
+
+def build_chat_payload(cfg, messages, tools=None, **overrides):
+    """按设置页参数组装 chat/completions 请求体；调用方可覆盖单项参数。"""
+    payload = {
+        "model": cfg["model"],
+        "messages": messages,
+        "stream": False,
+    }
+    for key in ("temperature", "max_tokens"):
+        if cfg.get(key) is not None:
+            payload[key] = cfg[key]
+    if cfg.get("reasoning_effort"):
+        payload["reasoning_effort"] = cfg["reasoning_effort"]
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    payload.update(overrides)
+    return payload
 
 
 def is_configured():
@@ -286,13 +339,13 @@ def _json_body(resp):
         )
 
 
-def _ocr_post(content, filename, api_key, purpose, timeout, meta=None):
-    """调用 DeepSeek OCR。返回 (解析后的 JSON, 原始响应文本)。"""
+def _ocr_post(content, filename, api_key, purpose, timeout, meta=None, url=None):
+    """调用 OCR 接口（默认 DeepSeek）。返回 (解析后的 JSON, 原始响应文本)。"""
     ext = Path(filename or "").suffix.lstrip(".").lower()
     mime = MIME_TYPES.get(ext, "application/octet-stream")
     boundary, body = _multipart([("purpose", purpose)], "file", filename, content, mime)
     req = urllib.request.Request(
-        OCR_URL, data=body, method="POST",
+        url or OCR_URL, data=body, method="POST",
         headers={
             "Content-Type": f"multipart/form-data; boundary={boundary}",
             "Authorization": f"Bearer {api_key}",
@@ -332,7 +385,7 @@ def _ocr_http_message(code, detail):
     """把 OCR 接口的状态码翻成经办人看得懂的话（对照官方错误表）。"""
     mapping = {
         400: "OCR 请求不合法（400）：文件无法解析、格式不支持，或 purpose 取值有误。请换一份文件重试。",
-        401: "OCR 鉴权失败（401）：API Key 不正确或已失效，请在「系统设置」重新填写。",
+        401: "OCR 鉴权失败（401）：API Key 不正确或已失效，请在「系统设置 → AI 设置」重新填写。",
         402: "账户余额不足（402）：请充值后重试。",
         403: "OCR 无权限访问（403）：请确认该 Key 已开通 OCR 接口权限。",
         408: "上传过慢（408）：网络中断或上传超过 120 秒，请检查网络后重试。",
@@ -392,8 +445,8 @@ def _post_once(url, payload, api_key, timeout):
             model = (payload.get("model") if isinstance(payload, dict) else "") or ""
             raise AiError(
                 f"模型接口地址或模型名不正确（404）。当前模型名：{model or '未填'}。"
-                "DeepSeek 官方可用的是 deepseek-chat / deepseek-reasoner，"
-                "Base URL 应为 https://api.deepseek.com/v1。",
+                "DeepSeek 官方当前模型名是 deepseek-flash / deepseek-v4-pro，"
+                "OpenAI 格式 Base URL 应为 https://api.deepseek.com。",
                 exc.code, detail,
             )
         if exc.code == 402:
@@ -529,29 +582,27 @@ def test_connection():
         "message": "",
         "url": chat_url,
         "model": cfg["model"],
-        "ocr_url": OCR_URL,
+        "ocr_url": ocr["url"],
         "chat": {"ok": False, "url": chat_url, "model": cfg["model"], "key": "已填" if cfg["api_key"] else "未填",
                  "elapsed": 0, "reply": "", "finish": "", "message": "", "raw": ""},
-        "ocr": {"ok": False, "url": OCR_URL, "key": "专用 Key" if ocr["key_source"] == "ocr" else "兼容旧配置",
+        "ocr": {"ok": False, "url": ocr["url"], "key": "专用 Key" if ocr["key_source"] == "ocr" else "兼容旧配置",
                 "elapsed": 0, "status": "", "pages": 0, "text": "", "message": "", "raw": ""},
     }
     if not cfg["enabled"]:
         result["message"] = "AI 识别处于停用状态，请先把「启用 AI 识别」改成启用并保存。"
         return result
     if not cfg["api_key"] and not ocr["api_key"]:
-        result["message"] = "两段都没填 Key：请在「对话 API」和「OCR 接口」分别填写并保存后再测试。"
+        result["message"] = "两段都没填 Key：请在「系统设置 → AI 设置」分别填写并保存后再测试。"
         return result
 
     # ① 对话模型
-    payload = {
-        "model": cfg["model"],
-        "messages": [{"role": "user", "content": "请回复四个字：接口可用"}],
-        "max_tokens": 64,
-    }
+    payload = build_chat_payload(
+        cfg, [{"role": "user", "content": "请回复四个字：接口可用"}], max_tokens=64,
+    )
     meta = {}
     try:
         if not cfg["api_key"]:
-            raise AiError("对话 API Key 未填：请在「系统设置 → 对话 API」填写 Key 并保存。")
+            raise AiError("对话 API Key 未填：请在「系统设置 → AI 设置」填写 Key 并保存。")
         data = _post(chat_url, payload, cfg["api_key"], min(cfg["timeout"], 60), meta)
         text, choice = extract_text(data)
         result["chat"].update(
@@ -570,10 +621,10 @@ def test_connection():
     ocr_meta = {}
     try:
         if not ocr["api_key"]:
-            raise AiError("OCR 专用 Key 未填：请在「系统设置 → OCR 接口」填写 DeepSeek 平台的 Key。")
+            raise AiError("OCR 专用 Key 未填：请在「系统设置 → AI 设置」填写 OCR 专用 Key。")
         data, raw = _ocr_post(
             probe_png(), "probe.png", ocr["api_key"], "text_recognition",
-            max(cfg["timeout"], 60), ocr_meta,
+            ocr["timeout"], ocr_meta, url=ocr["url"],
         )
         pages = data.get("pages") or []
         text = re.sub(r"\s+", " ", clean_ocr_text("\n".join(str(p.get("text") or "") for p in pages))).strip()
@@ -735,7 +786,7 @@ def ocr_file(path, filename=None):
     """对单个附件调 OCR，返回 (逐页文本列表, 元信息)。只用 OCR 专用 Key。"""
     cfg = ocr_config()
     if not cfg["api_key"]:
-        raise AiError("还没填写 OCR 专用 API Key，请让超级管理员在「系统设置 → OCR 接口」里填写。")
+        raise AiError("还没填写 OCR 专用 API Key，请让超级管理员在「系统设置 → AI 设置」里填写。")
 
     name = filename or Path(path).name
     ext = Path(name).suffix.lstrip(".").lower()
@@ -751,7 +802,9 @@ def ocr_file(path, filename=None):
         raise AiError(f"文件 {len(content) / 1024 / 1024:.1f}MB 超过 OCR 接口上限 100MB，请压缩或拆分。")
 
     meta = {}
-    data, raw = _ocr_post(content, name, cfg["api_key"], cfg["purpose"], OCR_TIMEOUT, meta)
+    data, raw = _ocr_post(
+        content, name, cfg["api_key"], cfg["purpose"], cfg["timeout"], meta, url=cfg["url"],
+    )
     meta["key_source"] = cfg["key_source"]
     pages = data.get("pages") or []
     if not pages:
@@ -776,9 +829,9 @@ def recognize_contract(path, extra_hint="", filename=None, on_stage=None):
     if not cfg["enabled"]:
         raise AiError("AI 识别未启用，请让超级管理员在「系统设置」中开启。")
     if not cfg["api_key"]:
-        raise AiError("对话 API 未配置：请在「系统设置 → 对话 API」填写 Key 并保存。")
+        raise AiError("对话 API 未配置：请在「系统设置 → AI 设置」填写 Key 并保存。")
     if not ocr["api_key"]:
-        raise AiError("OCR 接口未配置：请在「系统设置 → OCR 接口」填写专用 Key 并保存。")
+        raise AiError("OCR 接口未配置：请在「系统设置 → AI 设置」填写专用 Key 并保存。")
 
     def stage(name, message, **meta):
         if on_stage is not None:
@@ -805,11 +858,7 @@ def recognize_contract(path, extra_hint="", filename=None, on_stage=None):
     if extra_hint:
         prompt += f"\n额外提示：{extra_hint}"
 
-    payload = {
-        "model": cfg["model"],
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0,
-    }
+    payload = build_chat_payload(cfg, [{"role": "user", "content": prompt}])
     chat_meta = {}
     data = _post(f"{cfg['base_url']}/chat/completions", payload, cfg["api_key"], cfg["timeout"], chat_meta)
 
@@ -817,7 +866,7 @@ def recognize_contract(path, extra_hint="", filename=None, on_stage=None):
     if not text:
         raise AiError(
             "模型没有返回识别内容（finish_reason="
-            f"{choice.get('finish_reason') or '空'}）。请检查模型名是否为 deepseek-chat，或稍后重试。"
+            f"{choice.get('finish_reason') or '空'}）。请检查模型名（当前 {cfg['model']}），或稍后重试。"
         )
 
     result = _extract_json(text)

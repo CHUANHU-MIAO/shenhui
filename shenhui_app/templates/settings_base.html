@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 系统设置{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><span>系统设置</span><i>/</i><b>{{ title }}</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>{{ title }}</h1>
+    <div class="sub">{% block page_sub %}改动点右上角保存生效{% endblock %}</div>
+  </div>
+  <div class="act">{% block page_act %}{% endblock %}</div>
+</div>
+
+<nav class="settings-tabs" aria-label="系统设置二级导航">
+  <a class="stab {{ 'active' if active_tab == 'mail' }}" href="{{ url_for('settings.settings_page') }}">邮件设置</a>
+  <a class="stab {{ 'active' if active_tab == 'ai' }}" href="{{ url_for('settings.ai_settings') }}">AI 设置</a>
+  <a class="stab {{ 'active' if active_tab == 'api' }}" href="{{ url_for('settings.api_settings') }}">数据接口设置</a>
+  <a class="stab {{ 'active' if active_tab == 'basic' }}" href="{{ url_for('settings.basic_settings') }}">基础设置</a>
+  <a class="stab {{ 'active' if active_tab == 'logs' }}" href="{{ url_for('settings.op_logs') }}">最近操作</a>
+</nav>
+
+{% block settings_body %}{% endblock %}
+{% endblock %}

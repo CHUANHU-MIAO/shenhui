@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}应收账龄{% endblock %}
-{% block crumb %}<span>合同管理</span><i>/</i><b>应收账龄</b>{% endblock %}
+{% block title %}应收账款{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><b>应收账款</b>{% endblock %}
 {% block content %}
 
 {# 分桶 → 色调：越久越重，未逾期用中性，无到期日单独灰 #}
@@ -9,7 +9,7 @@
 
 <div class="page-head">
   <div>
-    <h1>应收账龄</h1>
+    <h1>应收账款</h1>
     <div class="sub">应收余额 = 合同额 − 有效收款，从明细实时计算，不存冗余字段 · 开票与收款分别登记，互不替代 · 未收合计 <b class="money-inline" style="color:var(--gold)">¥ {{ '{:,.2f}'.format(total_balance) }}</b></div>
   </div>
   <div class="act">
