@@ -3,7 +3,17 @@
 {% block title %}{{ '编辑合同' if contract else '登记合同' }}{% endblock %}
 {% block crumb %}合同管理 / {{ '编辑' if contract else '登记' }}{% endblock %}
 {% block content %}
-<h1 class="mb16">{{ '编辑合同' if contract else '登记合同' }}</h1>
+
+<div class="page-head">
+  <div>
+    <h1>{{ '编辑合同' if contract else '登记合同' }}</h1>
+    <div class="sub">带 <span class="req">*</span> 为必填。客户 / 供应商档案可以留空，系统按「对方单位」自动建档，缺的字段进首页待办。</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('contracts.list_contracts') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
+  </div>
+</div>
+
 {% if duplicates %}
 <div class="card" style="border-color:var(--warn)">
   <h2 style="color:var(--warn)">检测到疑似重复合同</h2>
@@ -13,56 +23,86 @@
   </tbody></table>
 </div>
 {% endif %}
-<form method="post" class="card" enctype="multipart/form-data">
+
+<form method="post" class="card form-sec" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
-  <div class="form-grid cols-3">
-    <div class="field"><label>合同编号</label><input name="contract_no" value="{{ get('contract_no', default_no) }}"></div>
-    <div class="field"><label>合同名称 *</label><input name="name" value="{{ get('name') }}" required></div>
-    <div class="field"><label>合同类型</label><select name="type" id="cType"><option value="">请选择</option>
-      {% set opts = dict_options('contract_type') %}
-      {% for v, l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
-      {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
-    </select></div>
-    <div class="field" id="fCustomer"><label>客户档案 <span class="muted small">可选，不选则按对方单位自动建档</span></label>
-      <select name="customer_id" id="cCustomer" data-searchable data-ss-placeholder="筛选客户">
-        <option value="">— 不选，按下方对方单位自动建档 —</option>
-        {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if get('customer_id')|string==c.id|string }}>{{ c.name }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="field" id="fSupplier"><label>供应商档案 <span class="muted small">可选，不选则按对方单位自动建档</span></label>
-      <select name="supplier_id" id="cSupplier" data-searchable data-ss-placeholder="筛选供应商">
-        <option value="">— 不选，按下方对方单位自动建档 —</option>
-        {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if get('supplier_id')|string==s.id|string }}>{{ s.name }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="field"><label>对方单位 <span class="muted small">合同上的签约主体写法；没选档案时按此名称建档</span></label><input name="counterparty" id="cCounterparty" value="{{ get('counterparty') }}">
-      <div class="muted small" id="cPartyHint" style="margin-top:4px;display:none"></div></div>
-    <div class="field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="{{ get('amount', 0) }}"></div>
-    <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ get('sign_date') or '' }}"></div>
-    <div class="field"><label>起始日</label><input type="date" name="start_date" value="{{ get('start_date') or '' }}"></div>
-    <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ get('end_date') or '' }}"></div>
-    <div class="field"><label>状态</label><select name="status">
-      {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}<option value="{{ v }}" {{ 'selected' if get('status','pending')==v }}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
-    <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
-      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
-    <div class="field full"><label>备注</label><textarea name="remark">{{ get('remark') }}</textarea></div>
-    {% if duplicates %}
-    <div class="field full"><label><input type="checkbox" name="force" value="1"> 已核对，确认仍然保存（忽略重复警告）</label></div>
-    {% endif %}
-    <div class="field full">
-      <label>{{ '追加合同附件' if contract else '合同扫描件 / 附件' }}</label>
-      {% call file_upload('files', 'contractFiles', multiple=True,
-            accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.rar',
-            empty='未选择文件（可多选）',
-            hint='支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}
-      {% endcall %}
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">1</span>基本信息<span class="hint">编号留空时保存自动生成</span></div>
+    <div class="form-grid cols-3">
+      <div class="field"><label>合同编号</label><input name="contract_no" value="{{ get('contract_no', default_no) }}"></div>
+      <div class="field"><label>合同名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" required></div>
+      <div class="field"><label>合同类型</label><select name="type" id="cType"><option value="">请选择</option>
+        {% set opts = dict_options('contract_type') %}
+        {% for v, l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
+        {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
+      </select></div>
     </div>
   </div>
-  <div class="form-actions">
-    <button class="btn" type="submit">保存</button>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">2</span>签约主体<span class="hint">销售合同关联客户，采购合同关联供应商</span></div>
+    <div class="form-grid cols-3">
+      <div class="field" id="fCustomer"><label>客户档案 <span class="muted small">可不选</span></label>
+        <select name="customer_id" id="cCustomer" data-searchable data-ss-placeholder="筛选客户">
+          <option value="">— 不选，按下方对方单位自动建档 —</option>
+          {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if get('customer_id')|string==c.id|string }}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field" id="fSupplier"><label>供应商档案 <span class="muted small">可不选</span></label>
+        <select name="supplier_id" id="cSupplier" data-searchable data-ss-placeholder="筛选供应商">
+          <option value="">— 不选，按下方对方单位自动建档 —</option>
+          {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if get('supplier_id')|string==s.id|string }}>{{ s.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label>对方单位 <span class="muted small">合同上的签约写法</span></label><input name="counterparty" id="cCounterparty" value="{{ get('counterparty') }}">
+        <div class="muted small" id="cPartyHint" style="margin-top:4px;display:none"></div></div>
+      <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
+      <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
+        {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label>状态</label><select name="status">
+        {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}<option value="{{ v }}" {{ 'selected' if get('status','pending')==v }}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="note">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3l1.9 4.6 4.6 1.9-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M18 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>
+      <span>不选档案时，保存会按「对方单位」自动建一条客户或供应商档案，已有同名档案则直接关联；档案缺的字段自动进首页待办，不会阻塞登记。</span>
+    </div>
+  </div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">3</span>金额与期限<span class="hint">到期日提前 30 天进入提醒窗口</span></div>
+    <div class="form-grid cols-4">
+      <div class="field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="{{ get('amount', 0) }}" class="num"></div>
+      <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ get('sign_date') or '' }}"></div>
+      <div class="field"><label>起始日</label><input type="date" name="start_date" value="{{ get('start_date') or '' }}"></div>
+      <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ get('end_date') or '' }}"></div>
+    </div>
+  </div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">4</span>附件与备注</div>
+    <div class="form-grid cols-3">
+      <div class="field full">
+        <label>{{ '追加合同附件' if contract else '合同扫描件 / 附件' }}</label>
+        {% call file_upload('files', 'contractFiles', multiple=True,
+              accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.rar',
+              empty='未选择文件（可多选）',
+              hint='支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}
+        {% endcall %}
+      </div>
+      <div class="field full"><label>备注</label><textarea name="remark" placeholder="履约要点、付款节点、对接人">{{ get('remark') }}</textarea></div>
+      {% if duplicates %}
+      <div class="field full"><label class="check-line"><input type="checkbox" name="force" value="1"> 已核对，确认仍然保存（忽略重复警告）</label></div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="fcatch">
+    <button class="btn" type="submit">保存合同</button>
     <a class="btn ghost" href="{{ url_for('contracts.list_contracts') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
+    <div class="grow"></div>
+    <span class="muted small">保存后可在详情页补充附件与发票</span>
   </div>
 </form>
 

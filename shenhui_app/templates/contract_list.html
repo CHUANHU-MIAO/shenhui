@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>合同台账</h1>
-    <div class="sub">共 <b>{{ total }}</b> 份合同</div>
+    <div class="sub">共 <b>{{ total }}</b> 份合同{% if filters.get('q') or filters.get('status') or filters.get('owner_id') or filters.get('region') or filters.get('date_from') or filters.get('date_to') %} · 已按筛选条件过滤{% endif %}</div>
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('contracts.contract_dashboard') }}">统计看板</a>
@@ -15,62 +15,81 @@
     {% endif %}
     <a class="btn ghost" href="{{ url_for('contracts.export_contracts', **filters) }}">导出 Excel</a>
     {% if current_user.has_permission('contract','edit') %}
-    <a class="btn gold" href="{{ url_for('contracts.ai_recognize_page') }}" title="上传扫描件/PDF，OCR 识别后自动填表（需管理员先在设置中配好 AI）">AI 识别合同</a>
-    {% endif %}
-    {% if current_user.has_permission('contract','edit') %}
+    <a class="btn ghost" href="{{ url_for('contracts.ai_recognize_page') }}" title="上传扫描件/PDF，OCR 识别后自动填表（需管理员先在设置中配好 AI）">AI 识别合同</a>
     <a class="btn" href="{{ url_for('contracts.new_contract') }}" onclick="shOpen('{{ url_for('contracts.new_contract') }}?embed=1','登记合同');return false">+ 登记合同</a>
     {% endif %}
   </div>
 </div>
 
-<div class="card tight">
-  <form method="get" class="form-grid cols-4 filter">
-    <div class="field"><label>关键词</label><input name="q" value="{{ filters.get('q','') }}" placeholder="编号 / 名称 / 对方单位"></div>
-    <div class="field"><label>状态</label><select name="status">
+<form method="get" class="fbar" role="search" aria-label="合同筛选">
+  <div class="fb-i grow">
+    <input name="q" value="{{ filters.get('q','') }}" placeholder="合同编号 / 名称 / 对方单位" aria-label="关键词">
+  </div>
+  <div class="fb-i">
+    <select name="status" aria-label="状态">
       <option value="">全部状态</option>
       {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}
       <option value="{{ v }}" {{ 'selected' if filters.get('status')==v }}>{{ l }}</option>{% endfor %}
-    </select></div>
-    <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">全部</option>
+    </select>
+  </div>
+  <div class="fb-i">
+    <select name="owner_id" aria-label="责任人">
+      <option value="">全部责任人</option>
       {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if filters.get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}
-    </select></div>
-    <div class="field"><label>地区</label><input name="region" value="{{ filters.get('region','') }}" placeholder="如 邯郸"></div>
-    <div class="field"><label>到期日 — 起</label><input type="date" name="date_from" value="{{ filters.get('date_from','') }}"></div>
-    <div class="field"><label>到期日 — 止</label><input type="date" name="date_to" value="{{ filters.get('date_to','') }}"></div>
-    <div class="form-actions" style="grid-column:1/-1;margin-top:2px;padding-top:12px">
-      <button class="btn sm" type="submit">筛选</button>
-      <a class="btn ghost sm" href="{{ url_for('contracts.list_contracts') }}">重置</a>
-    </div>
-  </form>
-</div>
+    </select>
+  </div>
+  <div class="fb-i short">
+    <input name="region" value="{{ filters.get('region','') }}" placeholder="地区" aria-label="地区">
+  </div>
+  <div class="fb-i">
+    <span class="fb-l">到期</span>
+    <input type="date" name="date_from" value="{{ filters.get('date_from','') }}" aria-label="到期日起">
+  </div>
+  <div class="fb-i">
+    <span class="fb-l">至</span>
+    <input type="date" name="date_to" value="{{ filters.get('date_to','') }}" aria-label="到期日止">
+  </div>
+  <button class="btn sm" type="submit">筛选</button>
+  <a class="btn ghost sm" href="{{ url_for('contracts.list_contracts') }}">重置</a>
+</form>
 
-<div class="card" style="padding:0;overflow:hidden">
-  <div class="tbl-wrap">
+<div class="card flush">
+  <div class="bulk" id="bulkBar" hidden>
+    <b>已选 <span id="bulkCount">0</span> 项</b>
+    <span class="muted small">批量操作只做导出；转交与作废请进详情页逐条处理（保留审批痕迹）</span>
+    <div class="grow"></div>
+    <a class="btn sm ghost" id="bulkExport" href="#">导出所选</a>
+    <button class="btn sm ghost" type="button" id="bulkClear">取消选择</button>
+  </div>
+
+  <div class="tbl-wrap tbl-scroll">
   <table>
     <thead><tr>
-      {% macro th(key, label, cls='', style='') %}<th class="{{ cls }}" style="{{ style }}"><a href="{{ url_for('contracts.list_contracts', sort=key, order='desc' if sort==key and order=='asc' else 'asc', **base_args) }}" style="color:inherit">{{ label }}{% if sort==key %} <span style="color:var(--gold)">{{ '↑' if order=='asc' else '↓' }}</span>{% endif %}</a></th>{% endmacro %}
-      {{ th('contract_no','编号','','width:96px') }}
-      <th style="min-width:190px">合同名称 / 对方单位</th>
+      {% macro th(key, label, cls='', style='') %}<th class="{{ cls }}" style="{{ style }}"><a href="{{ url_for('contracts.list_contracts', sort=key, order='desc' if sort==key and order=='asc' else 'asc', **base_args) }}" style="color:inherit">{{ label }}{% if sort==key %} <span style="color:var(--accent)">{{ '↑' if order=='asc' else '↓' }}</span>{% endif %}</a></th>{% endmacro %}
+      <th class="pick"><input type="checkbox" id="checkAll" aria-label="全选本页"></th>
+      {{ th('contract_no','编号','nowrap','width:104px') }}
+      <th style="min-width:230px">合同名称 / 对方单位</th>
       <th style="width:76px">类型</th>
-      {{ th('amount','金额（元）','right','width:96px') }}
-      {{ th('end_date','到期日','','width:96px') }}
-      <th style="width:84px">剩余</th>
-      <th style="width:76px">状态</th>
-      <th style="width:72px">责任人</th>
-      <th style="width:66px">扫描件</th>
+      {{ th('amount','金额（元）','right','width:108px') }}
+      {{ th('end_date','到期日','','width:104px') }}
+      <th style="width:88px">剩余</th>
+      <th style="width:80px">状态</th>
+      <th style="width:82px">责任人</th>
+      <th style="width:70px">扫描件</th>
       <th style="width:84px"></th>
     </tr></thead>
     <tbody>
       {% for c in contracts %}
       {% set d = c.remaining_days %}
       <tr>
+        <td class="pick"><input type="checkbox" class="row-pick" value="{{ c.id }}" aria-label="选择 {{ c.contract_no }}"></td>
         <td class="mono nowrap">{{ c.contract_no }}</td>
         <td>
           <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
-          <div class="muted small" style="margin-top:1px">{{ c.party_name or '—' }}</div>
+          <div class="sub2">{{ c.party_name or '—' }}</div>
         </td>
-        <td class="nowrap">{{ c.type or '—' }}</td>
-        <td class="right num" style="font-family:var(--fm);font-weight:600;color:var(--ink)">{{ '{:,.0f}'.format(c.amount or 0) }}</td>
+        <td class="nowrap"><span class="tag {{ 'ac' if c.type == '销售合同' else 'nt' }}">{{ c.type or '—' }}</span></td>
+        <td class="right num money-cell">{{ '{:,.2f}'.format(c.amount or 0) }}</td>
         <td class="mono nowrap">{{ c.end_date or '长期' }}</td>
         <td class="nowrap">
           {% if c.status in ('archived', 'terminated') %}<span class="muted small">—</span>
@@ -94,15 +113,60 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="11"><div class="empty" style="margin:16px 0">没有符合条件的合同</div></td></tr>
+      <tr><td colspan="12">
+        <div class="empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
+          <p>没有符合条件的合同</p>
+          <span>换个筛选条件，或清除筛选看全部 {{ total }} 份</span>
+          <a class="btn sm ghost" href="{{ url_for('contracts.list_contracts') }}">清除筛选</a>
+        </div>
+      </td></tr>
       {% endfor %}
     </tbody>
   </table>
   </div>
-  <div class="pager" style="padding:12px 16px;margin:0;border-top:1px solid var(--line-2);background:#FCFDFE">
-    <span>第 {{ page.page }} / {{ page.pages or 1 }} 页 · 共 {{ total }} 条</span>
-    {% if page.has_prev %}<a class="btn ghost sm" href="{{ url_for('contracts.list_contracts', page=page.prev_num, **filters) }}">上一页</a>{% endif %}
-    {% if page.has_next %}<a class="btn ghost sm" href="{{ url_for('contracts.list_contracts', page=page.next_num, **filters) }}">下一页</a>{% endif %}
+
+  <div class="pager">
+    <span>共 <b class="num">{{ total }}</b> 条 · 第 <b class="num">{{ page.page }}</b> / {{ page.pages or 1 }} 页</span>
+    <div class="grow"></div>
+    {% if page.has_prev %}<a class="btn ghost sm" href="{{ url_for('contracts.list_contracts', page=page.prev_num, **filters) }}">上一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">上一页</span>{% endif %}
+    {% if page.has_next %}<a class="btn ghost sm" href="{{ url_for('contracts.list_contracts', page=page.next_num, **filters) }}">下一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">下一页</span>{% endif %}
   </div>
 </div>
+
+<script>
+/* 批量选择：只支持"导出所选"这一种批量动作。
+   转交/作废需要状态机校验与审计，走详情页逐条操作，不在这里图省事。 */
+(function () {
+  var all = document.getElementById('checkAll');
+  var bar = document.getElementById('bulkBar');
+  var countEl = document.getElementById('bulkCount');
+  var exportBtn = document.getElementById('bulkExport');
+  var clearBtn = document.getElementById('bulkClear');
+  if (!all || !bar) return;
+  var picks = Array.prototype.slice.call(document.querySelectorAll('.row-pick'));
+
+  function selected() {
+    return picks.filter(function (el) { return el.checked; }).map(function (el) { return el.value; });
+  }
+  function sync() {
+    var ids = selected();
+    countEl.textContent = ids.length;
+    bar.hidden = ids.length === 0;
+    all.checked = ids.length > 0 && ids.length === picks.length;
+    all.indeterminate = ids.length > 0 && ids.length < picks.length;
+    exportBtn.setAttribute('href', '/contracts/export?ids=' + ids.join(','));
+  }
+  all.addEventListener('change', function () {
+    picks.forEach(function (el) { el.checked = all.checked; });
+    sync();
+  });
+  picks.forEach(function (el) { el.addEventListener('change', sync); });
+  if (clearBtn) clearBtn.addEventListener('click', function () {
+    picks.forEach(function (el) { el.checked = false; });
+    sync();
+  });
+  sync();
+})();
+</script>
 {% endblock %}

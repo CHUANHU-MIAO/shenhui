@@ -22,7 +22,14 @@
     box.autocomplete = 'off';
     box.placeholder = select.dataset.ssPlaceholder || '输入关键字筛选';
     box.setAttribute('aria-label', box.placeholder);
-    select.parentNode.insertBefore(box, select);
+    // 表单栅格里的字段：插到 select 之后（下方），主控件与同排其它下拉保持同一基线，
+    // 不会出现"某一列被筛选框顶下去"的错位；表格行内等非栅格场景仍插在前面。
+    var host = select.parentNode;
+    if (host && host.classList.contains('field')) {
+      host.insertBefore(box, select.nextSibling);
+    } else {
+      host.insertBefore(box, select);
+    }
 
     function apply() {
       var key = box.value.trim().toLowerCase();

@@ -33,7 +33,7 @@ from utils.audit import write_log
 from utils.people import user_name
 from utils.dateutil_cn import parse_cn_date
 from utils.export import export_contracts_xlsx
-from utils.scope import get_scoped_or_404
+from utils.scope import apply_scope, get_scoped_or_404
 from utils.attachments import (
     save_attachment, save_attachment_from_path, save_form_files, download_attachment,
     preview_attachment, soft_delete_attachment, attachments_for, clean_filename,
@@ -606,9 +606,25 @@ def import_contracts():
 @login_required
 @module_permission("contract", "view")
 def export_contracts():
-    contracts = repo.filtered_query(request.args).order_by(Contract.contract_no).all()
+    """导出 Excel：默认按当前筛选导出；带 ids 时只导出勾选的那几条。
+
+    批量导出走同一条路由，避免为"导出所选"再开一个接口；
+    勾选的 id 仍要过一次 apply_scope，防止改 URL 导出范围外的合同。
+    """
+    raw_ids = (request.args.get("ids") or "").strip()
+    if raw_ids:
+        id_list = [int(x) for x in raw_ids.split(",") if x.strip().isdigit()][:500]
+        contracts = (
+            apply_scope(Contract.query.filter(Contract.id.in_(id_list)), Contract)
+            .order_by(Contract.contract_no)
+            .all()
+        ) if id_list else []
+        log_detail = f"批量导出所选 {len(contracts)} 条"
+    else:
+        contracts = repo.filtered_query(request.args).order_by(Contract.contract_no).all()
+        log_detail = f"按筛选导出 {len(contracts)} 条"
     stream = export_contracts_xlsx(contracts)
-    write_log("导出", "合同", "Excel", f"按筛选导出 {len(contracts)} 条")
+    write_log("导出", "合同", "Excel", log_detail)
     db.session.commit()
     return send_file(stream, as_attachment=True,
                      download_name=f"合同台账_{date.today():%Y%m%d}.xlsx")

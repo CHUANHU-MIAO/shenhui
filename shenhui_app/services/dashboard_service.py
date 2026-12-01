@@ -1,10 +1,55 @@
 """看板应用服务：待办卷宗、统计聚合。路由只取结果渲染。"""
 from datetime import date, timedelta
+from decimal import Decimal
 
 from config import DATA_DIR, module_enabled
 from domain import masterdata
 from models import Contract, ExpiryItem, CustomerFollowup, Customer, Supplier
 from utils.scope import apply_scope
+
+
+def _recent_months(contract_on, today, months=6):
+    """近 N 个月签约额：给工作台右栏的画柱状条用。
+
+    按 sign_date 所属月份归集（不是 created_at——补录历史合同不应算进本月业绩）。
+    数据范围与列表一致，普通员工只看到自己部门与本人的合同。
+    """
+    if not contract_on:
+        return []
+    keys = []
+    year, month = today.year, today.month
+    for _ in range(months):
+        keys.append((year, month))
+        month -= 1
+        if month == 0:
+            year, month = year - 1, 12
+    keys.reverse()
+
+    totals = {key: Decimal("0") for key in keys}
+    rows = (
+        apply_scope(Contract.query, Contract)
+        .with_entities(Contract.sign_date, Contract.amount)
+        .all()
+    )
+    for sign_date, amount in rows:
+        if not sign_date:
+            continue
+        key = (sign_date.year, sign_date.month)
+        if key in totals:
+            totals[key] += amount or Decimal("0")
+
+    peak = max(totals.values()) if totals else Decimal("0")
+    out = []
+    for key in keys:
+        amount = totals[key]
+        pct = int(round(float(amount / peak) * 100)) if peak else 0
+        out.append({
+            "label": f"{key[1]}月",
+            "amount": amount,
+            "pct": max(pct, 2) if amount else 0,   # 有金额至少画 2%，否则条子贴地看不见
+            "current": key == (today.year, today.month),
+        })
+    return out
 
 
 def _masterdata_todos(limit=12):
@@ -127,8 +172,23 @@ def build_dashboard():
     except OSError:
         usage_mb = 0
 
+    contract_amount = Decimal("0")
+    if contract_on:
+        amounts = (
+            apply_scope(Contract.query, Contract)
+            .with_entities(Contract.amount)
+            .all()
+        )
+        contract_amount = sum((a or Decimal("0")) for (a,) in amounts)
+
+    recent_months = _recent_months(contract_on, today)
+
     return {
         "todos": todos,
+        "recent_months": recent_months,
+        "recent_total": float(sum((m["amount"] for m in recent_months), Decimal("0"))),
+        "contract_amount": contract_amount,
+        "contract_amount_wan": float(contract_amount / 10000) if contract_amount else 0.0,
         "total_contracts": apply_scope(Contract.query, Contract).count() if contract_on else 0,
         "total_expiry": (
             apply_scope(
