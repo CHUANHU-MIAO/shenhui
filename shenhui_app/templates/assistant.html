@@ -83,8 +83,22 @@
     var fd = new FormData();
     fd.append('message', text);
     fd.append('history', JSON.stringify(history));
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+    if (csrf) fd.append('csrf_token', csrf.content);
     fetch('{{ url_for("assistant.send_message") }}', {method:'POST', body:fd, credentials:'same-origin'})
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r.redirected && r.url.indexOf('/auth/login') >= 0) {
+          throw new Error('登录已过期，请重新登录');
+        }
+        var ct = r.headers.get('content-type') || '';
+        if (!r.ok || ct.indexOf('application/json') < 0) {
+          return r.text().then(function (t) {
+            throw new Error('服务返回异常（HTTP ' + r.status + '）：' +
+              t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120));
+          });
+        }
+        return r.json();
+      })
       .then(function (d) {
         thinking.classList.remove('chat-thinking');
         if (d.ok) {
@@ -98,7 +112,7 @@
       })
       .catch(function (e) {
         thinking.classList.remove('chat-thinking');
-        thinking.textContent = '网络错误：' + e;
+        thinking.textContent = '请求失败：' + (e.message || e) + '（刷新页面后重试）';
       })
       .finally(function () { busy = false; send.disabled = false; input.focus(); });
   }

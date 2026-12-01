@@ -16,6 +16,7 @@
   </div>
   <div class="act">
     {% if current_user.has_permission('expiry','edit') %}
+    <a class="btn ghost" href="{{ url_for('expiry.ai_recognize_page') }}" title="上传证书/专利扫描件，OCR 识别后自动建档（需管理员先在设置中配好 AI）">AI 识别文件</a>
     <a class="btn" href="{{ url_for('expiry.new_item') }}" onclick="shOpen('{{ url_for('expiry.new_item') }}?embed=1','登记文件');return false">+ 登记文件</a>
     {% endif %}
   </div>

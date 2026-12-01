@@ -1,8 +1,10 @@
 """M9 AI 助手：工具注册与只读约束单测（不调用外部 API）。"""
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
@@ -71,6 +73,24 @@ class AssistantTest(unittest.TestCase):
         prompt = assistant_service.SYSTEM_PROMPT
         self.assertIn("绝不编造", prompt)
         self.assertIn("写库", prompt)
+
+    def test_direct_fetch_carries_csrf_token(self):
+        """页面内直接 fetch 的 POST 必须带 CSRF 令牌，否则返回 HTML 400 而非 JSON。"""
+        with patch.dict(self.app.config, {"WTF_CSRF_ENABLED": True}):
+            html = self.client.get("/assistant").get_data(as_text=True)
+            match = re.search(r'<meta name="csrf-token" content="([^"]+)"', html)
+            self.assertIsNotNone(match, "页面缺少供直接 fetch 使用的 CSRF 令牌")
+
+            denied = self.client.post("/assistant/message", data={"message": "hi"})
+            self.assertEqual(denied.status_code, 400)
+            self.assertIn("text/html", denied.headers.get("Content-Type", ""))
+
+            allowed = self.client.post("/assistant/message", data={
+                "message": "hi", "csrf_token": match.group(1),
+            })
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual(allowed.headers.get("Content-Type", "").split(";")[0], "application/json")
+            self.assertIn("ok", allowed.get_json())
 
 
 if __name__ == "__main__":

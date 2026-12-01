@@ -143,9 +143,16 @@
   startBtn.addEventListener('click', function () {
     if (!chosenFile) return;
     var fd = new FormData(); fd.append('file', chosenFile);
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+    if (csrf) fd.append('csrf_token', csrf.content);
     startBtn.disabled = true; startBtn.textContent = '上传中…';
     fetch(startUrl, {method:'POST', body:fd, credentials:'same-origin'})
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok || (r.headers.get('content-type') || '').indexOf('application/json') < 0) {
+          throw new Error('HTTP ' + r.status + '，请刷新页面后重试');
+        }
+        return r.json();
+      })
       .then(function (d) {
         if (!d.ok) { startBtn.disabled = false; alert(d.error || '启动失败'); return; }
         jobId = d.job_id; pick.hidden = true; progress.hidden = false;
@@ -155,7 +162,12 @@
       .catch(function (e) { startBtn.disabled = false; alert('网络错误：' + e); });
   });
   document.getElementById('invResetBtn').addEventListener('click', function () {
-    if (jobId) fetch(discardTpl.replace('__JOB__', jobId), {method:'POST', credentials:'same-origin'});
+    if (jobId) {
+      var fd = new FormData();
+      var csrf = document.querySelector('meta[name="csrf-token"]');
+      if (csrf) fd.append('csrf_token', csrf.content);
+      fetch(discardTpl.replace('__JOB__', jobId), {method:'POST', body:fd, credentials:'same-origin'});
+    }
     location.reload();
   });
 })();

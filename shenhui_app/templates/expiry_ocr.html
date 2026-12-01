@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
-{% block title %}证书 OCR 识别{% endblock %}
-{% block crumb %}<span>时效档案</span><i>/</i><a href="{{ url_for('expiry.expiry_detail', iid=item.id) }}" style="color:var(--ink-4)">{{ item.name }}</a><i>/</i><b>OCR 识别</b>{% endblock %}
+{% block title %}{{ (item.name ~ ' OCR 识别') if item else 'AI 识别时效文件' }}{% endblock %}
+{% block crumb %}<span>时效档案</span><i>/</i>{% if item %}<a href="{{ url_for('expiry.expiry_detail', iid=item.id) }}" style="color:var(--ink-4)">{{ item.name }}</a><i>/</i><b>AI 识别</b>{% else %}<a href="{{ url_for('expiry.list_expiry') }}" style="color:var(--ink-4)">时效文件</a><i>/</i><b>AI 识别文件</b>{% endif %}{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
-    <h1>证书 / 专利 OCR 识别</h1>
-    <div class="sub">{{ item.item_no }} · {{ item.name }}</div>
+    <h1>{{ '证书 / 专利 AI 识别' if item else 'AI 识别时效文件' }}</h1>
+    <div class="sub">{{ item.item_no ~ ' · ' ~ item.name if item else '上传证书 / 专利扫描件，OCR 取文字、模型归纳字段，人工核对后建档' }}</div>
   </div>
-  <div class="act"><a class="btn ghost" href="{{ url_for('expiry.expiry_detail', iid=item.id) }}">返回</a></div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('expiry.expiry_detail', iid=item.id) if item else url_for('expiry.list_expiry') }}">返回</a></div>
 </div>
 
 {% if not ai_status.ready %}
@@ -28,7 +28,7 @@
 {% else %}
 
 <div id="certOcr"
-     data-start-url="{{ url_for('expiry.ocr_start', iid=item.id) }}"
+     data-start-url="{{ url_for('expiry.ocr_start', iid=item.id) if item else url_for('expiry.ai_recognize_start') }}"
      data-discard-url="{{ url_for('expiry.ocr_discard', job_id='__JOB__') }}"></div>
 
 <div class="card" id="ocrPick">
@@ -75,8 +75,15 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="card">
       <h2>识别结果（请人工核对后保存）</h2>
-      <p class="muted small">AI 只给出建议字段，不会自动覆盖档案；确认无误再点保存。</p>
+      <p class="muted small">AI 只给出建议字段，不会自动建档案或覆盖已有档案；确认无误再点保存。</p>
       <div class="form-grid cols-2">
+        {% if not item %}
+        <div class="field"><label>文件类别 *</label>
+          <select name="category" id="fCategory" required>
+            {% for c in categories %}<option value="{{ c }}" {{ 'selected' if c == '证书' }}>{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endif %}
         <div class="field"><label>证书/专利名称 *</label><input name="name" id="fName" required></div>
         <div class="field"><label>证书号/专利号</label><input name="cert_no" id="fCertNo"></div>
         <div class="field"><label>权利人 / 专利权人</label><input name="holder" id="fHolder"></div>
@@ -86,7 +93,7 @@
         <div class="field full"><label>补充要点（写入申报说明）</label><textarea name="remark" id="fRemark" rows="3"></textarea></div>
       </div>
       <div class="form-actions">
-        <button class="btn" type="submit">保存到档案</button>
+        <button class="btn" type="submit">{{ '确认建档' if not item else '保存到档案' }}</button>
         <button class="btn ghost" type="button" id="ocrResetBtn">重新识别</button>
       </div>
     </div>
@@ -182,10 +189,17 @@
     var fd = new FormData();
     if (chosen.aid) fd.append('aid', chosen.aid);
     else fd.append('file', chosen.file);
+    var csrf = document.querySelector('meta[name="csrf-token"]');
+    if (csrf) fd.append('csrf_token', csrf.content);
     startBtn.disabled = true;
     startBtn.textContent = '上传中…';
     fetch(startUrl, {method:'POST', body:fd, credentials:'same-origin'})
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok || (r.headers.get('content-type') || '').indexOf('application/json') < 0) {
+          throw new Error('HTTP ' + r.status + '，请刷新页面后重试');
+        }
+        return r.json();
+      })
       .then(function (d) {
         if (!d.ok) { startBtn.disabled = false; alert(d.error || '启动失败'); return; }
         jobId = d.job_id;
@@ -199,7 +213,12 @@
   });
 
   document.getElementById('ocrResetBtn').addEventListener('click', function () {
-    if (jobId) fetch(discardTpl.replace('__JOB__', jobId), {method:'POST', credentials:'same-origin'});
+    if (jobId) {
+      var fd = new FormData();
+      var csrf = document.querySelector('meta[name="csrf-token"]');
+      if (csrf) fd.append('csrf_token', csrf.content);
+      fetch(discardTpl.replace('__JOB__', jobId), {method:'POST', body:fd, credentials:'same-origin'});
+    }
     location.reload();
   });
 })();

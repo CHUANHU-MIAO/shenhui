@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# 页面内直接 fetch 的 POST 从这里取 CSRF 令牌；异步换页不刷新 head，同一会话内令牌保持有效 #}
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261201f') }}">
   <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261201e') }}" defer></script>
