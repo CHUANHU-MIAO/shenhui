@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ contract.name }}{% endblock %}
-{% block crumb %}<span>合同管理</span><i>/</i><a href="{{ url_for('contracts.list_contracts') }}" style="color:var(--ink-4)">合同台账</a><i>/</i><b>详情</b>{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><a href="{{ url_for('contracts.list_contracts') }}">合同台账</a><i>/</i><b>详情</b>{% endblock %}
 {% block content %}
 
 {% set idx = {'pending': 0, 'active': 1, 'archived': 2, 'terminated': 0}.get(contract.status, 0) %}
@@ -29,7 +29,7 @@
     <a class="btn sm ghost" href="{{ url_for('contracts.edit_contract', cid=contract.id) }}" onclick="shOpen('{{ url_for('contracts.edit_contract', cid=contract.id) }}?embed=1','编辑合同');return false">编辑</a>
     {% endif %}
     {% if current_user.has_permission('contract','edit') %}
-    <a class="btn sm gold" href="{{ url_for('contracts.ai_recognize_page', cid=contract.id) }}" title="OCR 识别合同扫描件，自动填表">AI 识别</a>
+    <a class="btn sm ghost" href="{{ url_for('contracts.ai_recognize_page', cid=contract.id) }}" title="OCR 识别合同扫描件，自动填表">AI 识别</a>
     {% endif %}
   </div>
 </div>
@@ -61,7 +61,7 @@
         <form method="post" action="{{ url_for('contracts.change_status', cid=contract.id) }}" class="flex wrap" style="gap:8px">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           {% for target, label in contract_status_options(contract.status) %}
-          <button class="btn sm gold" name="status" value="{{ target }}" type="submit">转为{{ label }}</button>
+          <button class="btn ghost sm" name="status" value="{{ target }}" type="submit">转为{{ label }}</button>
           {% endfor %}
         </form>
         <details style="margin-left:auto"><summary style="color:var(--danger)">作废合同</summary>
@@ -84,7 +84,7 @@
         <dt>到期日期</dt><dd class="num">{{ contract.end_date or '长期' }}</dd>
         <dt>业务地区</dt><dd>{{ contract.region or '—' }}</dd>
         <dt>归属部门</dt><dd>{{ contract.dept.name if contract.dept else '—' }}</dd>
-        <dt>对方主体</dt><dd>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer.id) }}" style="color:var(--info);font-weight:600">{{ contract.customer.name }}</a><span class="muted small"> · 客户档案</span>{% elif contract.supplier %}<a href="{{ url_for('suppliers.supplier_detail', sid=contract.supplier.id) }}" style="color:var(--info);font-weight:600">{{ contract.supplier.name }}</a><span class="muted small"> · 供应商档案</span>{% else %}{{ contract.counterparty or '—' }}<span class="muted small"> · 未关联档案</span>{% endif %}</dd>
+        <dt>对方主体</dt><dd>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer.id) }}" style="color:var(--accent);font-weight:600">{{ contract.customer.name }}</a><span class="muted small"> · 客户档案</span>{% elif contract.supplier %}<a href="{{ url_for('suppliers.supplier_detail', sid=contract.supplier_id) }}" style="color:var(--accent);font-weight:600">{{ contract.supplier.name }}</a><span class="muted small"> · 供应商档案</span>{% else %}{{ contract.counterparty or '—' }}<span class="muted small"> · 未关联档案</span>{% endif %}</dd>
         {% set party_name = contract.customer.name if contract.customer else (contract.supplier.name if contract.supplier else '') %}
         {% if party_name and contract.counterparty and contract.counterparty != party_name %}
         <dt>合同文本写法</dt><dd>{{ contract.counterparty }}<span class="muted small"> · 与档案名称不同，以合同文本为准</span></dd>

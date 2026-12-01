@@ -1,28 +1,50 @@
 {% extends "base.html" %}
 {% block title %}登记发票{% endblock %}
-{% block crumb %}应收账龄 / 登记发票{% endblock %}
+{% block crumb %}<span>应收账龄</span><i>/</i><b>登记发票</b>{% endblock %}
 {% block content %}
+
 <div class="page-head">
   <div>
     <h1>登记发票</h1>
-    <div class="sub">一张发票可覆盖多份合同，勾选即可；开票只更新"已开票"口径，不替代收款。</div>
+    <div class="sub">一张发票可覆盖多份合同，勾选即可 · 开票只更新「已开票」口径，不替代收款</div>
   </div>
-  <div class="act"><a class="btn gold" href="{{ url_for('receivables.invoice_ocr_page') }}" title="上传发票扫描件，OCR 识别后自动填表">OCR 识别发票</a></div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('receivables.invoice_ocr_page') }}" title="上传发票扫描件，OCR 识别后自动填表">OCR 识别发票</a>
+  </div>
 </div>
-<form method="post" class="card">
+
+<form method="post" class="card form-sec">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <div class="form-grid cols-2">
-    <div class="field"><label>发票号码</label><input name="invoice_no" value="{{ form.invoice_no if form else default_no }}" required></div>
-    <div class="field"><label>发票抬头</label><input name="title" value="{{ form.title if form else '' }}"></div>
-    <div class="field"><label>金额</label><input name="amount" type="number" step="0.01" min="0" value="{{ form.amount if form else '' }}" required></div>
-    <div class="field"><label>开票日期</label><input name="invoice_date" type="date" value="{{ form.invoice_date if form else '' }}"></div>
-    <div class="field full"><label>关联合同（可多选）</label>
-      <div style="display:flex;flex-wrap:wrap;gap:8px 18px;padding:6px 0">
-      {% for c in contracts %}<label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" name="contract_ids" value="{{ c.id }}"> {{ c.contract_no }} · {{ c.name }}</label>{% endfor %}
-      </div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">1</span>发票信息<span class="hint">号码与金额必填，金额精确到分</span></div>
+    <div class="form-grid cols-2">
+      <div class="field"><label>发票号码 <span class="req">*</span></label><input name="invoice_no" value="{{ form.invoice_no if form else default_no }}" required class="mono"></div>
+      <div class="field"><label>发票抬头</label><input name="title" value="{{ form.title if form else '' }}"></div>
+      <div class="field"><label>金额（元） <span class="req">*</span></label><input name="amount" type="number" step="0.01" min="0" value="{{ form.amount if form else '' }}" required class="num"></div>
+      <div class="field"><label>开票日期</label><input name="invoice_date" type="date" value="{{ form.invoice_date if form else '' }}"></div>
     </div>
-    <div class="field full"><label>备注</label><textarea name="remark">{{ form.remark if form else '' }}</textarea></div>
   </div>
-  <div class="form-actions"><button class="btn primary" type="submit">保存</button><a class="btn ghost" href="{{ url_for('receivables.aging_report') }}">取消</a></div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">2</span>关联合同与备注<span class="hint">不勾选也可以先登记，之后再补关联</span></div>
+    <div class="form-grid cols-2">
+      <div class="field full"><label>关联合同（可多选）</label>
+        <div class="pick-list">
+        {% for c in contracts %}
+        <label class="pk" title="{{ c.contract_no }} · {{ c.name }}"><input type="checkbox" name="contract_ids" value="{{ c.id }}"> <span class="pk-no">{{ c.contract_no }}</span><span class="pk-name">{{ c.name }}</span></label>
+        {% else %}<div class="muted small">暂无可关联的合同（需先登记合同）</div>{% endfor %}
+        </div>
+      </div>
+      <div class="field full"><label>备注</label><textarea name="remark" placeholder="开票事由、收票方、寄送情况">{{ form.remark if form else '' }}</textarea></div>
+    </div>
+  </div>
+
+  <div class="fcatch">
+    <button class="btn" type="submit">保存发票</button>
+    <a class="btn ghost" href="{{ url_for('receivables.aging_report') }}">取消</a>
+    <div class="grow"></div>
+    <span class="muted small">保存后可继续登记同一合同的收款</span>
+  </div>
 </form>
 {% endblock %}

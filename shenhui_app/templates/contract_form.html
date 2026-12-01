@@ -9,9 +9,6 @@
     <h1>{{ '编辑合同' if contract else '登记合同' }}</h1>
     <div class="sub">带 <span class="req">*</span> 为必填。客户 / 供应商档案可以留空，系统按「对方单位」自动建档，缺的字段进首页待办。</div>
   </div>
-  <div class="act">
-    <a class="btn ghost" href="{{ url_for('contracts.list_contracts') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
-  </div>
 </div>
 
 {% if duplicates %}

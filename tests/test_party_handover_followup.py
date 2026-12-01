@@ -280,6 +280,7 @@ class PartyHandoverFollowupTest(unittest.TestCase):
         self.assertNotIn('id="regionOptions"', html, "不再注入全量 datalist")
 
     def test_11_handover_page_renders(self):
+        """交接页三步流程：名下无记录时给空状态，不摆一个转了也没用的表单。"""
         client = self.app.test_client()
         with client.session_transaction() as s:
             s["_user_id"] = str(self.admin_id)
@@ -288,7 +289,11 @@ class PartyHandoverFollowupTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         body = r.get_data(as_text=True)
         self.assertIn("人员交接", body)
-        self.assertIn("执行转交", body)
+        self.assertIn("选择离任人", body)
+        self.assertIn("确认要转交的记录", body)
+        # 该测试账号名下没有业务记录 → 走空状态分支
+        self.assertIn("没有需要转交的记录", body)
+        self.assertNotIn("执行转交", body, "0 条时不应出现转交按钮")
 
 
 if __name__ == "__main__":

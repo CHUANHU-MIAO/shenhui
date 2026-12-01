@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ supplier.name }}{% endblock %}
-{% block crumb %}<span>供应商维护</span><i>/</i><a href="{{ url_for('suppliers.list_suppliers') }}" style="color:var(--ink-4)">供应商档案</a><i>/</i><b>详情</b>{% endblock %}
+{% block crumb %}<span>供应商维护</span><i>/</i><a href="{{ url_for('suppliers.list_suppliers') }}">供应商档案</a><i>/</i><b>详情</b>{% endblock %}
 {% block content %}
 
 <div class="profile">
@@ -52,7 +52,7 @@
         <dt>地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ supplier.address or '—' }}</dd>
         <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
           {% if linked_customer %}
-          同一单位也是客户：<a href="{{ url_for('customers.customer_detail', cid=linked_customer.id) }}" style="color:var(--info);font-weight:600">{{ linked_customer.name }}</a>
+          同一单位也是客户：<a href="{{ url_for('customers.customer_detail', cid=linked_customer.id) }}" style="color:var(--accent);font-weight:600">{{ linked_customer.name }}</a>
           <span class="muted small">（{{ linked_customer.customer_no }}，名称/信用代码/地址/地区双向同步）</span>
           {% else %}<span class="muted">仅供应商档案</span>{% endif %}
         </dd>
@@ -63,16 +63,41 @@
 
   <div>
     <div class="card">
+      <h2>档案完整度 <span class="muted small">缺项会进首页待办</span></h2>
+      <ul class="hint-list">
+        {% set checks = [
+          ('统一社会信用代码', supplier.credit_code),
+          ('地区', supplier.region),
+          ('地址', supplier.address),
+          ('联系人', supplier.contact),
+          ('联系电话', supplier.phone),
+        ] %}
+        {% for label, val in checks %}
+        <li>
+          {% if val %}<span class="badge ok">已填</span>{% else %}<span class="badge warn">缺</span>{% endif %}
+          <span>{{ label }}</span>
+          {% if val %}<span class="muted small" style="margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:52%">{{ val }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="card">
       <h2>关联采购合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
       {% for c in contracts %}
-      <div class="todo" style="margin-bottom:6px">
-        <div class="body">
+      <div class="rel-row">
+        <div class="rr-b">
           <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
-          <div class="meta">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}</div>
+          <div class="sub2">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
         </div>
+        <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}">{{ c.display_status }}</span>
       </div>
       {% else %}
-      <div class="muted small">暂无关联合同。采购合同登记或导入后会自动出现在这里。</div>
+      <div class="empty" style="padding:26px 10px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
+        <p>暂无关联合同</p>
+        <span>采购合同登记或导入后会自动出现在这里</span>
+      </div>
       {% endfor %}
     </div>
   </div>

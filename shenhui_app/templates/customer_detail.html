@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ customer.name }}{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}" style="color:var(--ink-4)">客户档案</a><i>/</i><b>详情</b>{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>详情</b>{% endblock %}
 {% block content %}
 
 <div class="profile">
@@ -50,7 +50,7 @@
         <dt>注册地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ customer.address or '—' }}</dd>
         <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
           {% if linked_supplier %}
-          同一单位也是供应商：<a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" style="color:var(--info);font-weight:600">{{ linked_supplier.name }}</a>
+          同一单位也是供应商：<a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" style="color:var(--accent);font-weight:600">{{ linked_supplier.name }}</a>
           <span class="muted small">（{{ linked_supplier.supplier_no }}，名称/信用代码/地址/地区双向同步）</span>
           {% else %}<span class="muted">仅客户档案</span>{% endif %}
         </dd>
@@ -92,7 +92,7 @@
           <div class="field"><label>职务</label><input name="position"></div>
           <div class="field"><label>电话</label><input name="phone"></div>
           <div class="field"><label>邮箱</label><input name="email"></div>
-          <div class="field" style="justify-content:flex-end"><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--ink-2)"><input type="checkbox" name="is_primary" value="1"> 设为主联系人</label></div>
+          <div class="field" style="justify-content:flex-end"><label class="check-line"><input type="checkbox" name="is_primary" value="1"> 设为主联系人</label></div>
         </div>
         <button class="btn sm mt8" type="submit">添加联系人</button>
       </form>
@@ -167,14 +167,20 @@
     <div class="card">
       <h2>关联合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
       {% for c in contracts %}
-      <div style="padding:8px 0;border-bottom:1px solid var(--line-2)">
-        <div style="display:flex;gap:8px;align-items:center">
-          <b style="font-size: 13px;font-weight:600"><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
-          <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}" style="margin-left:auto">{{ c.display_status }}</span>
+      <div class="rel-row">
+        <div class="rr-b">
+          <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
+          <div class="sub2">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
         </div>
-        <div class="muted small" style="margin-top:1px">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
+        <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}">{{ c.display_status }}</span>
       </div>
-      {% else %}<div class="muted small">暂无关联合同</div>{% endfor %}
+      {% else %}
+      <div class="empty" style="padding:26px 10px">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
+        <p>暂无关联合同</p>
+        <span>登记合同时选中本客户，或填写与档案同名的对方单位即可自动关联</span>
+      </div>
+      {% endfor %}
     </div>
 
     <div class="card">

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ item.name }}{% endblock %}
-{% block crumb %}<span>时效档案</span><i>/</i><a href="{{ url_for('expiry.list_expiry') }}" style="color:var(--ink-4)">时效文件</a><i>/</i><b>详情</b>{% endblock %}
+{% block crumb %}<span>时效档案</span><i>/</i><a href="{{ url_for('expiry.list_expiry') }}">时效文件</a><i>/</i><b>详情</b>{% endblock %}
 {% block content %}
 
 {% set rd = item.remaining_days %}
@@ -25,7 +25,7 @@
   <div class="act">
     <span class="badge {{ 'danger' if danger else 'warn' if warnlv else 'gold' if goldlv else 'ok' }}">{{ LEVEL_LABELS[item.level] }}</span>
     {% if ocr_eligible %}
-    <a class="btn gold sm" href="{{ url_for('expiry.ocr_page', iid=item.id) }}" title="OCR 识别证书/专利，自动抽取编号、权利人、有效期">OCR 识别</a>
+    <a class="btn ghost sm" href="{{ url_for('expiry.ocr_page', iid=item.id) }}" title="OCR 识别证书/专利，自动抽取编号、权利人、有效期">OCR 识别</a>
     {% endif %}
     {% if ai_ready %}
     <a class="btn ghost sm" href="{{ url_for('expiry.ai_apply', iid=item.id) }}">AI 辅助申报</a>
@@ -74,7 +74,7 @@
         {% set pct = (used / span * 100) if span > 0 else 100 %}
         {% set pct = [[pct, 0]|max, 100]|min %}
         <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:10px">
-          <span class="num" style="font-size: 28px;font-weight:600;letter-spacing:-.5px;color:{{ 'var(--danger)' if danger else 'var(--warn)' if warnlv else '#8A6626' if goldlv else 'var(--ink)' }}">
+          <span class="num" style="font-size: 28px;font-weight:600;letter-spacing:-.5px;color:{{ 'var(--danger)' if danger else 'var(--warn)' if warnlv else 'var(--gold)' if goldlv else 'var(--ink)' }}">
             {% if rd is none %}—{% elif rd < 0 %}{{ -rd }}{% else %}{{ rd }}{% endif %}
           </span>
           <span style="font-size: 12.5px;color:var(--ink-4)">{% if rd is not none and rd < 0 %}天已逾期{% else %}天后到期{% endif %}</span>
@@ -121,6 +121,17 @@
         {% endcall %}
       </form>
       {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>提醒口径 <span class="muted small">按到期日自动分级，不用人工盯表</span></h2>
+      <ul class="hint-list">
+        <li><span class="badge danger">已过期</span> 到期日已过，出现在首页待办首位</li>
+        <li><span class="badge danger">紧急</span> 距到期 ≤ 3 天</li>
+        <li><span class="badge warn">预警</span> 距到期 ≤ 10 天</li>
+        <li><span class="badge gold">临期</span> 距到期 ≤ 30 天</li>
+        <li><span class="badge ok">正常</span> 距到期 &gt; 30 天；无有效期记为长期</li>
+      </ul>
     </div>
   </div>
 </div>

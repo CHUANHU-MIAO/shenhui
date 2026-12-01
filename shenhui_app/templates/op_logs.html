@@ -1,25 +1,26 @@
 {% extends "base.html" %}
 {% block title %}操作日志{% endblock %}
-{% block crumb %}管理 / 操作日志{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><b>操作日志</b>{% endblock %}
 {% block content %}
 <div class="page-head">
   <div>
     <h1>操作日志</h1>
-    <div class="sub">全平台操作留痕，按时间倒序，仅展示最近 <b>300</b> 条</div>
+    <div class="sub">全平台操作留痕，按时间倒序 · 仅展示最近 <b>300</b> 条 · 审计口径以数据库为准，不受本页条数限制</div>
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('settings.settings_page') }}">返回设置</a></div>
 </div>
 
-<div class="card" style="padding:0;overflow:hidden">
-  <div class="tbl-wrap"><table>
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+  <table>
     <thead><tr>
-      <th style="width:148px">时间</th>
+      <th style="width:150px">时间</th>
       <th style="width:96px">操作者</th>
       <th style="width:88px">动作</th>
       <th style="width:92px">对象类型</th>
       <th style="width:120px">对象</th>
-      <th style="width:104px">来源 IP</th>
-      <th style="min-width:200px">说明</th>
+      <th style="width:110px">来源 IP</th>
+      <th style="min-width:220px">说明</th>
       <th style="width:76px">结果</th>
     </tr></thead>
     <tbody>{% for l in logs %}<tr>
@@ -31,7 +32,14 @@
       <td class="mono nowrap">{{ l.ip or '—' }}</td>
       <td class="small">{{ l.detail or '' }}</td>
       <td><span class="badge {{ 'danger' if l.result=='失败' else 'ok' }}">{{ l.result }}</span></td>
-    </tr>{% else %}<tr><td colspan="8" class="muted small">暂无操作记录</td></tr>{% endfor %}</tbody>
-  </table></div>
+    </tr>{% else %}<tr><td colspan="8">
+      <div class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h4"/></svg>
+        <p>暂无操作记录</p>
+        <span>登录、登记、修改、作废等动作都会自动留痕</span>
+      </div>
+    </td></tr>{% endfor %}</tbody>
+  </table>
+  </div>
 </div>
 {% endblock %}

@@ -1,54 +1,83 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ '编辑客户' if customer else '新建客户' }}{% endblock %}
-{% block crumb %}客户维护 / {{ '编辑' if customer else '新建' }}{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>{{ '编辑客户' if customer else '新建客户' }}</b>{% endblock %}
 {% block content %}
-<h1 class="mb16">{{ '编辑客户' if customer else '新建客户' }}</h1>
-<form method="post" class="card" enctype="multipart/form-data">
+
+<div class="page-head">
+  <div>
+    <h1>{{ '编辑客户' if customer else '新建客户' }}</h1>
+    <div class="sub">带 <span class="req">*</span> 为必填。客户档案是主数据唯一来源，合同上的名称写法另存于合同本身，改名不会回写历史合同。</div>
+  </div>
+</div>
+
+<form method="post" class="card form-sec" enctype="multipart/form-data">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
-  <div class="form-grid cols-3">
-    <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}"></div>
-    <div class="field"><label>客户名称 *</label><input name="name" value="{{ get('name') }}" required></div>
-    <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}"></div>
-    <div class="field"><label>客户类型</label><select name="type"><option value="">请选择</option>
-      {% set opts = dict_options('customer_type') %}
-      {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
-      {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
-    </select></div>
-    <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
-    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
-    <div class="field"><label>双身份</label>
-      <label style="display:flex;align-items:center;gap:6px;height:34px;font-weight:400;color:var(--ink-2);letter-spacing:0">
-        <input type="checkbox" name="also_supplier" value="1" {{ 'checked' if also_supplier_checked }}> 同时作为供应商
-      </label>
-      {% if linked_supplier %}
-      <div class="muted small">已关联供应商档案 {{ linked_supplier.supplier_no }}；取消勾选只解除关联，档案保留</div>
-      {% endif %}
-    </div>
-    <div class="field"><label>客户等级</label><select name="level"><option value="">请选择</option>
-      {% set opts = dict_options('customer_level') %}
-      {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('level')==v }}>{{ l }}</option>{% endfor %}
-      {% if get('level') and get('level') not in opts|map(attribute=0)|list %}<option value="{{ get('level') }}" selected>{{ get('level') }}（历史值）</option>{% endif %}
-    </select></div>
-    <div class="field"><label>状态</label><select name="status">
-      {% for t in ['合作中','潜在客户','已终止'] %}<option value="{{ t }}" {{ 'selected' if get('status','合作中')==t }}>{{ t }}</option>{% endfor %}</select></div>
-    <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
-      {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
-    <div class="field"><label>归属部门</label><select name="dept_id" data-searchable data-ss-placeholder="筛选部门"><option value="">—</option>
-      {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
-      {% if get('dept_id') and get('dept_id')|string not in depts|map(attribute='id')|map('string')|list %}<option value="{{ get('dept_id') }}" selected>原部门（已停用）</option>{% endif %}
-    </select></div>
-    <div class="field full"><label>地址</label><input name="address" value="{{ get('address') }}"></div>
-    <div class="field full"><label>备注</label><textarea name="remark">{{ get('remark') }}</textarea></div>
-    <div class="field full">
-      <label>{{ '追加客户资料' if customer else '客户资料 / 附件' }}</label>
-      {% call file_upload('files', 'customerFiles', multiple=True,
-            accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.rar',
-            empty='未选择文件（可多选）',
-            hint='可多选；支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}{% endcall %}
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">1</span>基本资料<span class="hint">编号留空时保存自动生成</span></div>
+    <div class="form-grid cols-3">
+      <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}"></div>
+      <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" required></div>
+      <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}" class="mono" placeholder="18 位，选填"></div>
+      <div class="field"><label>客户类型</label><select name="type"><option value="">请选择</option>
+        {% set opts = dict_options('customer_type') %}
+        {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
+        {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
+      </select></div>
+      <div class="field"><label>客户等级</label><select name="level"><option value="">请选择</option>
+        {% set opts = dict_options('customer_level') %}
+        {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('level')==v }}>{{ l }}</option>{% endfor %}
+        {% if get('level') and get('level') not in opts|map(attribute=0)|list %}<option value="{{ get('level') }}" selected>{{ get('level') }}（历史值）</option>{% endif %}
+      </select></div>
+      <div class="field"><label>状态</label><select name="status">
+        {% for t in ['合作中','潜在客户','已终止'] %}<option value="{{ t }}" {{ 'selected' if get('status','合作中')==t }}>{{ t }}</option>{% endfor %}</select></div>
     </div>
   </div>
-  <div class="form-actions"><button class="btn" type="submit">保存</button><a class="btn ghost" href="{{ url_for('customers.list_customers') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a></div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">2</span>联系与归属<span class="hint">地区支持输入省/市/区县模糊搜索，也可手填</span></div>
+    <div class="form-grid cols-3">
+      <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
+      <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
+      <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
+        {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
+      <div class="field"><label>归属部门</label><select name="dept_id" data-searchable data-ss-placeholder="筛选部门"><option value="">—</option>
+        {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
+        {% if get('dept_id') and get('dept_id')|string not in depts|map(attribute='id')|map('string')|list %}<option value="{{ get('dept_id') }}" selected>原部门（已停用）</option>{% endif %}
+      </select></div>
+      <div class="field"><label>双身份</label>
+        <label class="check-line" style="height:34px">
+          <input type="checkbox" name="also_supplier" value="1" {{ 'checked' if also_supplier_checked }}> 同时作为供应商
+        </label>
+        {% if linked_supplier %}
+        <div class="muted small" style="margin-top:4px">已关联供应商档案 {{ linked_supplier.supplier_no }}；取消勾选只解除关联，档案保留</div>
+        {% endif %}
+      </div>
+      <div class="field full"><label>地址</label><input name="address" value="{{ get('address') }}"></div>
+    </div>
+  </div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">3</span>资料与备注</div>
+    <div class="form-grid cols-3">
+      <div class="field full">
+        <label>{{ '追加客户资料' if customer else '客户资料 / 附件' }}</label>
+        {% call file_upload('files', 'customerFiles', multiple=True,
+              accept='.pdf,.jpg,.jpeg,.png,.gif,.bmp,.tif,.tiff,.webp,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.zip,.rar',
+              empty='未选择文件（可多选）',
+              hint='可多选；支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}{% endcall %}
+      </div>
+      <div class="field full"><label>备注</label><textarea name="remark" placeholder="合作背景、开票偏好、对接人">{{ get('remark') }}</textarea></div>
+    </div>
+  </div>
+
+  <div class="fcatch">
+    <button class="btn" type="submit">保存客户</button>
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
+    <div class="grow"></div>
+    <span class="muted small">保存后可在详情页补充跟进记录与联系人</span>
+  </div>
 </form>
 {% endblock %}

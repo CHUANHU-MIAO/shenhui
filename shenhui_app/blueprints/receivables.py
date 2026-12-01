@@ -13,7 +13,7 @@ from models import Contract, Attachment
 from services import receivable_service as svc
 from services.customer_service import ValidationError
 from utils.scope import get_scoped_or_404
-from utils import ai_jobs
+from utils import ai_jobs, money
 from utils.attachments import save_attachment_from_path, resolve_path
 from utils.audit import write_log
 from services import invoice_ocr_service as invoice_ocr
@@ -25,10 +25,20 @@ bp = Blueprint("receivables", __name__)
 @login_required
 @module_permission("contract", "view")
 def aging_report():
+    summary = svc.aging_summary()
+    # Decimal 不能用 Python/Jinja 的 sum（从 int 0 起加会抛类型错误），显式给零值起点
+    total_balance = sum(summary.values(), start=money.ZERO) if summary else money.ZERO
+    # 「无到期日」单独给模板（未逾期卡上做副标注），不占一张统计卡：
+    # 7 张卡在 4 列栅格里会排成 4+3，最后一行留白很难看
+    no_due = summary.get("无到期日", money.ZERO)
+    cards = [(k, v) for k, v in summary.items() if k != "无到期日"]
     return render_template(
         "receivable_list.html",
         rows=svc.list_receivables(),
-        summary=svc.aging_summary(),
+        summary=summary,
+        cards=cards,
+        no_due=no_due,
+        total_balance=total_balance,
     )
 
 

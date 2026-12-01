@@ -202,7 +202,7 @@ h3 { font-size: 14px; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
 thead th {
   text-align: left; font-size: 12.5px; font-weight: 600; letter-spacing: .04em;
-  color: var(--ink-3); background: #F7F9FD;
+  color: var(--ink-3); background: var(--canvas-2);
   padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
 tbody td {
@@ -603,11 +603,11 @@ textarea { min-height: 74px; resize: vertical; line-height: 1.6; }
 .btn:disabled, .btn[disabled] { opacity: .6; cursor: not-allowed; transform: none; }
 .empty {
   padding: 28px 20px; text-align: center; color: var(--ink-4); font-size: 13px;
-  border: 1px dashed var(--line); border-radius: var(--r-m); background: #FCFDFE;
+  border: 1px dashed var(--line); border-radius: var(--r-m); background: #FDFAF4;
 }
 .pager { display: flex; gap: 6px; align-items: center; margin-top: 14px; font-size: 12.5px; color: var(--ink-4); }
 .pager span { padding: 0 4px; }
-details summary { cursor: pointer; color: var(--info); font-weight: 600; font-size: 13px; }
+details summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 13px; }
 details summary:hover { color: var(--accent); }
 details[open] summary { margin-bottom: 8px; }
 
@@ -1213,7 +1213,7 @@ body.embed .content .flash { margin: 0 0 14px; }
 }
 .linkmock .lm-main { flex: 1; min-width: 220px; }
 .linkmock .lm-main b { display: block; font-size: 13.5px; color: var(--ink); }
-.linkmock .u { font-family: var(--fm); font-size: 12.5px; color: var(--info); word-break: break-all; margin-top: 3px; }
+.linkmock .u { font-family: var(--fm); font-size: 12.5px; color: var(--accent); word-break: break-all; margin-top: 3px; }
 .linkmock .lm-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 
 /* 客户四态示意 */
@@ -1297,7 +1297,7 @@ body.embed .content .flash { margin: 0 0 14px; }
 .af-step {
   display: grid; grid-template-columns: 30px 1fr; gap: 12px;
   width: 100%; padding: 12px 14px; text-align: left;
-  border: 1px solid var(--line); border-radius: 9px; background: #FCFDFE;
+  border: 1px solid var(--line); border-radius: 9px; background: #FDFAF4;
   font: inherit; color: inherit; cursor: pointer;
   transition: border-color var(--t-2) var(--e-out), background var(--t-2) var(--e-out),
               box-shadow var(--t-2) var(--e-out), opacity var(--t-2) var(--e-out);
@@ -1360,7 +1360,7 @@ body.embed .content .flash { margin: 0 0 14px; }
 .mat-list { display: grid; gap: 8px; }
 .mat-item {
   display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
-  border: 1px solid var(--line); border-radius: 8px; background: #FCFDFE;
+  border: 1px solid var(--line); border-radius: 8px; background: #FDFAF4;
 }
 .mat-item .ck {
   width: 18px; height: 18px; flex: 0 0 18px; border-radius: 5px;
@@ -1489,14 +1489,20 @@ body.embed .content .flash { margin: 0 0 14px; }
   .air-progress i, .air-paper mark, .air-field input, .air-field textarea { transition: none; }
 }
 
-/* 可搜索下拉（static/js/searchable-select.js）：select 下方的筛选框 */
+/* 可搜索下拉（static/js/searchable-select.js）：select 下方的筛选条
+   视觉上要一眼看出是"筛选器"而不是第二个输入项：更矮、更浅、带放大镜、无实边框 */
 .ss-filter {
-  height: 28px; margin-top: 5px; margin-bottom: 0; padding: 2px 9px; width: 100%;
-  font-size: 12px; color: var(--ink-2);
-  background: #FDFAF3; border: 1px dashed var(--line); border-radius: 6px;
+  height: 26px; margin-top: 4px; margin-bottom: 0; padding: 2px 9px 2px 26px; width: 100%;
+  font-size: 11.5px; color: var(--ink-2);
+  background-color: var(--canvas-2);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%236B7889' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.6-3.6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: 8px center;
+  border: 1px solid transparent; border-radius: 6px;
+  transition: background-color var(--t-1) var(--e-out), border-color var(--t-1) var(--e-out);
 }
-.ss-filter:focus { border-style: solid; border-color: var(--accent); background: #fff; }
-.ss-filter::placeholder { color: #B3BECD; }
+.ss-filter:hover { background-color: #EFE8DA; }
+.ss-filter:focus { border-color: var(--accent); background-color: #fff; outline: none; }
+.ss-filter::placeholder { color: #A9A296; }
 
 /* 地区选择器（static/js/region-picker.js）：输入即搜全国省/市/区县 */
 .rp-wrap { position: relative; width: 100%; }
@@ -1787,9 +1793,9 @@ html.fold .fbtn .ni svg { transform: rotate(180deg); }
 
 /* ---- 表格滚动区：定高之后表头才真正粘住（原来的 sticky 是死代码） ---- */
 .tbl-scroll { max-height: calc(100vh - 306px); min-height: 180px; overflow: auto; }
-.tbl-scroll thead th { background: #F7F9FD; box-shadow: inset 0 -1px 0 var(--line); }
+.tbl-scroll thead th { background: var(--canvas-2); box-shadow: inset 0 -1px 0 var(--line); }
 .card.flush .pager {
-  margin: 0; padding: 11px 16px; border-top: 1px solid var(--line-2); background: #FCFDFE;
+  margin: 0; padding: 11px 16px; border-top: 1px solid var(--line-2); background: #FDFAF4;
 }
 .card.flush .pager .grow { flex: 1; }
 
@@ -1814,7 +1820,7 @@ td.money-cell {
   background: var(--canvas-2); border: 1px solid var(--line); color: var(--ink-3);
 }
 .tag.ac { background: var(--accent-bg); border-color: var(--accent-line); color: var(--accent); }
-.tag.nt { background: #EFF2F6; border-color: #E1E6EC; color: var(--ink-3); }
+.tag.nt { background: var(--canvas-2); border-color: var(--line); color: var(--ink-3); }
 
 /* 表格内空状态：去掉虚线框，改成图标 + 说明 + 下一步 */
 td .empty {
@@ -1885,3 +1891,112 @@ td .empty span { font-size: 12.5px; color: var(--ink-4); margin-bottom: 14px; }
 .tdd em { margin-top: 2px; }
 .tdm { margin-top: 4px; }
 .tdb b { line-height: 1.5; }
+
+/* ---- 第三步（2026-12-01）：列表/详情/表单统一后的补充 ---- */
+
+/* 统计卡当作筛选入口时的选中态：底边加粗 + 抬一档阴影，不换底色以免与 v-* 色冲突 */
+.stat.on {
+  box-shadow: inset 0 -3px 0 var(--accent), var(--sh-2);
+  border-color: var(--accent-line);
+}
+.stat { transition: box-shadow var(--t-1) var(--e-out), border-color var(--t-1) var(--e-out), transform var(--t-1) var(--e-out); }
+a.stat:hover { transform: translateY(-1px); border-color: var(--line); }
+
+/* 行内金额：任何位置的 <b class="money-inline"> 都是金色 13px，不受 .stat .num 影响 */
+.money-inline { color: var(--gold); font-weight: 600; font-size: 13px; font-family: var(--fm); }
+.stat .sub b.money-inline { color: var(--gold); font-size: 13px; }
+
+/* 详情页：面包屑里的链接不该是蓝色（--info 已退出交互态） */
+.crumb a { color: var(--ink-4); }
+.crumb a:hover { color: var(--accent); }
+
+/* 发票页的合同多选：两列网格，勾选项对齐，选中行轻微高亮 */
+.pick-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 2px 14px; max-height: 220px; overflow: auto;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff;
+}
+.pk {
+  display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 6px;
+  font-size: 13px; color: var(--ink-2); letter-spacing: 0; text-transform: none; font-weight: 400;
+  cursor: pointer; min-width: 0;
+}
+.pk:hover { background: var(--canvas-2); }
+.pk input { width: 14px; height: 14px; accent-color: var(--accent); flex: 0 0 14px; cursor: pointer; }
+.pk span { font-family: var(--fm); font-size: 12px; color: var(--ink-4); flex: 0 0 auto; }
+.pk:has(input:checked) { background: var(--accent-bg); color: var(--accent); }
+.pk:has(input:checked) span { color: var(--accent); }
+
+/* 详情页右栏的关联行：名称 + 次级说明 + 状态徽章靠右 */
+.rel-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 0; border-bottom: 1px solid var(--line-2);
+}
+.rel-row:last-of-type { border-bottom: 0; }
+.rr-b { flex: 1; min-width: 0; }
+.rr-b b { font-size: 13px; font-weight: 600; }
+.rr-b b a { color: var(--ink); }
+.rr-b b a:hover { color: var(--accent); }
+
+/* 口径说明列表：徽章 + 说明一行一条，不抢正文 */
+.hint-list { margin: 0; padding: 0; list-style: none; }
+.hint-list li {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 0; font-size: 12.5px; color: var(--ink-3);
+  border-bottom: 1px dashed var(--line-2);
+}
+.hint-list li:last-child { border-bottom: 0; }
+.hint-list .badge { flex: 0 0 auto; }
+
+/* 卡片头：标题左、动作右；用于 flush 卡（标题自带内边距，卡片本身不留白） */
+.card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 13px 18px; border-bottom: 1px solid var(--line-2);
+}
+.card-head h2 { border: 0; padding: 0; margin: 0; font-size: 13.5px; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* 权限矩阵保存条：矩阵很长，保存按钮吸在视口底部（卡片 padding 18px 20px 需负边距抵消） */
+.perm-save {
+  position: sticky; bottom: 0; z-index: 5;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 12px -20px -18px; padding: 12px 20px;
+  background: rgba(253, 251, 245, .96);
+  backdrop-filter: saturate(1.3) blur(8px); -webkit-backdrop-filter: saturate(1.3) blur(8px);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-m) var(--r-m);
+}
+/* 矩阵里的开关列：窄一点，行高松一点更好点 */
+table.mx td.grp, table.mx th.grp { text-align: center; }
+
+/* 六列统计卡（账龄分桶）：一行放完，不留 4+3 的尾巴 */
+.stats.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.stats.six .stat { padding: 14px 14px 13px; }
+.stats.six .stat .num { font-size: 19px; letter-spacing: -.2px; }
+.stats.six .stat .label { font-size: 12px; }
+.stats.six .stat .sub { font-size: 11.5px; line-height: 1.5; }
+@media (max-width: 1180px) { .stats.six { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .stats.six { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 发票页合同多选：列表项单行省略，避免长合同名把行撑成两截、列高参差 */
+.pick-list { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.pk .pk-name {
+  flex: 1 1 auto; min-width: 0;
+  font-family: var(--ff); font-size: 13px; color: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pk .pk-no {
+  flex: 0 0 auto; font-family: var(--fm); font-size: 11.5px;
+  color: var(--ink-4); letter-spacing: 0;
+}
+.pk:has(input:checked) .pk-no { color: var(--accent); }
+
+/* 空状态：.empty 直接放在卡片里（不在表格单元格内）时，SVG 没有尺寸会撑满整屏 */
+.empty > svg {
+  width: 32px; height: 32px; flex: 0 0 32px;
+  margin-bottom: 10px; color: #C9D3E2;
+}
+/* 卡片本身已有边框，内嵌空状态不再套一层虚线框 */
+.card > .empty, .card .empty.in-card { border: 0; background: none; }
+.card > .empty p { font-size: 14px; font-weight: 600; color: var(--ink-2); margin: 0 0 5px; }
+.card > .empty span { font-size: 12.5px; color: var(--ink-4); margin-bottom: 14px; }

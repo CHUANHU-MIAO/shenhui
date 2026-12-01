@@ -12,8 +12,8 @@
 
   function enhance(select) {
     if (!select || select.dataset.ssReady === '1') return;
-    // 选项太少没必要加筛选框（2 个以内直接选更快）
-    if (select.options.length <= 3) return;
+    // 选项少于 8 个时不加筛选框：短列表一眼扫完，多一条输入框反而把同排字段压得高低不匀
+    if (select.options.length < 8) return;
     select.dataset.ssReady = '1';
 
     var box = document.createElement('input');

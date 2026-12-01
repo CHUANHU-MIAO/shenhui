@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}人员交接{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}" style="color:var(--ink-4)">部门与权限</a><i>/</i><b>人员交接</b>{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>人员交接</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -13,10 +13,23 @@
   </div>
 </div>
 
-<div class="card">
-  <h2>第一步：选择离任人</h2>
-  <form method="get" class="form-grid cols-3">
-    <div class="field">
+<div class="card tight">
+  <div class="steps">
+    <div class="step {{ 'done' if source else 'now' }}">
+      <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>1</span></span>选择离任人
+    </div>
+    <div class="ln {{ 'done' if source }}"></div>
+    <div class="step {{ 'done' if source and total else 'now' if source else '' }}">
+      <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>2</span></span>确认记录
+    </div>
+    <div class="ln {{ 'done' if source and total }}"></div>
+    <div class="step {{ 'now' if source and total }}">
+      <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>3</span></span>选择接收人
+    </div>
+  </div>
+
+  <form method="get" class="flex" style="gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--line-2)">
+    <div class="field" style="flex:1;max-width:420px">
       <label>离任人</label>
       <select name="from_user_id" onchange="this.form.submit()" data-searchable data-ss-placeholder="筛选姓名/工号">
         <option value="">— 请选择 —</option>
@@ -33,25 +46,47 @@
   </form>
 </div>
 
+{% if not source %}
+<div class="card">
+  <div class="empty">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16 11.5h5M18.5 9v5"/></svg>
+    <p>先选择要交接的离任人</p>
+    <span>选好后会列出该账号名下的合同、客户、时效文件与跟进记录，再勾选要转交的部分</span>
+  </div>
+</div>
+{% endif %}
+
 {% if source %}
+{# 名下无记录时不必进入选择接收人，直接告知可以停用/删除 #}
+{% if not total %}
+<div class="card">
+  <h2>第二步：确认要转交的记录 <span class="muted small">{{ source.real_name }} 名下共 0 条</span></h2>
+  <div class="empty">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    <p>{{ source.real_name }} 名下没有需要转交的记录</p>
+    <span>可以直接在账号管理中停用或删除该账号</span>
+    <a class="btn sm ghost" href="{{ url_for('admin.admin_home') }}">去账号管理</a>
+  </div>
+</div>
+{% else %}
 <div class="card">
   <h2>第二步：确认要转交的记录 <span class="muted small">{{ source.real_name }} 名下共 {{ total }} 条</span></h2>
-  <form method="post">
+  <form method="post" id="hoForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="from_user_id" value="{{ source.id }}">
 
     <div class="tbl-wrap">
       <table>
         <thead><tr>
-          <th style="width:44px"></th>
-          <th style="width:140px">类别</th>
+          <th style="width:44px" class="pick"><input type="checkbox" id="hoAll" aria-label="全选类别"></th>
+          <th style="width:150px">类别</th>
           <th style="width:110px">名下条数</th>
           <th>转交后变化</th>
         </tr></thead>
         <tbody>
           {% for key, label, hint in scopes %}
           <tr>
-            <td><input type="checkbox" name="scopes" value="{{ key }}" {{ 'checked' if counts[key] }} {{ 'disabled' if not counts[key] }}></td>
+            <td class="pick"><input type="checkbox" class="ho-pick" name="scopes" value="{{ key }}" {{ 'checked' if counts[key] }} {{ 'disabled' if not counts[key] }}></td>
             <td><b>{{ label }}</b></td>
             <td class="num" style="font-family:var(--fm);font-weight:600">{{ counts[key] }}</td>
             <td class="muted small">{{ hint }}{% if not counts[key] %} · 无记录{% endif %}</td>
@@ -60,14 +95,11 @@
         </tbody>
       </table>
     </div>
-    {% if not total %}
-    <div class="flash">该账号名下没有需要转交的记录，可以直接停用或删除。</div>
-    {% endif %}
 
     <h2 class="mt24">第三步：选择接收人</h2>
     <div class="form-grid cols-2">
       <div class="field">
-        <label>接收人 *</label>
+        <label>接收人 <span class="req">*</span></label>
         <select name="to_user_id" required data-searchable data-ss-placeholder="筛选姓名/工号">
           <option value="">— 请选择 —</option>
           {% for u in receivers if u.id != source.id %}
@@ -79,11 +111,32 @@
       </div>
     </div>
 
-    <div class="form-actions">
+    <div class="fcatch" style="margin:16px -20px -18px">
       <button class="btn" type="submit" onclick="return confirm('确认把 {{ source.real_name }} 勾选的记录转交给接收人？转交后原账号名下将清空。')">执行转交</button>
+      <div class="grow"></div>
       <span class="muted small">接收人所在部门会一并写入记录，保证其能看到转交后的数据</span>
     </div>
   </form>
 </div>
+
+<script>
+(function () {
+  var all = document.getElementById('hoAll');
+  if (!all) return;
+  var picks = Array.prototype.slice.call(document.querySelectorAll('.ho-pick')).filter(function (el) { return !el.disabled; });
+  function sync() {
+    var on = picks.filter(function (el) { return el.checked; }).length;
+    all.checked = picks.length > 0 && on === picks.length;
+    all.indeterminate = on > 0 && on < picks.length;
+  }
+  all.addEventListener('change', function () {
+    picks.forEach(function (el) { el.checked = all.checked; });
+    sync();
+  });
+  picks.forEach(function (el) { el.addEventListener('change', sync); });
+  sync();
+})();
+</script>
+{% endif %}
 {% endif %}
 {% endblock %}

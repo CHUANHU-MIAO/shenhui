@@ -1,40 +1,74 @@
 {% extends "base.html" %}
 {% block title %}应收账龄{% endblock %}
-{% block crumb %}合同管理 / 应收账龄{% endblock %}
+{% block crumb %}<span>合同管理</span><i>/</i><b>应收账龄</b>{% endblock %}
 {% block content %}
-<h1 class="mb16">应收账龄</h1>
-<p class="muted mb16">应收余额 = 合同额 − 有效收款，从明细实时计算，不存冗余字段；开票与收款分别登记，互不替代。</p>
-<div class="card">
-  <div class="row-between">
-    <h2>账龄汇总</h2>
-    <div>
-      <a class="btn primary" href="{{ url_for('receivables.new_payment') }}">登记收款</a>
-      <a class="btn ghost" href="{{ url_for('receivables.new_invoice') }}">登记发票</a>
-      <a class="btn gold" href="{{ url_for('receivables.invoice_ocr_page') }}" title="OCR 识别发票，自动填表">OCR 识别发票</a>
-    </div>
+
+{# 分桶 → 色调：越久越重，未逾期用中性，无到期日单独灰 #}
+{% set tone = {'未逾期': 'ok', '1-30天': 'warn', '31-60天': 'warn', '61-90天': 'danger',
+               '91-180天': 'danger', '180天以上': 'danger', '无到期日': ''} %}
+
+<div class="page-head">
+  <div>
+    <h1>应收账龄</h1>
+    <div class="sub">应收余额 = 合同额 − 有效收款，从明细实时计算，不存冗余字段 · 开票与收款分别登记，互不替代 · 未收合计 <b class="money-inline" style="color:var(--gold)">¥ {{ '{:,.2f}'.format(total_balance) }}</b></div>
   </div>
-  <div class="stats">
-    {% for bucket, amount in summary.items() %}
-    <div class="stat"><div class="num">{{ '{:,.0f}'.format(amount) }}</div><div class="label">{{ bucket }}</div></div>
-    {% endfor %}
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('receivables.invoice_ocr_page') }}" title="上传发票扫描件，OCR 识别后自动填表">OCR 识别发票</a>
+    <a class="btn ghost" href="{{ url_for('receivables.new_invoice') }}">登记发票</a>
+    <a class="btn" href="{{ url_for('receivables.new_payment') }}">+ 登记收款</a>
   </div>
 </div>
-<div class="card">
-  <h2>合同应收明细</h2>
-  <div class="tbl-wrap">
+
+<div class="stats six">
+  {% for bucket, amount in cards %}
+  <div class="stat {{ 'v-ok' if tone.get(bucket)=='ok' else 'v-warn' if tone.get(bucket)=='warn' else 'v-danger' if tone.get(bucket)=='danger' else '' }}">
+    <div class="top">
+      <span class="label">{{ bucket }}</span>
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18V9M9.5 18V5M15 18v-6M20.5 18v-9"/></svg></span>
+    </div>
+    <div class="num" style="font-size:19px">{% if amount %}{{ '{:,.2f}'.format(amount) }}{% else %}<span style="color:var(--ink-4)">0.00</span>{% endif %}</div>
+    <div class="sub">{% if bucket == '未逾期' and no_due %}应收余额（另有 {{ '{:,.2f}'.format(no_due) }} 无到期日）{% else %}应收余额（元）{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll" style="max-height:calc(100vh - 380px)">
   <table>
-    <thead><tr><th>合同</th><th>合同额</th><th>已收款</th><th>应收余额</th><th>账龄</th><th>分桶</th></tr></thead>
+    <thead><tr>
+      <th style="min-width:260px">合同</th>
+      <th class="right" style="width:130px">合同额</th>
+      <th class="right" style="width:130px">已收款</th>
+      <th class="right" style="width:130px">应收余额</th>
+      <th style="width:96px">到期日</th>
+      <th class="right" style="width:88px">账龄</th>
+      <th style="width:104px">分桶</th>
+    </tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
-        <td><a href="{{ url_for('contracts.contract_detail', cid=r.contract.id) }}">{{ r.contract.contract_no }}</a> {{ r.contract.name }}</td>
-        <td class="right">{{ '{:,.2f}'.format(r.contract.amount or 0) }}</td>
-        <td class="right">{{ '{:,.2f}'.format(r.received) }}</td>
-        <td class="right"><b>{{ '{:,.2f}'.format(r.balance) }}</b></td>
-        <td class="right">{{ r.aging_days if r.aging_days is not none else '—' }}</td>
-        <td>{{ r.bucket }}</td>
+        <td>
+          <b><a href="{{ url_for('contracts.contract_detail', cid=r.contract.id) }}">{{ r.contract.name }}</a></b>
+          <div class="sub2 mono">{{ r.contract.contract_no }} · {{ r.contract.party_name or '—' }}</div>
+        </td>
+        <td class="right num money-cell">{{ '{:,.2f}'.format(r.contract.amount or 0) }}</td>
+        <td class="right num" style="font-family:var(--fm);color:var(--ink-2)">{{ '{:,.2f}'.format(r.received) }}</td>
+        <td class="right num money-cell" style="color:{{ 'var(--ink-4)' if r.balance <= 0 else 'var(--gold)' }}">{{ '{:,.2f}'.format(r.balance) }}</td>
+        <td class="mono nowrap">{{ r.contract.end_date or '—' }}</td>
+        <td class="right num" style="font-family:var(--fm);color:{{ 'var(--danger)' if r.aging_days is not none and r.aging_days > 90 else 'var(--warn)' if r.aging_days is not none and r.aging_days > 0 else 'var(--ink-3)' }}">
+          {% if r.aging_days is none %}—{% elif r.aging_days < 0 %}未到期{% else %}{{ r.aging_days }} 天{% endif %}
+        </td>
+        <td><span class="badge {{ tone.get(r.bucket, '') }}">{{ r.bucket }}</span></td>
       </tr>
-    {% else %}<tr><td colspan="6" class="empty">暂无合同</td></tr>{% endfor %}
+    {% else %}
+      <tr><td colspan="7">
+        <div class="empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 18V9M9.5 18V5M15 18v-6M20.5 18v-9"/></svg>
+          <p>还没有可统计的合同</p>
+          <span>登记合同并录入收款后，这里按到期日自动分桶</span>
+        </div>
+      </td></tr>
+    {% endfor %}
     </tbody>
   </table>
   </div>
