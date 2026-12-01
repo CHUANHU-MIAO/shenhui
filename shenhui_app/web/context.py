@@ -8,6 +8,7 @@ from datetime import date
 from config import (
     MODULE_KEYS, MODULE_LABELS, ACTION_KEYS, ACTION_LABELS,
     DICT_CATEGORIES, CATEGORY_DEFAULT, CONTRACT_TYPES, CUSTOMER_TYPES,
+    module_enabled,
 )
 from models import DictItem, LEVEL_LABELS
 
@@ -49,6 +50,8 @@ def inject_common():
         "previewable": previewable,
         "dict_options": dict_options,
         "LAB_FEATURES": _lab_features(),
+        # 模板里用它隐藏交付时关掉的入口（含不在权限矩阵里的 file_library / assistant / lab）
+        "module_enabled": module_enabled,
         "MODULE_KEYS": MODULE_KEYS,
         "MODULE_LABELS": MODULE_LABELS,
         "ACTION_KEYS": ACTION_KEYS,

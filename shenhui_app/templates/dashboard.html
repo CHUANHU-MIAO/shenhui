@@ -23,8 +23,10 @@
     <div class="sub">{{ today.strftime('%Y 年 %m 月 %d 日') }} · 共 <b>{{ todos|length }}</b> 条事项进入提醒窗口</div>
   </div>
   <div class="act">
-    {% if current_user.has_permission('contract','view') %}
+    {% if current_user.has_permission('contract','view') and module_enabled('file_library') %}
     <a class="btn ghost" href="{{ url_for('file_library.library') }}">统一文件库</a>
+    {% endif %}
+    {% if current_user.has_permission('contract','view') %}
     <a class="btn gold" href="{{ url_for('dashboard.export_report') }}" title="导出含概览/合同/应收/时效的经营报告 Excel">一键导出报告</a>
     {% endif %}
   </div>
@@ -158,6 +160,7 @@
   </div>
 </div>
 
+{% if module_enabled('lab') %}
 <div class="card">
   <h2>扩展功能 <span class="muted small">二期规划 · 建设中</span>
     <a href="{{ url_for('lab.index') }}" class="muted small" style="margin-left:auto;font-weight:400">查看全部 →</a>
@@ -171,4 +174,5 @@
     {% endfor %}
   </div>
 </div>
+{% endif %}
 {% endblock %}

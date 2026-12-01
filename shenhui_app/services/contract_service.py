@@ -104,17 +104,17 @@ def resolve_party(data, actor, create=False, source="合同登记"):
 
 
 def validate_party(data):
-    """类型决定必选主数据：销售合同必须挂客户，采购合同必须挂供应商。"""
-    role = masterdata.party_role(data.get("type"))
-    if role == masterdata.PARTY_CUSTOMER and not data.get("customer_id"):
-        raise ValidationError("销售合同必须关联客户档案", data)
-    if role == masterdata.PARTY_SUPPLIER and not data.get("supplier_id"):
-        raise ValidationError("采购合同必须关联供应商档案", data)
-    if role is None and not (
+    """对方主体至少要有一个来源：选了档案，或填了对方单位（后者会自动建档）。
+
+    不再强制"销售合同必须挂客户档案"：登记时经常是第一次合作，
+    要求先跑去建档再回来登记会把录入口堵住。改为填了名称就自动建档，
+    缺的字段由首页「资料待补全」待办提醒补——入口宽松，数据不丢。
+    """
+    if not (
         data.get("customer_id") or data.get("supplier_id")
         or (data.get("counterparty") or "").strip()
     ):
-        raise ValidationError("请选择客户/供应商档案，或填写对方单位", data)
+        raise ValidationError("请填写对方单位，或选择客户/供应商档案", data)
 
 
 def check_duplicate(data, exclude_id=None):
@@ -148,7 +148,8 @@ def create_contract(data, actor, extra_info=None, force=False, save_files=None):
     """登记合同用例。返回 (contract, n_files, file_errors, dupes)。"""
     if not data.get("name"):
         raise ValidationError("合同名称必填", data)
-    resolve_party(data, actor, create=False)
+    # 未选档案但填了对方单位时自动建档（名称已存在则直接关联，不重复建）
+    resolve_party(data, actor, create=True, source="合同登记")
     validate_party(data)
     if not data.get("contract_no"):
         data["contract_no"] = rules.next_contract_no(
@@ -183,7 +184,7 @@ def update_contract(contract, data, actor, extra_info=None, force=False, save_fi
     if not data.get("name"):
         raise ValidationError("合同名称必填", data)
     old_party = (contract.customer_id, contract.supplier_id)
-    resolve_party(data, actor, create=False)
+    resolve_party(data, actor, create=True, source="合同编辑")
     validate_party(data)
     dupes = check_duplicate(data, exclude_id=contract.id)
     if dupes and not force:

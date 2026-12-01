@@ -267,16 +267,17 @@ class PartyHandoverFollowupTest(unittest.TestCase):
 
     # ------------------------------------------------------------ 字典与表单
 
-    def test_10_region_dict_and_datalist(self):
+    def test_10_region_picker_installed(self):
+        """地区候选改为全国区划（后端检索），页面挂的是 data-region-picker，不再用 datalist。"""
         self.assertIn("region", DICT_CATEGORIES)
-        self.assertIn("region", DICT_DEFAULTS)
         client = self.app.test_client()
         with client.session_transaction() as s:
             s["_user_id"] = str(self.admin_id)
             s["_fresh"] = True
         html = client.get("/customers/new").get_data(as_text=True)
-        self.assertIn('id="regionOptions"', html, "全局地区 datalist 应渲染")
-        self.assertIn('list="regionOptions"', html, "地区输入框应挂到字典")
+        self.assertIn('data-region-picker', html, "地区输入框应挂地区选择器")
+        self.assertIn('/static/js/region-picker.js', html, "地区选择器脚本应加载")
+        self.assertNotIn('id="regionOptions"', html, "不再注入全量 datalist")
 
     def test_11_handover_page_renders(self):
         client = self.app.test_client()

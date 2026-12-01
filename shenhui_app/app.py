@@ -61,11 +61,13 @@ def create_app(config_class=Config):
     from blueprints.seals import bp as seals_bp
     from blueprints.file_library import bp as file_library_bp
     from blueprints.api import bp as api_bp
+    from blueprints.regions import bp as regions_bp
+    from blueprints.search import bp as search_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, lab_bp, receivables_bp, assistant_bp,
-        employees_bp, seals_bp, file_library_bp, handover_bp, api_bp,
+        employees_bp, seals_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
     ):
         app.register_blueprint(bp)
 

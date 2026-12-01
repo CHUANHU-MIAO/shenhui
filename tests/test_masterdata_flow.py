@@ -1,11 +1,12 @@
 """合同 ↔ 主数据联动端到端验证。
 
 覆盖：
-1. 销售合同未选客户 → 拒绝保存（类型决定对方主体）
+1. 销售合同不选客户、只填对方单位 → 保存成功并自动建档（入口不堵）
 2. 选了客户 → 对方单位自动同步、签约快照生成
 3. 采购合同导入 → 自动建供应商档案并挂接
 4. 客户改名 → 合同快照标记待核对（不自动改写合同）
 5. 首页渲染出"客户资料待补全"待办
+6. 自动建档缺的字段 → 进入首页待补全待办
 """
 import os
 import sys
@@ -27,6 +28,7 @@ CUST_NO = "KH-MD-0001"
 CON_NO = "HT-MD-0001"
 IMP_NO = "HT-MD-0002"
 SUP_NAME = "联动测试供应商"
+NEW_PARTY = "名录里没有的外部单位"
 
 
 class TestMasterdataFlow(unittest.TestCase):
@@ -52,10 +54,16 @@ class TestMasterdataFlow(unittest.TestCase):
 
     @classmethod
     def _cleanup(cls):
-        for con in Contract.query.filter(Contract.contract_no.in_([CON_NO, IMP_NO])).all():
+        nos = [CON_NO, IMP_NO, "HT-MD-0004", "HT-MD-0009", "HT-MD-0010", "HT-MD-0011"]
+        for con in Contract.query.filter(Contract.contract_no.in_(nos)).all():
             db.session.delete(con)
         for sup in Supplier.query.filter_by(name=SUP_NAME).all():
             db.session.delete(sup)
+        for name in (NEW_PARTY, "自动建档供应商甲"):
+            for cus in Customer.query.filter_by(name=name).all():
+                db.session.delete(cus)
+            for sup in Supplier.query.filter_by(name=name).all():
+                db.session.delete(sup)
         for cus in Customer.query.filter_by(customer_no=CUST_NO).all():
             db.session.delete(cus)
         db.session.commit()
@@ -67,17 +75,62 @@ class TestMasterdataFlow(unittest.TestCase):
             s["_fresh"] = True
         return c
 
-    def test_01_sales_contract_requires_customer(self):
+    def test_01_sales_contract_auto_creates_customer(self):
+        """不选客户档案、只填对方单位 → 直接保存成功，并自动建一条客户档案。
+
+        改的是录入口径：不再要求"先去建档"，登记以合同为主、档案为副；
+        缺的字段由首页待办提醒补全（见 test_05）。
+        """
         c = self._client()
         r = c.post("/contracts/new", data={
-            "contract_no": CON_NO, "name": "缺客户的销售合同",
-            "type": "销售合同", "counterparty": "名录里没有的外部单位",
+            "contract_no": CON_NO, "name": "未选档案的销售合同",
+            "type": "销售合同", "customer_id": "", "counterparty": NEW_PARTY,
             "amount": "1000", "status": "pending",
         }, follow_redirects=True)
         self.assertEqual(r.status_code, 200)
-        self.assertIn("销售合同必须关联客户档案", r.get_data(as_text=True))
         with self.app.app_context():
-            self.assertIsNone(Contract.query.filter_by(contract_no=CON_NO).first())
+            con = Contract.query.filter_by(contract_no=CON_NO).first()
+            self.assertIsNotNone(con, "只填对方单位也应能保存")
+            self.assertIsNotNone(con.customer_id, "应自动建档并挂接客户外键")
+            customer = db.session.get(Customer, con.customer_id)
+            self.assertEqual(customer.name, NEW_PARTY)
+            self.assertEqual(customer.owner_id, self.admin_id, "建档人负责人归登记人")
+            self.assertTrue(customer.customer_no.startswith("KH-"), "自动建档走 KH 编号")
+            # 只拿到名称：信用代码、地区、地址都缺 → 首页待办里会出现
+            missing = masterdata.missing_fields(masterdata.PARTY_CUSTOMER, customer)
+            self.assertIn("credit_code", missing)
+            self.assertIn("region", missing)
+
+    def test_01b_purchase_contract_auto_creates_supplier(self):
+        """采购合同同理：不选供应商档案，只填对方单位 → 自动建供应商档案。"""
+        c = self._client()
+        r = c.post("/contracts/new", data={
+            "contract_no": "HT-MD-0011", "name": "未选档案的采购合同",
+            "type": "采购合同", "supplier_id": "", "counterparty": "自动建档供应商甲",
+            "amount": "2000", "status": "pending",
+        }, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        with self.app.app_context():
+            con = Contract.query.filter_by(contract_no="HT-MD-0011").first()
+            self.assertIsNotNone(con)
+            self.assertIsNotNone(con.supplier_id, "采购合同应自动挂供应商")
+            supplier = db.session.get(Supplier, con.supplier_id)
+            self.assertEqual(supplier.name, "自动建档供应商甲")
+            self.assertTrue(supplier.supplier_no.startswith("GYS-"))
+            self.assertEqual(supplier.data_source, "合同登记")
+
+    def test_01c_empty_party_rejected(self):
+        """两个都不给（不选档案、也不填对方单位）仍然拒绝——对方主体不能凭空没有。"""
+        c = self._client()
+        r = c.post("/contracts/new", data={
+            "contract_no": "HT-MD-0010", "name": "无对方单位",
+            "type": "销售合同", "customer_id": "", "counterparty": "",
+            "amount": "100", "status": "pending",
+        }, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("请填写对方单位", r.get_data(as_text=True))
+        with self.app.app_context():
+            self.assertIsNone(Contract.query.filter_by(contract_no="HT-MD-0010").first())
 
     def test_02_contract_freezes_snapshot(self):
         with self.app.app_context():

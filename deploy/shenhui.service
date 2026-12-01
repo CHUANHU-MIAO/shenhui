@@ -14,8 +14,10 @@ Environment=SHENHUI_HOST=127.0.0.1
 Environment=SHENHUI_DATA_DIR=/opt/shenhui/runtime
 Environment=PYTHONUNBUFFERED=1
 # 交付裁剪：客户没买的模块在这里关掉，导航隐藏、路由 404，源码与数据不动。
-# 例：只交付合同/客户/时效 → supplier,employee,seal
-#Environment=SHENHUI_OFF_MODULES=supplier,employee,seal
+# 可关的 key：contract expiry customer supplier dept employee seal
+#             file_library（统一文件库） assistant（AI 助手） lab（扩展功能整组）
+# 当前按交付口径关掉：员工档案、印章登记、统一文件库、AI 助手、扩展功能
+Environment=SHENHUI_OFF_MODULES=employee,seal,file_library,assistant,lab
 # 数据库连接串由安装脚本写入，含密码，权限 640 root:www-data
 EnvironmentFile=-/etc/shenhui/db.env
 ExecStart=/opt/shenhui/.venv/bin/python3 /opt/shenhui/shenhui_app/app.py

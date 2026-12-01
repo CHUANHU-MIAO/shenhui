@@ -24,21 +24,19 @@
       {% for v, l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
       {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
     </select></div>
-    <div class="field" id="fCustomer"><label>客户档案 <span class="muted small">销售合同的对方主体</span></label>
+    <div class="field" id="fCustomer"><label>客户档案 <span class="muted small">可选，不选则按对方单位自动建档</span></label>
       <select name="customer_id" id="cCustomer" data-searchable data-ss-placeholder="筛选客户">
-        <option value="">— 请选择客户 —</option>
+        <option value="">— 不选，按下方对方单位自动建档 —</option>
         {% for c in customers %}<option value="{{ c.id }}" {{ 'selected' if get('customer_id')|string==c.id|string }}>{{ c.name }}</option>{% endfor %}
       </select>
-      <div class="muted small" style="margin-top:4px">没有客户档案？<a href="{{ url_for('customers.new_customer') }}" target="_blank">先去建档</a></div>
     </div>
-    <div class="field" id="fSupplier"><label>供应商档案 <span class="muted small">采购合同的对方主体</span></label>
+    <div class="field" id="fSupplier"><label>供应商档案 <span class="muted small">可选，不选则按对方单位自动建档</span></label>
       <select name="supplier_id" id="cSupplier" data-searchable data-ss-placeholder="筛选供应商">
-        <option value="">— 请选择供应商 —</option>
+        <option value="">— 不选，按下方对方单位自动建档 —</option>
         {% for s in suppliers %}<option value="{{ s.id }}" {{ 'selected' if get('supplier_id')|string==s.id|string }}>{{ s.name }}</option>{% endfor %}
       </select>
-      <div class="muted small" style="margin-top:4px">没有供应商档案？<a href="{{ url_for('suppliers.new_supplier') }}" target="_blank">先去建档</a></div>
     </div>
-    <div class="field"><label>对方单位 <span class="muted small">合同上的签约主体写法</span></label><input name="counterparty" id="cCounterparty" value="{{ get('counterparty') }}">
+    <div class="field"><label>对方单位 <span class="muted small">合同上的签约主体写法；没选档案时按此名称建档</span></label><input name="counterparty" id="cCounterparty" value="{{ get('counterparty') }}">
       <div class="muted small" id="cPartyHint" style="margin-top:4px;display:none"></div></div>
     <div class="field"><label>金额（元）</label><input name="amount" type="number" step="0.01" value="{{ get('amount', 0) }}"></div>
     <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ get('sign_date') or '' }}"></div>
@@ -46,7 +44,7 @@
     <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ get('end_date') or '' }}"></div>
     <div class="field"><label>状态</label><select name="status">
       {% for v,l in [('pending','待签署'),('active','履行中'),('archived','已归档'),('terminated','已终止')] %}<option value="{{ v }}" {{ 'selected' if get('status','pending')==v }}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" list="regionOptions" placeholder="可选择或直接输入"></div>
+    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
     <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
       {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
     <div class="field full"><label>备注</label><textarea name="remark">{{ get('remark') }}</textarea></div>
@@ -85,8 +83,9 @@
     var r = role();
     if (fC) fC.hidden = (r === 'supplier');
     if (fS) fS.hidden = (r === 'customer');
-    if (selC) { selC.disabled = (r === 'supplier'); selC.required = (r === 'customer'); }
-    if (selS) { selS.disabled = (r === 'customer'); selS.required = (r === 'supplier'); }
+    // 档案不是必选：留空时后端按「对方单位」自动建档，因此这里不设 required
+    if (selC) selC.disabled = (r === 'supplier');
+    if (selS) selS.disabled = (r === 'customer');
     checkDiff();
   }
   function selectedName() {
@@ -103,6 +102,13 @@
       hint.style.display = '';
       hint.style.color = 'var(--warn)';
       hint.textContent = '与所选档案名称不一致（档案：' + pname + '），将按合同上的写法保存。';
+    } else if (!pname && typed) {
+      var r = role();
+      var who = r === 'supplier' ? '供应商' : (r === 'customer' ? '客户' : '客户/供应商');
+      hint.style.display = '';
+      hint.style.color = 'var(--ink-3)';
+      hint.textContent = '未选档案：保存时按「' + typed + '」自动建一条' + who
+        + '档案（已有同名档案则直接关联），缺的字段会在首页待办里提醒补全。';
     } else {
       hint.style.display = 'none';
       hint.textContent = '';

@@ -5,7 +5,7 @@
 <h1 class="mb16">合同看板</h1>
 <div class="stats">
   <div class="stat"><div class="num">{{ total }}</div><div class="label">合同总数</div></div>
-  <div class="stat"><div class="num">{{ '{:,.0f}'.format(amount) }}</div><div class="label">合同金额合计（元）</div></div>
+  <div class="stat"><div class="num money">{{ '{:,.0f}'.format(amount) }}</div><div class="label">合同金额合计（元）</div></div>
   <div class="stat"><div class="num">{{ status_count|length }}</div><div class="label">状态种类</div></div>
   <div class="stat"><div class="num">{{ region_count|length }}</div><div class="label">涉及地区</div></div>
 </div>

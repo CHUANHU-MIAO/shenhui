@@ -7,7 +7,7 @@ import os
 
 from config import (
     Config, ensure_dirs, MODULE_KEYS, ACTION_KEYS, DICT_DEFAULTS,
-    SUPER_ADMIN, DICT_CATEGORIES,
+    SUPER_ADMIN, DICT_CATEGORIES, LEGACY_REGION_DEFAULTS,
 )
 from extensions import db
 from models import Dept, Role, Permission, DictItem, Setting, User, set_setting
@@ -182,6 +182,33 @@ def _backfill_contract_parties():
         db.session.commit()
 
 
+def _drop_duplicate_region_dicts():
+    """清掉早期写进字典、且内置全国区划里已经有的地区项。
+
+    早期版本没有区划数据，把 26 个常用城市塞进字典当候选；现在候选由
+    data/regions.json 提供，留着会出现"邯郸"和"邯郸市"两条并列。
+    只处理这几条旧默认值，且只在内置数据里能找到对应条目时才删：
+    "雄安新区"这类内置没有的保留，企业自己加的地区一律不动。
+    """
+    from services import region_service
+
+    builtin_names = {row[0] for row in region_service._builtin()}
+    if not builtin_names:
+        return 0
+    legacy = set(LEGACY_REGION_DEFAULTS)
+    stale = []
+    for item in DictItem.query.filter_by(category="region").all():
+        value = (item.value or "").strip()
+        if value not in legacy:
+            continue
+        # "邯郸" 对应内置的 "邯郸市"、"北京" 对应 "北京市"：前缀命中即视为重复
+        if value in builtin_names or any(n.startswith(value) for n in builtin_names):
+            stale.append(item)
+    for item in stale:
+        db.session.delete(item)
+    return len(stale)
+
+
 def seed_department_permissions(dept_id=None, defaults=None):
     """为部门生成权限矩阵行（已存在则不覆盖）。defaults 可指定各模块允许的动作。"""
     depts = [db.session.get(Dept, dept_id)] if dept_id else Dept.query.all()
@@ -305,6 +332,8 @@ def init_db():
             it.status = "停用"
         else:
             it.status = "启用"
+
+    _drop_duplicate_region_dicts()
 
     admin = User.query.filter_by(username="admin").first()
     if admin is None:

@@ -13,7 +13,7 @@
     <div class="field"><label>分类</label><input name="category" value="{{ get('category') }}" list="supplierCats" placeholder="如：材料供应 / 专业分包">
       <datalist id="supplierCats">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
     </div>
-    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" list="regionOptions" placeholder="可选择或直接输入"></div>
+    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
     <div class="field"><label>双身份</label>
       <label style="display:flex;align-items:center;gap:6px;height:34px;font-weight:400;color:var(--ink-2);letter-spacing:0">
         <input type="checkbox" name="also_customer" value="1" {{ 'checked' if also_customer_checked }}> 同时作为客户

@@ -42,19 +42,25 @@ DICT_DEFAULTS = {
     "customer_type": ["企业", "政府/事业单位", "个人", "其他"],
     "customer_level": ["A", "B", "C"],
     "archive_category": ["荣誉资质", "专利证书", "企业资质"],
-    # 地区口径：城市级清单，客户 / 合同 / 供应商三处共用。
-    # 管理员可在「后台 → 基础字典 → 地区」增删；表单允许手输，历史自由文本不受影响。
-    "region": [
-        "邯郸", "石家庄", "保定", "唐山", "廊坊", "沧州", "邢台", "衡水",
-        "张家口", "承德", "秦皇岛", "雄安新区",
-        "北京", "天津", "上海", "重庆",
-        "太原", "济南", "郑州", "西安", "武汉", "南京", "杭州", "广州", "深圳", "成都",
-    ],
+    # 地区候选来自内置全国行政区划（data/regions.json，3393 条，/regions/search 检索），
+    # 这里不再塞默认城市，避免与内置数据重复。管理员仍可在「后台 → 基础字典 → 地区」
+    # 添加企业常用地区，搜索时会合并且排在前面；表单允许手输，历史自由文本不受影响。
+    "region": [],
 }
 # 兼容旧代码引用
 CATEGORY_DEFAULT = DICT_DEFAULTS["archive_category"]
 CONTRACT_TYPES = DICT_DEFAULTS["contract_type"]
 CUSTOMER_TYPES = DICT_DEFAULTS["customer_type"]
+
+# 早期版本把 26 个常用城市写进字典表充当地区候选。现在候选来自内置全国区划
+# （data/regions.json + /regions/search），init-db 会清掉与内置重复的这几条，
+# 企业自己加的地区（以及"雄安新区"这类内置没有的）保持不动。
+LEGACY_REGION_DEFAULTS = [
+    "邯郸", "石家庄", "保定", "唐山", "廊坊", "沧州", "邢台", "衡水",
+    "张家口", "承德", "秦皇岛", "雄安新区",
+    "北京", "天津", "上海", "重庆",
+    "太原", "济南", "郑州", "西安", "武汉", "南京", "杭州", "广州", "深圳", "成都",
+]
 
 ALLOWED_EXTENSIONS = {
     "pdf", "jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "webp",
@@ -65,7 +71,11 @@ ALLOWED_EXTENSIONS = {
 # ---------------------------------------------------------------- 交付模块开关
 # 客户只买部分模块时，用环境变量关掉其余模块：导航隐藏、路由 404、权限判定直接无权，
 # 表结构与源码保持完整（数据还在，日后加购只需改一个环境变量）。
-#   SHENHUI_OFF_MODULES=supplier,seal
+#   SHENHUI_OFF_MODULES=supplier,employee,seal
+#   SHENHUI_OFF_MODULES=employee,seal,file_library,assistant,lab
+# 可用的 key：
+#   contract expiry customer supplier dept employee seal   ← 权限矩阵里的模块
+#   file_library（统一文件库） assistant（AI 助手） lab（扩展功能整组）← 无权限行，只做入口裁剪
 # 也可写进 systemd 的 Environment= 或 start.sh，不建议让客户在界面里自行开关。
 MODULE_OFF_ENV = "SHENHUI_OFF_MODULES"
 

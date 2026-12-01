@@ -4,8 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261130a') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261201a') }}">
   <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261130a') }}" defer></script>
+  <script>
+    /* 折叠状态在首帧前就贴到 <html>，避免侧栏先展开再收起的闪动 */
+    try {
+      if (localStorage.getItem('sh.fold') === '1') document.documentElement.className += ' fold';
+    } catch (e) {}
+  </script>
 </head>
 {% set embed = request.args.get('embed') == '1' %}
 <body class="{{ 'embed' if embed }}">
@@ -72,18 +78,21 @@
       </a>
       {% endif %}
 
-      {% if current_user.has_permission('contract', 'view') %}
+      {% if current_user.has_permission('contract', 'view') and module_enabled('file_library') %}
       <a href="{{ url_for('file_library.library') }}" class="{{ 'active' if request.path.startswith('/files') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 11h18"/></svg></span>
         <span class="tx">统一文件库</span><i class="ndot" title="新增"></i>
       </a>
       {% endif %}
 
+      {% if module_enabled('assistant') %}
       <a href="{{ url_for('assistant.chat_page') }}" class="{{ 'active' if request.path.startswith('/assistant') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a4 4 0 00-4 4v2H6a2 2 0 00-2 2v6a2 2 0 002 2h2v2h8v-2h2a2 2 0 002-2v-6a2 2 0 00-2-2h-2V7a4 4 0 00-4-4z"/><path d="M9 13h.01M15 13h.01M10 17h4"/></svg></span>
         <span class="tx">AI 助手</span><i class="ndot" title="自然语言查询"></i>
       </a>
+      {% endif %}
 
+      {% if module_enabled('lab') %}
       <div class="group">扩展功能 <span class="gnew">NEW</span></div>
       {% for f in LAB_FEATURES %}
       <a href="{{ url_for('lab.feature', key=f.key) }}" class="{{ 'active' if request.path.startswith('/lab/' ~ f.key) }}">
@@ -101,6 +110,7 @@
         <span class="tx">{{ f.name }}</span><i class="ndot" title="建设中"></i>
       </a>
       {% endfor %}
+      {% endif %}
 
       <div class="group">账户</div>
       <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}">
@@ -123,7 +133,11 @@
       {% endif %}
     </nav>
     <div class="side-foot">
-      内网专机 · 数据自持<br>版本 V1.1 · 首期
+      <button class="fbtn" id="foldBtn" type="button" title="折叠导航（Ctrl+\\）" aria-label="折叠导航" aria-expanded="true">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 6.5L9 12l5.5 5.5"/><path d="M20 5v14"/></svg></span>
+        <span class="tx">折叠导航</span>
+      </button>
+      <div class="sf-note">内网专机 · 数据自持<br>版本 V1.1 · 首期</div>
     </div>
   </aside>
 
@@ -135,6 +149,12 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </label>
       <div class="crumb">{% block crumb %}首页{% endblock %}</div>
+      <div class="tb-grow"></div>
+      <button class="tsearch" type="button" data-cmdk-open aria-label="全局搜索">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <span>搜索合同、客户、证书</span>
+        <kbd>Ctrl K</kbd>
+      </button>
       <div class="me">
         <div class="who2">
           <b>{{ current_user.real_name }}</b>
@@ -153,6 +173,41 @@
       {% block content %}{% endblock %}
     </div>
   </main>
+</div>
+
+{# 命令面板的「快速新建」来源：按权限渲染，没有权限的入口不会出现在面板里。
+   放在这里是为了让侧栏导航与新建入口共用同一份权限判断。 #}
+<div id="cmdkSeed" hidden>
+  {% if current_user.has_permission('contract', 'edit') %}
+  <a href="{{ url_for('contracts.new_contract') }}" data-title="登记合同" data-drawer="登记合同"></a>
+  {% endif %}
+  {% if current_user.has_permission('customer', 'edit') %}
+  <a href="{{ url_for('customers.new_customer') }}" data-title="新建客户" data-drawer="新建客户"></a>
+  {% endif %}
+  {% if current_user.has_permission('supplier', 'edit') %}
+  <a href="{{ url_for('suppliers.new_supplier') }}" data-title="新建供应商" data-drawer="新建供应商"></a>
+  {% endif %}
+  {% if current_user.has_permission('expiry', 'edit') %}
+  <a href="{{ url_for('expiry.new_item') }}" data-title="登记时效文件" data-drawer="登记时效文件"></a>
+  {% endif %}
+</div>
+
+{# 命令面板：Ctrl+K 唤起，静态项来自侧栏，业务项来自 /search #}
+<div class="cmdk" id="cmdk" hidden>
+  <div class="cmdk-mask"></div>
+  <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="全局搜索">
+    <div class="cmdk-in">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+      <input id="cmdkInput" type="text" placeholder="搜索合同号、客户、证书，或跳转功能" autocomplete="off" spellcheck="false" aria-label="搜索关键词">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="cmdk-list" id="cmdkList" role="listbox" aria-label="搜索结果"></div>
+    <div class="cmdk-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+      <span><kbd>Enter</kbd> 打开</span>
+      <span><kbd>Esc</kbd> 关闭</span>
+    </div>
+  </div>
 </div>
 
 {# 抽屉式弹窗：登记/编辑表单在 iframe 内以 embed 模式加载，去侧栏顶栏 #}
@@ -205,10 +260,42 @@ document.addEventListener('change', function (e) {
   box.classList.toggle('has-file', !!(el.files && el.files.length));
 });
 </script>
-{# 全局地区提示：客户 / 合同 / 供应商表单共用 <input list="regionOptions">。
-   字典可后台维护（后台 → 基础字典 → 地区），输入框仍允许手填，历史自由文本不会丢。 #}
-<datalist id="regionOptions">
-  {% for v, l in dict_options('region') %}<option value="{{ l }}"></option>{% endfor %}
-</datalist>
+{# 地区输入框：<input data-region-picker>，输入即搜全国省/市/区县（后端 /regions/search）。
+   候选只是提示，手填任意文本仍然有效，历史自由文本不会丢。 #}
+<script src="/static/js/region-picker.js?v=20261130a" defer></script>
+{# 侧栏折叠：手动折叠到 64px 图标栏（窄屏由 CSS 自动折叠，与此无关）。
+   状态存 localStorage，首帧已在 <head> 内应用。 #}
+<script>
+(function () {
+  var btn = document.getElementById('foldBtn');
+  if (!btn) return;
+  var links = document.querySelectorAll('.sidebar nav a');
+  /* 折叠后只剩图标，靠原生 title 补回名称；展开时去掉，避免多余浮层 */
+  function labelLinks(fold) {
+    Array.prototype.forEach.call(links, function (a) {
+      var tx = a.querySelector('.tx');
+      if (!tx) return;
+      if (fold) a.title = tx.textContent.trim();
+      else a.removeAttribute('title');
+    });
+  }
+  function apply(fold) {
+    document.documentElement.classList.toggle('fold', fold);
+    btn.setAttribute('aria-expanded', fold ? 'false' : 'true');
+    btn.title = (fold ? '展开导航' : '折叠导航') + '（Ctrl+\\）';
+    labelLinks(fold);
+  }
+  apply(document.documentElement.classList.contains('fold'));
+  btn.addEventListener('click', function () {
+    var next = !document.documentElement.classList.contains('fold');
+    apply(next);
+    try { localStorage.setItem('sh.fold', next ? '1' : '0'); } catch (e) {}
+  });
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === '\\') { e.preventDefault(); btn.click(); }
+  });
+})();
+</script>
+<script src="/static/js/command-palette.js?v=20261201a" defer></script>
 </body>
 </html>

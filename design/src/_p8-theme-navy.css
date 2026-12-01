@@ -1,0 +1,80 @@
+/* =====================================================================
+   主题 B · 藏青（档案政务风，改进配比）
+   取原方案 #101B3A / #A9823F / #FAF7F0 的骨架，但重定配比：
+   · 深藏青只做结构色：侧栏、品牌、主按钮、链接、图表
+   · 金色只出现在深色区域（品牌标、当前导航）与金额数字（20px 起）
+   · 状态色完整还给业务：绿 / 橙 / 红 / 灰，金不再兼任警告
+   · 浅底上不出现金色文字（#A9823F 对白底仅 3.5:1）
+   切换方式：<html data-theme="navy">
+   ===================================================================== */
+[data-theme="navy"]{
+  /* 纸感中性阶：暖白 → 墨，取代冷灰 */
+  --n0:#FFFFFF; --n25:#FFFCF7; --n50:#FAF7F0; --n100:#E7DFD1; --n200:#DCD1BF;
+  --n300:#C6B9A3; --n350:#B5A68D; --n400:#9A9081; --n500:#6F6A60; --n600:#544F46;
+  --n700:#3B362D; --n800:#26221B; --n900:#1B2130;
+
+  /* 结构色：深藏青 */
+  --accent:#1C3358; --accent-h:#142744; --accent-d:#0F1E36;
+  --accent-bg:#EDF0F6; --accent-ln:#C9D3E2;
+
+  /* 金：半私有变量，只给金额与深底点缀 */
+  --gold:#A9823F; --gold-lt:#D8BC86;
+
+  /* 状态色在暖底上略降饱和，保持与米白同一色温 */
+  --ok:#256B4A;  --ok-bg:#EAF2EC;  --ok-ln:#C4DACB;
+  --wn:#8A5600;  --wn-bg:#F8EFDC;  --wn-ln:#E5D3AC;
+  --dg:#A62B22;  --dg-bg:#FAEBE8;  --dg-ln:#EFC8C1;
+
+  --r1:5px; --r2:6px; --r3:10px; --r4:14px;
+  --s1:0 1px 2px rgba(16,27,58,.07);
+  --s2:0 1px 3px rgba(16,27,58,.08),0 10px 28px -14px rgba(16,27,58,.22);
+  --s3:0 28px 64px -20px rgba(16,27,58,.32);
+}
+
+/* ---------- 侧栏：深藏青，全站唯一的深色大块 ---------- */
+[data-theme="navy"] .sb{background:#101B3A;border-right:1px solid #0A1329}
+[data-theme="navy"] .brand{border-bottom:1px solid rgba(255,255,255,.085)}
+[data-theme="navy"] .brand .mk{background:transparent;border:1px solid rgba(216,188,134,.5);color:var(--gold-lt)}
+[data-theme="navy"] .brand .tx b{color:#F2ECE1}
+[data-theme="navy"] .brand .tx em{color:rgba(242,236,225,.48)}
+[data-theme="navy"] .ng{color:rgba(242,236,225,.40)}
+[data-theme="navy"] .nv .item{color:rgba(242,236,225,.74)}
+[data-theme="navy"] .nv .item svg{opacity:.7}
+[data-theme="navy"] .nv .item:hover{background:rgba(255,255,255,.065);color:#F2ECE1}
+[data-theme="navy"] .nv .item:hover svg{opacity:.95}
+[data-theme="navy"] .nv .item.on{background:rgba(201,165,102,.14);color:var(--gold-lt);font-weight:600}
+[data-theme="navy"] .nv .item.on svg{opacity:1}
+[data-theme="navy"] .nv .item.on::before{background:var(--gold-lt)}
+[data-theme="navy"] .nv .item .cnt{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.13);color:rgba(242,236,225,.7)}
+[data-theme="navy"] .nv .item .cnt.hot{background:rgba(226,110,96,.2);border-color:rgba(226,110,96,.34);color:#F2A79C}
+[data-theme="navy"] .nv .item.on .cnt{background:rgba(216,188,134,.16);border-color:rgba(216,188,134,.32);color:var(--gold-lt)}
+[data-theme="navy"] .sfoot{border-top:1px solid rgba(255,255,255,.085)}
+[data-theme="navy"] .fbtn{color:rgba(242,236,225,.58)}
+[data-theme="navy"] .fbtn:hover{background:rgba(255,255,255,.07);color:#F2ECE1}
+
+/* ---------- 内容层：米白纸面 + 白色卡 + 暖细线 ---------- */
+[data-theme="navy"] .card,[data-theme="navy"] .stat,
+[data-theme="navy"] .panel,[data-theme="navy"] .box{box-shadow:none}
+[data-theme="navy"] .card>.hd h2{font-weight:600;letter-spacing:.005em}
+[data-theme="navy"] table.t thead th{background:#FBF7EF;color:#6F6A60;font-weight:600}
+[data-theme="navy"] table.t tbody tr:hover{background:#FDFAF3}
+[data-theme="navy"] .btn.pri{box-shadow:0 1px 2px rgba(16,27,58,.22)}
+[data-theme="navy"] .tag.ac{background:#EDF1F7;color:#22406B}
+
+/* ---------- 金色出口二：金额数字（20px 起，达 AA 大字标准） ---------- */
+[data-theme="navy"] .mny,[data-theme="navy"] .sum .mny,[data-theme="navy"] .agv{color:var(--gold)}
+[data-theme="navy"] .sum em{color:#6F6A60}
+[data-theme="navy"] .stat .big{letter-spacing:-.02em}
+
+/* ---------- 主题切换控件（两套主题共用） ---------- */
+.thsw{display:flex;align-items:center;height:28px;padding:2px;border-radius:7px;
+  background:var(--n100);gap:2px;flex:0 0 auto}
+.thsw button{height:24px;padding:0 10px;border-radius:5px;font-size:12px;color:var(--n500);
+  transition:background .12s,color .12s;white-space:nowrap}
+.thsw button:hover{color:var(--n800)}
+.thsw button.on{background:#fff;color:var(--n900);font-weight:600;box-shadow:0 1px 2px rgba(21,28,38,.1)}
+[data-theme="navy"] .thsw{background:#EBE4D6}
+[data-theme="navy"] .thsw button.on,.thsw.ink button.on{background:#fff;color:#1B2130}
+
+/* 表单控件跟随主题（勾选框不再用浏览器默认蓝） */
+input[type="checkbox"],input[type="radio"],input[type="range"]{accent-color:var(--accent)}

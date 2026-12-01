@@ -17,7 +17,7 @@
       {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
     </select></div>
     <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
-    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" list="regionOptions" placeholder="可选择或直接输入"></div>
+    <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
     <div class="field"><label>双身份</label>
       <label style="display:flex;align-items:center;gap:6px;height:34px;font-weight:400;color:var(--ink-2);letter-spacing:0">
         <input type="checkbox" name="also_supplier" value="1" {{ 'checked' if also_supplier_checked }}> 同时作为供应商

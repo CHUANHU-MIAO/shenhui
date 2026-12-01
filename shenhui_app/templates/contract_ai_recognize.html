@@ -138,7 +138,7 @@
             <div class="field"><label>签订日</label><input type="date" name="sign_date" value="{{ (c.sign_date or '') if c else '' }}"></div>
             <div class="field"><label>起始日</label><input type="date" name="start_date" value="{{ (c.start_date or '') if c else '' }}"></div>
             <div class="field"><label>到期日</label><input type="date" name="end_date" value="{{ (c.end_date or '') if c else '' }}"></div>
-            <div class="field"><label>地区</label><input name="region" value="{{ (c.region or '') if c else '' }}" list="regionOptions" placeholder="可选择或直接输入"></div>
+            <div class="field"><label>地区</label><input name="region" value="{{ (c.region or '') if c else '' }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
             <div class="field"><label>责任人</label><select name="owner_id">
               <option value="">—</option>
               {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if (c.owner_id if c else current_user.id) == u.id }}>{{ u.real_name }}</option>{% endfor %}
