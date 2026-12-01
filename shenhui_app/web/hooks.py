@@ -10,7 +10,9 @@ from flask_login import current_user
 BLUEPRINT_MODULE = {
     "contracts": "contract",
     "expiry": "expiry",
+    # custom_fields 是客户档案的扩展字段管理，跟着客户模块一起开关
     "customers": "customer",
+    "custom_fields": "customer",
     "suppliers": "supplier",
     "employees": "employee",
     "seals": "seal",

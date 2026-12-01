@@ -59,8 +59,49 @@
     </div>
   </div>
 
+  {% set has_cf = cf_fields|length > 0 %}
+  {% if has_cf %}
   <div class="fsec">
-    <div class="fsh"><span class="n">3</span>资料与备注</div>
+    <div class="fsh"><span class="n">3</span>扩展信息<span class="hint">字段由「字段设置」维护，可按需增删</span></div>
+    <div class="form-grid cols-3">
+      {% for f in cf_fields %}
+      {% set val = request.form.get(f.field_key, cf_values.get(f.field_key, '')) %}
+      {% if f.field_type == 'textarea' %}
+      <div class="field full">
+        <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+        <textarea name="{{ f.field_key }}" {{ 'required' if f.required }}>{{ val }}</textarea>
+      </div>
+      {% elif f.field_type == 'select' %}
+      <div class="field">
+        <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+        <select name="{{ f.field_key }}" {{ 'required' if f.required }}>
+          <option value="">— 请选择 —</option>
+          {% for opt in f.options %}<option value="{{ opt }}" {{ 'selected' if val==opt }}>{{ opt }}</option>{% endfor %}
+        </select>
+      </div>
+      {% elif f.field_type == 'date' %}
+      <div class="field">
+        <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+        <input type="date" name="{{ f.field_key }}" value="{{ val }}" {{ 'required' if f.required }}>
+      </div>
+      {% elif f.field_type == 'number' %}
+      <div class="field">
+        <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+        <input type="number" step="any" name="{{ f.field_key }}" value="{{ val }}" {{ 'required' if f.required }}>
+      </div>
+      {% else %}
+      <div class="field">
+        <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+        <input name="{{ f.field_key }}" value="{{ val }}" {{ 'required' if f.required }}>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">{{ 4 if has_cf else 3 }}</span>资料与备注</div>
     <div class="form-grid cols-3">
       <div class="field full">
         <label>{{ '追加客户资料' if customer else '客户资料 / 附件' }}</label>

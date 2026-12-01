@@ -58,6 +58,22 @@
       </dl>
     </div>
 
+    {% if cf_rows %}
+    <div class="card">
+      <h2>扩展信息 <span class="muted small">{{ cf_rows|length }} 项</span>
+        {% if current_user.has_permission('customer','edit') %}
+        <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('custom_fields.list_fields') }}">调整字段</a>
+        {% endif %}
+      </h2>
+      <dl class="dl">
+        {% for label, value, ftype in cf_rows %}
+        <dt>{{ label }}</dt>
+        <dd class="{{ 'span3' if ftype == 'textarea' }}" {% if ftype != 'textarea' %}style="font-weight:400"{% endif %}>{{ value or '—' }}</dd>
+        {% endfor %}
+      </dl>
+    </div>
+    {% endif %}
+
     <div class="card">
       <h2>联系人 <span class="muted small">{{ contacts|length }} 人</span></h2>
       <div class="tbl-wrap">

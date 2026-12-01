@@ -16,6 +16,26 @@ CREATE TABLE account_subjects (
 -- index: ix_account_subjects_code
 CREATE INDEX ix_account_subjects_code ON account_subjects (code);
 
+-- table: custom_fields
+CREATE TABLE custom_fields (
+	id INTEGER NOT NULL, 
+	biz_type VARCHAR(32) NOT NULL, 
+	field_key VARCHAR(48) NOT NULL, 
+	label VARCHAR(64) NOT NULL, 
+	field_type VARCHAR(16) NOT NULL, 
+	options_text TEXT, 
+	required BOOLEAN, 
+	show_in_list BOOLEAN, 
+	sort INTEGER, 
+	status VARCHAR(16), 
+	created_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_custom_field_key UNIQUE (biz_type, field_key)
+);
+
+-- index: ix_custom_fields_biz_type
+CREATE INDEX ix_custom_fields_biz_type ON custom_fields (biz_type);
+
 -- table: depts
 CREATE TABLE depts (
 	id INTEGER NOT NULL, 
@@ -144,6 +164,24 @@ CREATE TABLE settings (
 	updated_at DATETIME, 
 	PRIMARY KEY ("key")
 );
+
+-- table: custom_field_values
+CREATE TABLE custom_field_values (
+	id INTEGER NOT NULL, 
+	field_id INTEGER NOT NULL, 
+	biz_type VARCHAR(32) NOT NULL, 
+	biz_id INTEGER NOT NULL, 
+	value TEXT, 
+	updated_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_custom_field_value UNIQUE (field_id, biz_id), 
+	FOREIGN KEY(field_id) REFERENCES custom_fields (id)
+);
+
+-- index: ix_custom_field_values_biz_id
+CREATE INDEX ix_custom_field_values_biz_id ON custom_field_values (biz_id);
+-- index: ix_custom_field_values_field_id
+CREATE INDEX ix_custom_field_values_field_id ON custom_field_values (field_id);
 
 -- table: employees
 CREATE TABLE employees (

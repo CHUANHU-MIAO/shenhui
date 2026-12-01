@@ -63,7 +63,7 @@
   </div>
 
   <div class="tbl-wrap tbl-scroll">
-  <table>
+  <table class="has-act">
     <thead><tr>
       {% macro th(key, label, cls='', style='') %}<th class="{{ cls }}" style="{{ style }}"><a href="{{ url_for('contracts.list_contracts', sort=key, order='desc' if sort==key and order=='asc' else 'asc', **base_args) }}" style="color:inherit">{{ label }}{% if sort==key %} <span style="color:var(--accent)">{{ '↑' if order=='asc' else '↓' }}</span>{% endif %}</a></th>{% endmacro %}
       <th class="pick"><input type="checkbox" id="checkAll" aria-label="全选本页"></th>

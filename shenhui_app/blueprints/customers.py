@@ -1,7 +1,8 @@
 """客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
 from datetime import date
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import (Blueprint, flash, redirect, render_template, request,
+                   send_file, session, url_for)
 from flask_login import current_user, login_required
 
 from config import CUSTOMER_TYPES
@@ -9,6 +10,9 @@ from decorators import module_permission
 from repositories import customer_repo as repo
 from domain import customer as rules
 from services import customer_service as svc
+from services import customer_import_service as import_svc
+from services import custom_field_service
+from utils import customer_excel
 from utils.scope import get_scoped_or_404
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
@@ -26,10 +30,13 @@ def form_data():
     data["dept_id"] = int(data["dept_id"]) if data["dept_id"].isdigit() else None
     # 双身份开关：表单没勾即 False（服务层据此解除关联）
     data["also_supplier"] = request.form.get("also_supplier") == "1"
+    # 自定义字段（键名 cf_0001 形式）原样带上，由服务层按字段定义校验与清洗
+    data["__custom__"] = {k: v for k, v in request.form.items() if k.startswith("cf")}
     return data
 
 
 def render_form(customer=None, data=None):
+    from services import custom_field_service
     data = data or {}
     get = lambda key, default="": data.get(key, getattr(customer, key, None) or default)
     prefix = f"KH-{date.today().year}-"
@@ -46,6 +53,8 @@ def render_form(customer=None, data=None):
         depts=repo.active_depts(),
         linked_supplier=linked,
         also_supplier_checked=checked,
+        cf_fields=custom_field_service.form_fields(),
+        cf_values=custom_field_service.values_of("customer", customer.id) if customer else {},
         default_no=rules.next_customer_no(repo.numbers_with_prefix(prefix)),
     )
 
@@ -81,6 +90,9 @@ def list_customers():
         link.customer_id for link in PartyLink.query.filter(
             PartyLink.customer_id.in_(ids)).all()
     } if ids else set()
+    from services import custom_field_service
+    cf_cols = custom_field_service.list_fields()
+    cf_map = custom_field_service.values_map("customer", ids) if cf_cols else {}
     return render_template(
         "customer_list.html",
         customers=customers,
@@ -91,6 +103,8 @@ def list_customers():
         base_args=base_args,
         filters=request.args.to_dict(),
         linked_supplier_ids=linked_supplier_ids,
+        cf_cols=cf_cols,
+        cf_map=cf_map,
     )
 
 
@@ -106,6 +120,10 @@ def new_customer():
     except svc.ValidationError as e:
         flash(e.message, "error")
         return render_form(data=e.data or data)
+    except custom_field_service.FieldError as e:
+        # 自定义字段校验失败：值已在 request.form 里，重新渲染即可回填
+        flash(e.message, "error")
+        return render_form(data=data)
     flash("客户建档成功" + (f"，已上传 {n_files} 个附件" if n_files else ""), "success")
     for msg in file_errors:
         flash(msg, "error")
@@ -119,6 +137,7 @@ def customer_detail(cid):
     from models import Customer, Attachment
     from domain import masterdata
     from services import party_service
+    from services import custom_field_service
     customer = get_scoped_or_404(Customer, cid)
     active = rules.active_followups(customer.followups)
     followups = rules.sort_followups(active)
@@ -144,6 +163,8 @@ def customer_detail(cid):
         users=repo.active_users(),
         missing=masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer),
         linked_supplier=party_service.supplier_of(customer),
+        cf_rows=custom_field_service.display_rows("customer", customer.id),
+        cf_all_fields=custom_field_service.definitions("customer"),
     )
 
 
@@ -161,6 +182,9 @@ def edit_customer(cid):
     except svc.ValidationError as e:
         flash(e.message, "error")
         return render_form(customer=customer, data=e.data or data)
+    except custom_field_service.FieldError as e:
+        flash(e.message, "error")
+        return render_form(customer=customer, data=data)
     flash("已保存" + (f"，新增 {n_files} 个附件" if n_files else ""), "success")
     for msg in file_errors:
         flash(msg, "error")
@@ -283,3 +307,100 @@ def upload_attachment(cid):
         db.session.rollback()
         flash(str(e), "error")
     return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+# ---------------------------------------------------------------- 批量导入导出
+
+@bp.route("/customers/export")
+@login_required
+@module_permission("customer", "view")
+def export_customers():
+    """按当前筛选导出全部（不受分页限制），含所有启用的自定义字段列。"""
+    from models import Customer
+    from extensions import db
+    from utils.audit import write_log
+    q = (request.args.get("q") or "").strip()
+    ctype = (request.args.get("type") or "").strip()
+    rows = repo.list_query(q, ctype).order_by(Customer.customer_no).all()
+    fields = custom_field_service.form_fields()
+    values_map = custom_field_service.values_map("customer", [c.id for c in rows])
+    stream = customer_excel.export_customers_xlsx(rows, fields, values_map)
+    write_log("导出", "客户", "Excel", f"按筛选导出 {len(rows)} 条")
+    db.session.commit()
+    return send_file(
+        stream, as_attachment=True,
+        download_name=f"客户档案_{date.today():%Y%m%d}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@bp.route("/customers/import/template")
+@login_required
+@module_permission("customer", "edit")
+def import_template():
+    """下载导入模板：表头与解析口径同源，含示例行与填写说明。"""
+    stream = customer_excel.customer_template_xlsx(custom_field_service.form_fields())
+    return send_file(
+        stream, as_attachment=True, download_name="客户导入模板.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@bp.route("/customers/import", methods=["GET", "POST"])
+@login_required
+@module_permission("customer", "edit")
+def import_customers():
+    """第一段：上传并校验，只出预览不写库。"""
+    if request.method == "GET":
+        return render_template("customer_import.html",
+                               max_rows=import_svc.MAX_ROWS)
+
+    file = request.files.get("file")
+    if not file or not file.filename:
+        flash("请选择要导入的文件", "error")
+        return render_template("customer_import.html", max_rows=import_svc.MAX_ROWS)
+    if not file.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
+        flash("只支持 .xlsx 与 .csv 文件", "error")
+        return render_template("customer_import.html", max_rows=import_svc.MAX_ROWS)
+
+    try:
+        preview = import_svc.build_preview(file.read(), file.filename)
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return render_template("customer_import.html", max_rows=import_svc.MAX_ROWS)
+
+    token = import_svc.save_preview(preview)
+    session["customer_import_token"] = token
+    return render_template(
+        "customer_import.html",
+        preview=preview,
+        preview_rows=preview["items"][:50],
+        token=token,
+        max_rows=import_svc.MAX_ROWS,
+    )
+
+
+@bp.route("/customers/import/confirm", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def confirm_import():
+    """第二段：用户确认后落库。预览过期或 token 不符则要求重新上传。"""
+    token = (request.form.get("token") or "").strip()
+    if token != (session.get("customer_import_token") or ""):
+        flash("预览已失效，请重新上传文件", "error")
+        return redirect(url_for("customers.import_customers"))
+    preview = import_svc.load_preview(token)
+    if preview is None:
+        flash("预览已过期（超过 2 小时），请重新上传文件", "error")
+        return redirect(url_for("customers.import_customers"))
+
+    ok, skipped, errors = import_svc.commit_preview(preview, current_user)
+    if ok:
+        import_svc.drop_preview(token)
+        session.pop("customer_import_token", None)
+    return render_template(
+        "customer_import.html",
+        result={"ok": ok, "skipped": skipped, "errors": errors,
+                "filename": preview.get("filename", "")},
+        max_rows=import_svc.MAX_ROWS,
+    )

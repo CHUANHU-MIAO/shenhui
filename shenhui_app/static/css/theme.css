@@ -2000,3 +2000,48 @@ table.mx td.grp, table.mx th.grp { text-align: center; }
 .card > .empty, .card .empty.in-card { border: 0; background: none; }
 .card > .empty p { font-size: 14px; font-weight: 600; color: var(--ink-2); margin: 0 0 5px; }
 .card > .empty span { font-size: 12.5px; color: var(--ink-4); margin-bottom: 14px; }
+
+/* ============================================================================
+   客户自定义字段与批量导入（2026-12-01）
+   ============================================================================ */
+
+/* 台账里的自定义列：单行省略，悬停看全 */
+.cf-cell { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 导入预览：有错误的行整行浅红底，扫一眼就知道哪几行要改 */
+tbody tr.row-bad td { background: #FDF4F3; }
+.chk { font-size: 12px; line-height: 1.6; }
+.chk.bad { color: var(--danger); }
+.chk.warn { color: var(--warn); }
+.chk.bad::before { content: "× "; font-weight: 700; }
+.chk.warn::before { content: "! "; font-weight: 700; }
+
+/* 导入三步说明 */
+.steps-list { margin: 0; padding: 0 0 0 20px; }
+.steps-list li { font-size: 13px; color: var(--ink-2); padding: 5px 0; line-height: 1.6; }
+.steps-list li b { color: var(--ink); margin-right: 8px; }
+.steps-list li span { color: var(--ink-4); }
+
+/* 停用的自定义字段：整行降一档，一眼区分 */
+tr.is-off td { color: var(--ink-4); }
+tr.is-off td b { color: var(--ink-3); }
+
+/* ============================================================================
+   列表操作列固定（2026-12-01）
+   自定义字段让台账变宽后，横向滚动会把操作入口推出视野；把带 .has-act 的
+   表格最后一列钉在右侧，表头与单元格都要给不透明底色，否则会透出下层内容。
+   ============================================================================ */
+tbody tr:hover td { background: #FBFAF6; }          /* 冷灰蓝 #FAFBFE 与暖画布不搭 */
+.mx tbody tr:hover td { background: #FBFAF6; }
+
+.tbl-scroll table.has-act thead th:last-child {
+  position: sticky; top: 0; right: 0; z-index: 3;
+  background: var(--canvas-2);
+  box-shadow: inset 1px 0 0 var(--line);
+}
+.tbl-scroll table.has-act tbody td:last-child:not([colspan]) {
+  position: sticky; right: 0; z-index: 2;
+  background: var(--paper);
+  box-shadow: inset 1px 0 0 var(--line-2);
+}
+.tbl-scroll table.has-act tbody tr:hover td:last-child { background: #FBFAF6; }

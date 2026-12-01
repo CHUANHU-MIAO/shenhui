@@ -158,6 +158,16 @@ class ApiAndModulesTest(unittest.TestCase):
             self.assertTrue(admin.has_permission("supplier", "view"))
         self.assertEqual(self.client.get("/suppliers").status_code, 200)
 
+    def test_disabled_customer_also_hides_custom_fields(self):
+        """自定义字段管理属于客户模块的附属页，关掉客户后要一起 404。"""
+        os.environ[MODULE_OFF_ENV] = "customer"
+        self.assertEqual(self.client.get("/customers").status_code, 404)
+        self.assertEqual(self.client.get("/customers/fields").status_code, 404)
+        self.assertEqual(self.client.get("/customers/import").status_code, 404)
+        self.assertEqual(self.client.get("/customers/export").status_code, 404)
+        os.environ.pop(MODULE_OFF_ENV)
+        self.assertEqual(self.client.get("/customers/fields").status_code, 200)
+
     def test_delivery_profile_off_modules(self):
         """交付裁剪档：员工档案、印章登记、统一文件库、AI 助手、扩展功能整组。
 

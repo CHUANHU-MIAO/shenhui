@@ -63,11 +63,13 @@ def create_app(config_class=Config):
     from blueprints.api import bp as api_bp
     from blueprints.regions import bp as regions_bp
     from blueprints.search import bp as search_bp
+    from blueprints.custom_fields import bp as custom_fields_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, lab_bp, receivables_bp, assistant_bp,
         employees_bp, seals_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
+        custom_fields_bp,
     ):
         app.register_blueprint(bp)
 

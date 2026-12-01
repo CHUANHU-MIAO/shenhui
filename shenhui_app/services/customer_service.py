@@ -39,8 +39,14 @@ def build_customer(data, actor):
 
 def create_customer(data, actor, save_files=None):
     """新增客户用例。返回 (customer, file_errors)。save_files 为可选附件回调。"""
+    # 自定义字段：进库前先校验，避免主表写了才报错
+    from services import custom_field_service as custom_fields
+    raw_custom = data.pop("__custom__", None) or {}
+
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)
+    cf_fields = custom_fields.form_fields() if raw_custom else []
+    cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     if not data.get("customer_no"):
         prefix = f"KH-{date.today().year}-"
         data["customer_no"] = rules.next_customer_no(repo.numbers_with_prefix(prefix))
@@ -55,6 +61,9 @@ def create_customer(data, actor, save_files=None):
     customer = build_customer(data, actor)
     repo.add(customer)
     db.session.flush()
+    if cf_cleaned:
+        custom_fields.save_values(custom_fields.BIZ_CUSTOMER, customer.id,
+                                  raw_custom, fields=cf_fields, cleaned=cf_cleaned)
 
     n_files, file_errors = (0, [])
     if save_files:
@@ -81,12 +90,19 @@ def update_customer(customer, data, actor, save_files=None):
     # 区分"表单明确没勾"与"调用方没传这个开关"，避免非表单路径误解除关联
     explicit = "also_supplier" in data
     also_supplier = bool(data.pop("also_supplier", False))
+    from services import custom_field_service as custom_fields
+    raw_custom = data.pop("__custom__", None) or {}
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)
+    cf_fields = custom_fields.form_fields() if raw_custom else []
+    cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     old_identity = (customer.name or "", customer.credit_code or "")
     for key, value in data.items():
         setattr(customer, key, value)
     customer.level = rules.normalize_level(customer.level, default="B")
+    if cf_cleaned:
+        custom_fields.save_values(custom_fields.BIZ_CUSTOMER, customer.id,
+                                  raw_custom, fields=cf_fields, cleaned=cf_cleaned)
 
     n_files, file_errors = (0, [])
     if save_files:

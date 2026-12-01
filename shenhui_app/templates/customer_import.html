@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}客户批量导入{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>批量导入</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>{% if result %}导入结果{% elif preview %}导入预览{% else %}客户批量导入{% endif %}</h1>
+    <div class="sub">
+      {% if result %}文件 <b>{{ result.filename }}</b> 已处理完成
+      {% elif preview %}共 <b>{{ preview.total }}</b> 行，确认前不会写入任何数据
+      {% else %}一次最多 {{ max_rows }} 行，先预览再写入；导入的客户落在你所在部门，责任人默认是你{% endif %}
+    </div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('customers.import_template') }}">下载模板</a>
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户档案</a>
+  </div>
+</div>
+
+{% if result %}
+<div class="stats">
+  <div class="stat v-ok">
+    <div class="top"><span class="label">成功导入</span><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 13l4 4L19 7"/></svg></span></div>
+    <div class="num">{{ result.ok }}<span class="unit">条</span></div>
+    <div class="sub">已写入客户档案</div>
+  </div>
+  <div class="stat {{ 'v-danger' if result.skipped else '' }}">
+    <div class="top"><span class="label">跳过</span><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></span></div>
+    <div class="num">{{ result.skipped }}<span class="unit">条</span></div>
+    <div class="sub">{% if result.skipped %}见下方原因，改完可重新上传{% else %}没有异常行{% endif %}</div>
+  </div>
+</div>
+
+{% if result.errors %}
+<div class="card">
+  <h2>跳过的行</h2>
+  <ul class="hint-list">
+    {% for e in result.errors %}<li><span class="badge danger">跳过</span><span>{{ e }}</span></li>{% endfor %}
+  </ul>
+  <div class="muted small mt8">常见原因：编号或信用代码已被占用（可留空让系统自动编号）、必填的自定义字段为空。</div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>下一步</h2>
+  <div class="row-between" style="flex-wrap:wrap;gap:10px">
+    <span class="muted small">导入的客户可以在列表里筛选、补资料，也可以继续导入另一批。</span>
+    <div style="display:flex;gap:8px">
+      <a class="btn ghost" href="{{ url_for('customers.import_customers') }}">再导一批</a>
+      <a class="btn" href="{{ url_for('customers.list_customers') }}">查看客户档案</a>
+    </div>
+  </div>
+</div>
+
+{% elif preview %}
+<div class="stats">
+  <div class="stat">
+    <div class="top"><span class="label">文件行数</span></div>
+    <div class="num">{{ preview.total }}<span class="unit">行</span></div>
+    <div class="sub">已跳过完全空白的行</div>
+  </div>
+  <div class="stat v-ok">
+    <div class="top"><span class="label">可导入</span></div>
+    <div class="num">{{ preview.ok }}<span class="unit">条</span></div>
+    <div class="sub">校验通过</div>
+  </div>
+  <div class="stat {{ 'v-danger' if preview.bad else '' }}">
+    <div class="top"><span class="label">有问题</span></div>
+    <div class="num">{{ preview.bad }}<span class="unit">条</span></div>
+    <div class="sub">{% if preview.bad %}这些行会跳过，不影响其他行{% else %}全部通过{% endif %}</div>
+  </div>
+  <div class="stat {{ 'v-warn' if preview.warn else '' }}">
+    <div class="top"><span class="label">带提示</span></div>
+    <div class="num">{{ preview.warn }}<span class="unit">条</span></div>
+    <div class="sub">可导入，值被修正或留空</div>
+  </div>
+</div>
+
+{% if preview.unknown_headers %}
+<div class="card" style="border-color:var(--warn)">
+  <h2 style="color:var(--warn)">有 {{ preview.unknown_headers|length }} 列没认出来</h2>
+  <div class="muted small">这些表头会被忽略：<b>{{ preview.unknown_headers|join('、') }}</b>。如果是自定义字段，先去
+    <a href="{{ url_for('custom_fields.list_fields') }}">字段设置</a> 建好同名字段再导入。</div>
+</div>
+{% endif %}
+
+<div class="card flush">
+  <div class="card-head">
+    <h2>前 {{ preview_rows|length }} 行预览 <span class="muted small">共 {{ preview.total }} 行</span></h2>
+    <span class="muted small">灰色为提示，红色为会被跳过的原因</span>
+  </div>
+  <div class="tbl-wrap tbl-scroll">
+    <table>
+      <thead><tr>
+        <th style="width:56px">行</th>
+        <th style="min-width:200px">客户名称</th>
+        <th style="width:128px">编号</th>
+        <th style="width:88px">类型</th>
+        <th style="width:130px">地区</th>
+        <th style="width:60px">等级</th>
+        <th style="width:80px">负责人</th>
+        <th style="min-width:200px">校验结果</th>
+      </tr></thead>
+      <tbody>
+        {% for it in preview_rows %}
+        <tr class="{{ 'row-bad' if it.errors }}">
+          <td class="mono">{{ it.line }}</td>
+          <td><b>{{ it.name }}</b>{% if it.data.get('credit_code') %}<div class="sub2 mono">{{ it.data.get('credit_code') }}</div>{% endif %}</td>
+          <td class="mono">{% if it.data.get('customer_no') %}{{ it.data.get('customer_no') }}{% else %}<span class="muted small">自动编号</span>{% endif %}</td>
+          <td class="nowrap">{{ it.data.get('type') or '—' }}</td>
+          <td class="nowrap">{{ it.data.get('region') or '—' }}</td>
+          <td>{% if it.data.get('level') %}<span class="badge gold">{{ it.data.get('level') }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+          <td class="nowrap">{{ it.data.get('owner_name') or '导入人' }}</td>
+          <td>
+            {% for e in it.errors %}<div class="chk bad">{{ e }}</div>{% endfor %}
+            {% for w in it.warnings %}<div class="chk warn">{{ w }}</div>{% endfor %}
+            {% if not it.errors and not it.warnings %}<span class="badge ok">可导入</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="bulk">
+    <b>确认前不会写入任何数据</b>
+    <span>点「确认导入」只会写入 {{ preview.ok }} 条通过校验的行，有问题的行自动跳过。</span>
+    <div class="grow"></div>
+    <form method="post" action="{{ url_for('customers.confirm_import') }}" style="margin:0">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <button class="btn" type="submit" {{ 'disabled' if not preview.ok }}>确认导入 {{ preview.ok }} 条</button>
+    </form>
+    <a class="btn ghost" href="{{ url_for('customers.import_customers') }}">重新上传</a>
+  </div>
+</div>
+
+{% else %}
+<div class="card">
+  <h2>怎么导</h2>
+  <ol class="steps-list">
+    <li><b>下载模板</b><span>表头是导入的识别依据，自定义字段会自动出现在模板里。</span></li>
+    <li><b>填好另存</b><span>删掉示例行；编号留空会自动生成，信用代码重复的行会被拒绝。</span></li>
+    <li><b>上传预览</b><span>先看能导入几条、哪几条有问题，确认后才真正写入。</span></li>
+  </ol>
+</div>
+
+<form method="post" class="card" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h2>上传文件</h2>
+  {% call file_upload('file', 'importFile', multiple=False,
+        accept='.xlsx,.xlsm,.csv',
+        empty='未选择文件',
+        hint='支持 .xlsx 与 .csv；单个文件不超过 20MB，行数不超过 ' ~ max_rows ~ ' 行。') %}{% endcall %}
+  <div class="fcatch" style="margin:14px -20px -20px;border-radius:0 0 var(--r-m) var(--r-m)">
+    <button class="btn" type="submit">上传并预览</button>
+    <a class="btn ghost" href="{{ url_for('customers.import_template') }}">先下载模板</a>
+    <div class="grow"></div>
+    <span class="muted small">上传后不会立即写库</span>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

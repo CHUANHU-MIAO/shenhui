@@ -667,3 +667,50 @@ class FileShare(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     attachment = db.relationship("Attachment", backref="shares")
+
+
+# ---------------------------------------------------------------- 自定义字段
+
+class CustomField(db.Model):
+    """自定义字段定义：业务方在页面上自建的扩展列，不用改表结构。
+
+    biz_type 预留扩展（customer 已用；contract 等后续按需开）；
+    field_key 生成后不再变，值表靠它关联，改标签不影响数据。
+    """
+    __tablename__ = "custom_fields"
+    id = db.Column(db.Integer, primary_key=True)
+    biz_type = db.Column(db.String(32), nullable=False, default="customer", index=True)
+    field_key = db.Column(db.String(48), nullable=False)
+    label = db.Column(db.String(64), nullable=False)
+    field_type = db.Column(db.String(16), nullable=False, default="text")
+    options_text = db.Column(db.Text)          # 下拉选项，一行一个
+    required = db.Column(db.Boolean, default=False)
+    show_in_list = db.Column(db.Boolean, default=False)
+    sort = db.Column(db.Integer, default=0)
+    status = db.Column(db.String(16), default="启用")   # 启用 / 停用
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    __table_args__ = (
+        db.UniqueConstraint("biz_type", "field_key", name="uq_custom_field_key"),
+    )
+
+    @property
+    def options(self):
+        return [x.strip() for x in (self.options_text or "").splitlines() if x.strip()]
+
+
+class CustomFieldValue(db.Model):
+    """自定义字段的值：一条 (字段, 业务记录) 一行，空值不落库。"""
+    __tablename__ = "custom_field_values"
+    id = db.Column(db.Integer, primary_key=True)
+    field_id = db.Column(db.Integer, db.ForeignKey("custom_fields.id"), nullable=False, index=True)
+    biz_type = db.Column(db.String(32), nullable=False, default="customer")
+    biz_id = db.Column(db.Integer, nullable=False, index=True)
+    value = db.Column(db.Text)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+    field = db.relationship("CustomField")
+
+    __table_args__ = (
+        db.UniqueConstraint("field_id", "biz_id", name="uq_custom_field_value"),
+    )

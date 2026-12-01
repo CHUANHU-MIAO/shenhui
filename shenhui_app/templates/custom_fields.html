@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}自定义字段{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>自定义字段</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>自定义字段</h1>
+    <div class="sub">给客户档案加自己的扩展列，不用改表结构。加完立刻出现在客户登记表单与详情页，勾了「列表显示」的还会出现在台账里（最多 {{ max_list }} 个）。</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户档案</a>
+  </div>
+</div>
+
+<div class="two-col">
+  <div>
+    <div class="card flush">
+      <div class="card-head">
+        <h2>已配置 {{ rows|length }} 个字段</h2>
+        <span class="muted small">停用的字段历史数据保留，只是不再出现在表单里</span>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr>
+            <th style="min-width:150px">字段名称</th>
+            <th style="width:92px">类型</th>
+            <th style="width:56px">必填</th>
+            <th style="width:56px">列表</th>
+            <th class="right" style="width:64px">已填</th>
+            <th style="width:64px">状态</th>
+            <th style="width:130px"></th>
+          </tr></thead>
+          <tbody>
+            {% for row in rows %}
+            {% set f = row.field %}
+            <tr class="{{ 'is-off' if f.status != '启用' }}">
+              <td><b>{{ f.label }}</b><div class="sub2 mono">{{ f.field_key }}</div></td>
+              <td class="nowrap">{{ type_labels.get(f.field_type, f.field_type) }}</td>
+              <td>{% if f.required %}<span class="badge danger">必填</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+              <td>{% if f.show_in_list %}<span class="badge ac">显示</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+              <td class="right num">{{ row.count }}</td>
+              <td>{% if f.status == '启用' %}<span class="badge ok">启用</span>{% else %}<span class="badge">停用</span>{% endif %}</td>
+              <td class="actions nowrap">
+                <a href="{{ url_for('custom_fields.list_fields', edit=f.id) }}">编辑</a>
+                <form method="post" action="{{ url_for('custom_fields.toggle_field', fid=f.id) }}" style="display:inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn link sm" type="submit">{{ '停用' if f.status == '启用' else '启用' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('custom_fields.delete_field', fid=f.id) }}" style="display:inline"
+                      onsubmit="return confirm('删除字段「{{ f.label }}」{{ '，已有 ' ~ row.count ~ ' 条数据会一并清除' if row.count else '' }}？此操作不可撤销，只想停用请点「停用」。')">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
+                </form>
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="7">
+              <div class="empty">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M9 10v9"/></svg>
+                <p>还没有自定义字段</p>
+                <span>右侧可以加第一个，比如「开户银行」「合作年限」「推荐人」</span>
+              </div>
+            </td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>口径说明</h2>
+      <ul class="hint-list">
+        <li><span class="badge">键</span><span>字段键（<code>cf_0001</code>）建好后不再变，改名不影响已填数据。</span></li>
+        <li><span class="badge">停用</span><span>停用只影响新录入，历史值仍在详情页展示，也可以随时重新启用。</span></li>
+        <li><span class="badge danger">删除</span><span>删除会连值一起清掉，且不进回收站。拿不准就用停用。</span></li>
+        <li><span class="badge ac">列表</span><span>台账最多追加 {{ max_list }} 列，勾多了按顺序取前 {{ max_list }} 个。</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div>
+    <form method="post" class="card"
+          action="{{ url_for('custom_fields.edit_field', fid=editing.id) if editing else url_for('custom_fields.create_field') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>{{ '编辑字段' if editing else '新增字段' }}
+        {% if editing %}<a class="btn link sm" style="float:right" href="{{ url_for('custom_fields.list_fields') }}">取消编辑</a>{% endif %}
+      </h2>
+
+      <div class="field"><label>字段名称 <span class="req">*</span></label>
+        <input name="label" value="{{ editing.label if editing else '' }}" required maxlength="30" placeholder="如：开户银行">
+        <div class="muted small" style="margin-top:4px">这个名字同时是导入模板里的列名，建议短而明确。</div>
+      </div>
+
+      <div class="field"><label>类型</label>
+        <select name="field_type" id="cfType">
+          {% for t in type_labels %}
+          <option value="{{ t }}" {{ 'selected' if editing and editing.field_type==t }}>{{ type_labels[t] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="field" id="cfOptionsWrap">
+        <label>下拉选项</label>
+        <textarea name="options_text" rows="4" placeholder="一行一个选项，如：&#10;中国银行&#10;工商银行">{{ editing.options_text if editing else '' }}</textarea>
+        <div class="muted small" style="margin-top:4px">只有「下拉单选」需要填，最多 50 个。</div>
+      </div>
+
+      <div class="field"><label>排序</label>
+        <input name="sort" type="number" value="{{ editing.sort if editing else '' }}" placeholder="留空排到最后">
+      </div>
+
+      <div class="field">
+        <label class="check-line"><input type="checkbox" name="required" value="1" {{ 'checked' if editing and editing.required }}> 必填</label>
+        <label class="check-line"><input type="checkbox" name="show_in_list" value="1" {{ 'checked' if editing and editing.show_in_list }}> 在客户台账里显示为一列</label>
+      </div>
+
+      <div class="fcatch" style="margin:14px -20px -20px;border-radius:0 0 var(--r-m) var(--r-m)">
+        <button class="btn" type="submit">{{ '保存修改' if editing else '添加字段' }}</button>
+        {% if not editing %}<span class="muted small">添加后立即生效</span>{% endif %}
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+(function () {
+  var type = document.getElementById('cfType');
+  var wrap = document.getElementById('cfOptionsWrap');
+  if (!type || !wrap) return;
+  function sync() { wrap.style.display = type.value === 'select' ? '' : 'none'; }
+  type.addEventListener('change', sync);
+  sync();
+})();
+</script>
+{% endblock %}
