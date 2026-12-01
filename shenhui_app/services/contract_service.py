@@ -46,6 +46,9 @@ def parse_form(form):
     data["amount"] = money.to_decimal(data["amount"])
     for key in ("sign_date", "start_date", "end_date"):
         data[key] = parse_cn_date(data[key])
+    # 自定义字段（键名 cf_0001 形式）原样带上，由服务层按字段定义校验与清洗。
+    # 单独放在 __custom__ 里，不混进 Contract(**data)。
+    data["__custom__"] = {k: v for k, v in form.items() if k.startswith("cf")}
     return data
 
 
@@ -146,8 +149,13 @@ def _fill_defaults(contract, actor):
 
 def create_contract(data, actor, extra_info=None, force=False, save_files=None):
     """登记合同用例。返回 (contract, n_files, file_errors, dupes)。"""
+    # 自定义字段先校验：不合法的取值不能留下半条自动建档记录
+    from services import custom_field_service as custom_fields
+    raw_custom = data.pop("__custom__", None) or {}
     if not data.get("name"):
         raise ValidationError("合同名称必填", data)
+    cf_fields = custom_fields.form_fields(custom_fields.BIZ_CONTRACT) if raw_custom else []
+    cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     # 未选档案但填了对方单位时自动建档（名称已存在则直接关联，不重复建）
     resolve_party(data, actor, create=True, source="合同登记")
     validate_party(data)
@@ -166,6 +174,9 @@ def create_contract(data, actor, extra_info=None, force=False, save_files=None):
     _fill_defaults(contract, actor)
     db.session.add(contract)
     db.session.flush()
+    if cf_cleaned:
+        custom_fields.save_values(custom_fields.BIZ_CONTRACT, contract.id,
+                                  raw_custom, fields=cf_fields, cleaned=cf_cleaned)
     masterdata_service.freeze_snapshot(contract, force=True)
     repo.add_status_log(contract.id, None, contract.status, actor.id, user_name())
 
@@ -181,8 +192,12 @@ def create_contract(data, actor, extra_info=None, force=False, save_files=None):
 
 def update_contract(contract, data, actor, extra_info=None, force=False, save_files=None):
     """编辑合同用例。对方主体变了才重签快照，否则保留签约时的值。"""
+    from services import custom_field_service as custom_fields
+    raw_custom = data.pop("__custom__", None) or {}
     if not data.get("name"):
         raise ValidationError("合同名称必填", data)
+    cf_fields = custom_fields.form_fields(custom_fields.BIZ_CONTRACT) if raw_custom else []
+    cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     old_party = (contract.customer_id, contract.supplier_id)
     resolve_party(data, actor, create=True, source="合同编辑")
     validate_party(data)
@@ -191,6 +206,9 @@ def update_contract(contract, data, actor, extra_info=None, force=False, save_fi
         return None, 0, [], dupes
     for key, value in data.items():
         setattr(contract, key, value)
+    if cf_cleaned:
+        custom_fields.save_values(custom_fields.BIZ_CONTRACT, contract.id,
+                                  raw_custom, fields=cf_fields, cleaned=cf_cleaned)
     if extra_info is not None:
         contract.extra_info = (extra_info or "").strip() or None
     if contract.owner_id:

@@ -96,6 +96,22 @@
         {% endif %}
       </dl>
     </div>
+    {% if cf_rows %}
+    <div class="card">
+      <h2>扩展信息 <span class="muted small">{{ cf_rows|length }} 项</span>
+        {% if current_user.has_permission('contract','edit') %}
+        <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('custom_fields.list_contract_fields') }}">调整字段</a>
+        {% endif %}
+      </h2>
+      <dl class="dl">
+        {% for label, value, ftype in cf_rows %}
+        <dt>{{ label }}</dt>
+        <dd{% if ftype in ('number', 'date') %} class="num"{% endif %}>{{ value or '—' }}</dd>
+        {% endfor %}
+      </dl>
+    </div>
+    {% endif %}
+
   </div>
 
   <div>

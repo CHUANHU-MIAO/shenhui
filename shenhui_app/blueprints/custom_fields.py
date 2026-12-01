@@ -1,8 +1,9 @@
-"""自定义字段管理：在页面上增删改客户档案的扩展字段，不用改表结构。
+"""自定义字段管理：在页面上增删改客户档案 / 合同的扩展字段，不用改表结构。
 
-权限跟客户编辑走（customer:edit）：谁能改客户档案，谁就能决定要收集哪些信息。
+权限跟着各自主模块的编辑权限走：能改客户的人管客户的字段（customer:edit），
+能改合同的人管合同的字段（contract:edit）。两套字段键空间互相独立。
 """
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import login_required
 
 from decorators import module_permission
@@ -13,83 +14,195 @@ from services import custom_field_service as svc
 bp = Blueprint("custom_fields", __name__)
 
 
-def _rows():
-    fields = svc.definitions(svc.BIZ_CUSTOMER)
-    return [{"field": f, "count": svc.value_count(f)} for f in fields]
+@bp.before_request
+def hide_disabled_contract():
+    """客户模块的开关由 web/hooks.py 统一 404；合同单独关掉时在这里补一刀。
 
+    蓝图粒度的映射分不出"客户字段页"和"合同字段页"，所以合同这边按路径判。
+    """
+    from config import module_enabled
+    if request.path.startswith("/contracts/") and not module_enabled("contract"):
+        abort(404)
+
+#: 每个业务对象的页面口径：路径、模块权限、返回入口、模板里用的 endpoint 名
+BIZ_PAGES = {
+    svc.BIZ_CUSTOMER: {
+        "path": "/customers/fields",
+        "module": "customer",
+        "back": ("customers.list_customers", "返回客户档案"),
+        "return_label": "客户档案",
+        "hint": "加完立刻出现在客户登记表单与详情页，勾了「列表显示」的还会出现在客户台账里",
+        "endpoints": ("custom_fields.list_fields", "custom_fields.create_field",
+                      "custom_fields.edit_field", "custom_fields.toggle_field",
+                      "custom_fields.delete_field"),
+    },
+    svc.BIZ_CONTRACT: {
+        "path": "/contracts/fields",
+        "module": "contract",
+        "back": ("contracts.list_contracts", "返回合同台账"),
+        "return_label": "合同台账",
+        "hint": "加完立刻出现在合同登记表单与详情页，勾了「列表显示」的还会出现在合同台账里",
+        "endpoints": ("custom_fields.list_contract_fields", "custom_fields.create_contract_field",
+                      "custom_fields.edit_contract_field", "custom_fields.toggle_contract_field",
+                      "custom_fields.delete_contract_field"),
+    },
+}
+
+
+def _urls(biz):
+    endpoints = BIZ_PAGES[biz]["endpoints"]
+    return {
+        "list": url_for(endpoints[0]),
+        "create": url_for(endpoints[1]),
+        "edit": endpoints[2],
+        "toggle": endpoints[3],
+        "delete": endpoints[4],
+    }
+
+
+def _render(biz):
+    """管理页：左侧字段清单，右侧新增/编辑表单。"""
+    page = BIZ_PAGES[biz]
+    rows = [{"field": f, "count": svc.value_count(f)} for f in svc.definitions(biz)]
+    edit_id = request.args.get("edit", type=int)
+    editing = next((r["field"] for r in rows if r["field"].id == edit_id), None)
+    _, type_labels = svc.field_types()
+    return render_template(
+        "custom_fields.html",
+        biz=biz,
+        biz_label=svc.label_of(biz),
+        rows=rows,
+        editing=editing,
+        type_labels=type_labels,
+        max_list=MAX_LIST_COLUMNS,
+        urls=_urls(biz),
+        back_url=url_for(page["back"][0]),
+        back_label=page["back"][1],
+        return_label=page["return_label"],
+        hint=page["hint"],
+        switch_url=url_for(BIZ_PAGES[svc.BIZ_CONTRACT if biz == svc.BIZ_CUSTOMER
+                                   else svc.BIZ_CUSTOMER]["endpoints"][0]),
+        switch_label=svc.label_of(svc.BIZ_CONTRACT if biz == svc.BIZ_CUSTOMER
+                                  else svc.BIZ_CUSTOMER),
+    )
+
+
+def _create(biz):
+    try:
+        svc.create_field(biz, request.form)
+        flash(f"字段已添加，{svc.label_of(biz)}表单与详情页立即可用", "success")
+    except FieldError as e:
+        flash(e.message, "error")
+    return redirect(url_for(BIZ_PAGES[biz]["endpoints"][0]))
+
+
+def _edit(biz, fid):
+    list_url = url_for(BIZ_PAGES[biz]["endpoints"][0])
+    field = repo.get_field(fid, biz)
+    if field is None:
+        flash("字段不存在", "error")
+        return redirect(list_url)
+    try:
+        svc.update_field(field, request.form)
+        flash("字段已更新，历史数据保持不变", "success")
+    except FieldError as e:
+        flash(e.message, "error")
+        return redirect(url_for(BIZ_PAGES[biz]["endpoints"][0], edit=fid))
+    return redirect(list_url)
+
+
+def _toggle(biz, fid):
+    list_url = url_for(BIZ_PAGES[biz]["endpoints"][0])
+    field = repo.get_field(fid, biz)
+    if field is None:
+        flash("字段不存在", "error")
+        return redirect(list_url)
+    svc.toggle_field(field)
+    flash(f"字段已{'停用，历史数据保留，表单不再出现' if field.status == '停用' else '启用'}",
+          "success")
+    return redirect(list_url)
+
+
+def _delete(biz, fid):
+    list_url = url_for(BIZ_PAGES[biz]["endpoints"][0])
+    field = repo.get_field(fid, biz)
+    if field is None:
+        flash("字段不存在", "error")
+        return redirect(list_url)
+    n = svc.delete_field(field)
+    flash(f"字段已删除{'，并清除 ' + str(n) + ' 条已填数据' if n else ''}", "success")
+    return redirect(list_url)
+
+
+# ---------------------------------------------------------------- 客户档案
 
 @bp.route("/customers/fields")
 @login_required
 @module_permission("customer", "edit")
 def list_fields():
-    edit_id = request.args.get("edit", type=int)
-    editing = None
-    if edit_id:
-        for row in _rows():
-            if row["field"].id == edit_id:
-                editing = row["field"]
-                break
-    _, type_labels = svc.field_types()
-    return render_template(
-        "custom_fields.html",
-        rows=_rows(),
-        editing=editing,
-        type_labels=type_labels,
-        max_list=MAX_LIST_COLUMNS,
-    )
+    return _render(svc.BIZ_CUSTOMER)
 
 
 @bp.route("/customers/fields/new", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def create_field():
-    try:
-        svc.create_field(svc.BIZ_CUSTOMER, request.form)
-        flash("字段已添加，客户表单与详情页立即可用", "success")
-    except FieldError as e:
-        flash(e.message, "error")
-    return redirect(url_for("custom_fields.list_fields"))
+    return _create(svc.BIZ_CUSTOMER)
 
 
 @bp.route("/customers/fields/<int:fid>/edit", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def edit_field(fid):
-    field = repo.get_field(fid, svc.BIZ_CUSTOMER)
-    if field is None:
-        flash("字段不存在", "error")
-        return redirect(url_for("custom_fields.list_fields"))
-    try:
-        svc.update_field(field, request.form)
-        flash("字段已更新，历史数据保持不变", "success")
-    except FieldError as e:
-        flash(e.message, "error")
-        return redirect(url_for("custom_fields.list_fields", edit=fid))
-    return redirect(url_for("custom_fields.list_fields"))
+    return _edit(svc.BIZ_CUSTOMER, fid)
 
 
 @bp.route("/customers/fields/<int:fid>/toggle", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def toggle_field(fid):
-    field = repo.get_field(fid, svc.BIZ_CUSTOMER)
-    if field is None:
-        flash("字段不存在", "error")
-        return redirect(url_for("custom_fields.list_fields"))
-    svc.toggle_field(field)
-    flash(f"字段已{'停用，历史数据保留，表单不再出现' if field.status == '停用' else '启用'}",
-          "success")
-    return redirect(url_for("custom_fields.list_fields"))
+    return _toggle(svc.BIZ_CUSTOMER, fid)
 
 
 @bp.route("/customers/fields/<int:fid>/delete", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def delete_field(fid):
-    field = repo.get_field(fid, svc.BIZ_CUSTOMER)
-    if field is None:
-        flash("字段不存在", "error")
-        return redirect(url_for("custom_fields.list_fields"))
-    n = svc.delete_field(field)
-    flash(f"字段已删除{'，并清除 ' + str(n) + ' 条已填数据' if n else ''}", "success")
-    return redirect(url_for("custom_fields.list_fields"))
+    return _delete(svc.BIZ_CUSTOMER, fid)
+
+
+# ---------------------------------------------------------------- 合同
+
+@bp.route("/contracts/fields")
+@login_required
+@module_permission("contract", "edit")
+def list_contract_fields():
+    return _render(svc.BIZ_CONTRACT)
+
+
+@bp.route("/contracts/fields/new", methods=["POST"])
+@login_required
+@module_permission("contract", "edit")
+def create_contract_field():
+    return _create(svc.BIZ_CONTRACT)
+
+
+@bp.route("/contracts/fields/<int:fid>/edit", methods=["POST"])
+@login_required
+@module_permission("contract", "edit")
+def edit_contract_field(fid):
+    return _edit(svc.BIZ_CONTRACT, fid)
+
+
+@bp.route("/contracts/fields/<int:fid>/toggle", methods=["POST"])
+@login_required
+@module_permission("contract", "edit")
+def toggle_contract_field(fid):
+    return _toggle(svc.BIZ_CONTRACT, fid)
+
+
+@bp.route("/contracts/fields/<int:fid>/delete", methods=["POST"])
+@login_required
+@module_permission("contract", "edit")
+def delete_contract_field(fid):
+    return _delete(svc.BIZ_CONTRACT, fid)

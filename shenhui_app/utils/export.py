@@ -3,6 +3,7 @@ from io import BytesIO
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 from utils.dateutil_cn import fmt_date
 from models import Attachment
@@ -11,13 +12,17 @@ HEADERS = [
     "编号", "合同名称", "对方单位", "类型", "金额（元）", "签订日",
     "到期日", "状态", "地区", "责任人", "扫描件", "备注",
 ]
+WIDTHS = [18, 38, 30, 10, 16, 13, 13, 12, 12, 10, 10, 30]
 
 
-def export_contracts_xlsx(contracts):
+def export_contracts_xlsx(contracts, fields=None, values_map=None):
+    """导出台账。fields/values_map 是启用的自定义字段及其取值，追加在备注之后。"""
+    fields = list(fields or [])
+    values_map = values_map or {}
     wb = Workbook()
     ws = wb.active
     ws.title = "合同台账"
-    ws.append(HEADERS)
+    ws.append(HEADERS + [f.label for f in fields])
     head_fill = PatternFill("solid", fgColor="101B3A")
     for cell in ws[1]:
         cell.font = Font(color="FFFFFF", bold=True)
@@ -25,7 +30,7 @@ def export_contracts_xlsx(contracts):
         cell.alignment = Alignment(horizontal="center", vertical="center")
 
     for c in contracts:
-        ws.append([
+        row = [
             c.contract_no,
             c.name,
             c.party_name,
@@ -40,9 +45,14 @@ def export_contracts_xlsx(contracts):
                 biz_type="contract", biz_id=c.id, status="active"
             ).first() else "无附件",
             c.remark or "",
-        ])
-    for col, width in zip("ABCDEFGHIJKL", [18, 38, 30, 10, 16, 13, 13, 12, 12, 10, 10, 30]):
-        ws.column_dimensions[col].width = width
+        ]
+        if fields:
+            values = values_map.get(c.id, {})
+            row += [values.get(f.field_key, "") for f in fields]
+        ws.append(row)
+
+    for idx, width in enumerate(WIDTHS + [16] * len(fields), start=1):
+        ws.column_dimensions[get_column_letter(idx)].width = width
     ws.freeze_panes = "A2"
 
     stream = BytesIO()

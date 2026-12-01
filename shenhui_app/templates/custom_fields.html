@@ -1,15 +1,16 @@
 {% extends "base.html" %}
-{% block title %}自定义字段{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>自定义字段</b>{% endblock %}
+{% block title %}{{ biz_label }}自定义字段{% endblock %}
+{% block crumb %}<span>{{ '客户维护' if biz == 'customer' else '合同管理' }}</span><i>/</i><a href="{{ back_url }}">{{ return_label }}</a><i>/</i><b>自定义字段</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
-    <h1>自定义字段</h1>
-    <div class="sub">给客户档案加自己的扩展列，不用改表结构。加完立刻出现在客户登记表单与详情页，勾了「列表显示」的还会出现在台账里（最多 {{ max_list }} 个）。</div>
+    <h1>{{ biz_label }}自定义字段</h1>
+    <div class="sub">给{{ biz_label }}{{ '档案' if biz == 'customer' else '台账' }}加自己的扩展列，不用改表结构。{{ hint }}（最多 {{ max_list }} 个）。</div>
   </div>
   <div class="act">
-    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户档案</a>
+    <a class="btn ghost" href="{{ switch_url }}">切到{{ switch_label }}字段</a>
+    <a class="btn ghost" href="{{ back_url }}">{{ back_label }}</a>
   </div>
 </div>
 
@@ -42,13 +43,13 @@
               <td class="right num">{{ row.count }}</td>
               <td>{% if f.status == '启用' %}<span class="badge ok">启用</span>{% else %}<span class="badge">停用</span>{% endif %}</td>
               <td class="actions nowrap">
-                <a href="{{ url_for('custom_fields.list_fields', edit=f.id) }}">编辑</a>
-                <form method="post" action="{{ url_for('custom_fields.toggle_field', fid=f.id) }}" style="display:inline">
+                <a href="{{ urls.list }}?edit={{ f.id }}">编辑</a>
+                <form method="post" action="{{ url_for(urls.toggle, fid=f.id) }}" style="display:inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <button class="btn link sm" type="submit">{{ '停用' if f.status == '启用' else '启用' }}</button>
                 </form>
-                <form method="post" action="{{ url_for('custom_fields.delete_field', fid=f.id) }}" style="display:inline"
-                      onsubmit="return confirm('删除字段「{{ f.label }}」{{ '，已有 ' ~ row.count ~ ' 条数据会一并清除' if row.count else '' }}？此操作不可撤销，只想停用请点「停用」。')">
+                <form method="post" action="{{ url_for(urls.delete, fid=f.id) }}" style="display:inline"
+                      onsubmit="return confirm('删除字段「{{ f.label }}」{{ '，已有 ' ~ row.count ~ ' 条数据会一并清除' if row.count }}？此操作不可撤销，只想停用请点「停用」。')">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
                 </form>
@@ -59,7 +60,7 @@
               <div class="empty">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M9 10v9"/></svg>
                 <p>还没有自定义字段</p>
-                <span>右侧可以加第一个，比如「开户银行」「合作年限」「推荐人」</span>
+                <span>右侧可以加第一个，比如{% if biz == 'customer' %}「开户银行」「合作年限」「推荐人」{% else %}「项目编号」「付款节点」「履约保证金」{% endif %}</span>
               </div>
             </td></tr>
             {% endfor %}
@@ -75,21 +76,22 @@
         <li><span class="badge">停用</span><span>停用只影响新录入，历史值仍在详情页展示，也可以随时重新启用。</span></li>
         <li><span class="badge danger">删除</span><span>删除会连值一起清掉，且不进回收站。拿不准就用停用。</span></li>
         <li><span class="badge ac">列表</span><span>台账最多追加 {{ max_list }} 列，勾多了按顺序取前 {{ max_list }} 个。</span></li>
+        <li><span class="badge">隔离</span><span>客户与合同的字段各自独立，同一个名字可以在两边各建一个。</span></li>
       </ul>
     </div>
   </div>
 
   <div>
     <form method="post" class="card"
-          action="{{ url_for('custom_fields.edit_field', fid=editing.id) if editing else url_for('custom_fields.create_field') }}">
+          action="{{ url_for(urls.edit, fid=editing.id) if editing else urls.create }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h2>{{ '编辑字段' if editing else '新增字段' }}
-        {% if editing %}<a class="btn link sm" style="float:right" href="{{ url_for('custom_fields.list_fields') }}">取消编辑</a>{% endif %}
+        {% if editing %}<a class="btn link sm" style="float:right" href="{{ urls.list }}">取消编辑</a>{% endif %}
       </h2>
 
       <div class="field"><label>字段名称 <span class="req">*</span></label>
-        <input name="label" value="{{ editing.label if editing else '' }}" required maxlength="30" placeholder="如：开户银行">
-        <div class="muted small" style="margin-top:4px">这个名字同时是导入模板里的列名，建议短而明确。</div>
+        <input name="label" value="{{ editing.label if editing else '' }}" required maxlength="30" placeholder="如：{% if biz == 'customer' %}开户银行{% else %}项目编号{% endif %}">
+        <div class="muted small" style="margin-top:4px">这个名字也会出现在导出/导入的表头里，建议短而明确。</div>
       </div>
 
       <div class="field"><label>类型</label>
@@ -112,7 +114,7 @@
 
       <div class="field">
         <label class="check-line"><input type="checkbox" name="required" value="1" {{ 'checked' if editing and editing.required }}> 必填</label>
-        <label class="check-line"><input type="checkbox" name="show_in_list" value="1" {{ 'checked' if editing and editing.show_in_list }}> 在客户台账里显示为一列</label>
+        <label class="check-line"><input type="checkbox" name="show_in_list" value="1" {{ 'checked' if editing and editing.show_in_list }}> 在{{ return_label }}里显示为一列</label>
       </div>
 
       <div class="fcatch" style="margin:14px -20px -20px;border-radius:0 0 var(--r-m) var(--r-m)">

@@ -25,6 +25,7 @@ from domain import contract as rules
 from domain import masterdata
 from repositories import contract_repo as repo
 from services import contract_service as svc
+from services import custom_field_service
 from services import masterdata_service
 from services.customer_service import ValidationError
 from utils import ai_jobs
@@ -58,6 +59,9 @@ def render_form(contract=None, data=None, duplicates=None):
         users=UserModel.query.filter_by(status="启用").all(),
         duplicates=duplicates or [],
         default_no=rules.next_contract_no(repo.numbers_with_prefix(f"HT-{date.today().year}-")),
+        cf_fields=custom_field_service.form_fields(custom_field_service.BIZ_CONTRACT),
+        cf_values=(custom_field_service.values_of(custom_field_service.BIZ_CONTRACT, contract.id)
+                   if contract else {}),
     )
 
 
@@ -85,6 +89,9 @@ def list_contracts():
     )
     total = repo.filtered_query(request.args).count()
     base_args = {k: v for k, v in request.args.items() if k not in ("page", "sort", "order")}
+    cf_cols = custom_field_service.list_fields(custom_field_service.BIZ_CONTRACT)
+    ids = [c.id for c in page.items]
+    cf_map = custom_field_service.values_map(custom_field_service.BIZ_CONTRACT, ids) if cf_cols else {}
     return render_template(
         "contract_list.html",
         page=page,
@@ -97,6 +104,8 @@ def list_contracts():
         sort=sort,
         order="desc" if reverse else "asc",
         ai_ready=_ai_ready(),
+        cf_cols=cf_cols,
+        cf_map=cf_map,
     )
 
 
@@ -115,6 +124,10 @@ def new_contract():
     except ValidationError as e:
         flash(e.message, "error")
         return render_form(data=e.data or data)
+    except custom_field_service.FieldError as e:
+        # 自定义字段校验失败：值仍留在 request.form 里，重新渲染即可回填
+        flash(e.message, "error")
+        return render_form(data=data)
     if dupes:
         return render_form(data=data, duplicates=dupes)
     flash("合同登记成功" + (f"，已上传 {n_files} 个附件" if n_files else ""), "success")
@@ -135,6 +148,7 @@ def contract_detail(cid):
         attachments=attachments_for("contract", cid),
         logs=repo.status_logs_of(cid),
         snapshot=masterdata.load_snapshot(contract.party_snapshot),
+        cf_rows=custom_field_service.display_rows(custom_field_service.BIZ_CONTRACT, cid),
     )
 
 
@@ -154,6 +168,9 @@ def edit_contract(cid):
     except ValidationError as e:
         flash(e.message, "error")
         return render_form(contract=contract, data=e.data or data)
+    except custom_field_service.FieldError as e:
+        flash(e.message, "error")
+        return render_form(contract=contract, data=data)
     if dupes:
         return render_form(contract=contract, data=data, duplicates=dupes)
     flash("已保存" + (f"，新增 {n_files} 个附件" if n_files else ""), "success")
@@ -480,6 +497,8 @@ def ai_recognize_apply(job_id):
     if job["stage"] != "done":
         return _apply_result(back, "识别尚未完成，请稍候。")
     data = svc.parse_form(request.form)
+    # AI 识别页没有自定义字段控件：这里只丢弃，不写也不清已有值
+    data.pop("__custom__", None)
     if not data["name"]:
         return _apply_result(back, "合同名称必填")
 
@@ -623,7 +642,11 @@ def export_contracts():
     else:
         contracts = repo.filtered_query(request.args).order_by(Contract.contract_no).all()
         log_detail = f"按筛选导出 {len(contracts)} 条"
-    stream = export_contracts_xlsx(contracts)
+    # 自定义字段列与台账一致：启用字段全部导出，不只勾了「列表显示」的那几个
+    fields = custom_field_service.form_fields(custom_field_service.BIZ_CONTRACT)
+    values_map = (custom_field_service.values_map(
+        custom_field_service.BIZ_CONTRACT, [c.id for c in contracts]) if fields else {})
+    stream = export_contracts_xlsx(contracts, fields, values_map)
     write_log("导出", "合同", "Excel", log_detail)
     db.session.commit()
     return send_file(stream, as_attachment=True,
