@@ -64,20 +64,24 @@ DEPT_TYPE_LABELS = {
 }
 DEPT_TYPE_HINTS = {
     "general": "全模块可查可改，含部门与账号管理",
-    "sales": "客户与合同为主，供应商与时效只看不改",
-    "finance": "合同、收款与时效可改，客户只读",
-    "tech": "时效文件可改，合同与技术类客户只读",
+    "sales": "客户与合同可改，本级账号可管，其余只读",
+    "finance": "合同、收款与时效可改，本级账号可管，客户只读",
+    "tech": "时效文件可改，本级账号可管，合同客户只读",
     "other": "默认只读，按需单独放开",
 }
 # 模块 → (查看, 编辑)。未列出的模块视为（不可查看、不可编辑）。
 DEPT_TYPE_TEMPLATES = {
     "general": {m: (True, True) for m in MODULE_KEYS},
+    # 注意 dept 模块必须给 view+edit：部门经理只有拿到「部门与账号」权限
+    # 才能管本部门账号；普通员工仍被角色判定挡住（account_admin_required），
+    # 导航项也按角色隐藏，不会因此看到管理入口。
     "sales": {
         "contract": (True, True),
         "customer": (True, True),
         "expiry": (True, False),
         "supplier": (True, False),
         "employee": (True, False),
+        "dept": (True, True),
     },
     "finance": {
         "contract": (True, True),
@@ -85,12 +89,14 @@ DEPT_TYPE_TEMPLATES = {
         "supplier": (True, True),
         "customer": (True, False),
         "employee": (True, False),
+        "dept": (True, True),
     },
     "tech": {
         "expiry": (True, True),
         "contract": (True, False),
         "supplier": (True, False),
         "customer": (True, False),
+        "dept": (True, True),
     },
     "other": {m: (True, False) for m in MODULE_KEYS},
 }

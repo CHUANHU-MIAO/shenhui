@@ -65,6 +65,16 @@ class DeptPermsPureTest(unittest.TestCase):
         for module in MODULE_KEYS:
             self.assertEqual(set(defaults[module]), {"view", "edit"})
 
+    def test_manager_can_still_manage_accounts(self):
+        """业务类部门也要给「部门与账号」：否则本部门经理管不了自己部门的人。
+
+        普通员工不会因此看到管理入口——路由与导航都按角色再判一次。
+        """
+        for key in ("sales", "finance", "tech"):
+            tpl = dept_perms.template(key)
+            self.assertTrue(tpl["dept"]["view"], key)
+            self.assertTrue(tpl["dept"]["edit"], key)
+
 
 class DeptPermsDbTest(unittest.TestCase):
 
