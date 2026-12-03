@@ -38,6 +38,8 @@ class SettingsPagesTest(unittest.TestCase):
             "/settings": "邮件设置",
             "/settings/ai": "AI 设置",
             "/settings/api": "数据接口设置",
+            "/settings/crm": "客户维护设置",
+            "/settings/dingtalk": "钉钉集成设置",
             "/settings/basic": "基础设置",
             "/settings/logs": "最近操作",
         }
@@ -128,6 +130,71 @@ class SettingsPagesTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("两段都通", resp.get_data(as_text=True))
         self.assertIn("AI 设置", resp.get_data(as_text=True))
+
+    def test_crm_section_keeps_multi_depts(self):
+        """多选部门合成逗号串；同一次保存不会清掉别的分区。"""
+        with self.app.app_context():
+            from models import Dept
+            prev_depts = get_setting("crm_sales_depts", "")
+            prev_days = get_setting("crm_stale_days", "180")
+            set_setting("unit_name", "别动我")
+            # 部门名唯一，重复跑测试要复用已有行
+            depts = []
+            for name in ("CRM设置测试A", "CRM设置测试B"):
+                d = Dept.query.filter_by(name=name).first() or Dept(name=name)
+                if d.id is None:
+                    db.session.add(d)
+                depts.append(d)
+            db.session.commit()
+            ids = [str(d.id) for d in depts]
+        try:
+            resp = self.client.post("/settings/save", data={
+                "section": "crm", "crm_enabled": "1", "crm_stale_days": "150",
+                "crm_sales_depts": [ids[0], ids[1]],
+            }, follow_redirects=True)
+            self.assertEqual(resp.status_code, 200)
+            with self.app.app_context():
+                self.assertEqual(get_setting("crm_enabled"), "1")
+                self.assertEqual(get_setting("crm_stale_days"), "150")
+                self.assertEqual(get_setting("crm_sales_depts"), ",".join(ids))
+                self.assertEqual(get_setting("unit_name"), "别动我")
+            # 取消全部勾选 = 清空白名单（不是"没提交"）
+            self.client.post("/settings/save", data={
+                "section": "crm", "crm_enabled": "1", "crm_stale_days": "150",
+            }, follow_redirects=True)
+            with self.app.app_context():
+                self.assertEqual(get_setting("crm_sales_depts"), "")
+        finally:
+            # 这个库可能和其他测试文件共用，跑完把白名单还原，别把别的用例挡在门外
+            with self.app.app_context():
+                set_setting("crm_sales_depts", prev_depts)
+                set_setting("crm_stale_days", prev_days)
+                db.session.commit()
+
+    def test_dingtalk_section_rejects_bad_field_map(self):
+        """字段映射写错 JSON 时不覆盖原值，页面不 500。"""
+        self.client.post("/settings/save", data={
+            "section": "dingtalk", "dingtalk_app_key": "ding-key",
+            "dingtalk_form_field_map": '{"样品名称": "sample_name"}',
+        }, follow_redirects=True)
+        with self.app.app_context():
+            good = get_setting("dingtalk_form_field_map")
+            self.assertIn("sample_name", good)
+        resp = self.client.post("/settings/save", data={
+            "section": "dingtalk", "dingtalk_form_field_map": "{ 这不是 JSON",
+        }, follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(get_setting("dingtalk_form_field_map"), good)
+        # 密码留空不清空
+        with self.app.app_context():
+            set_setting("dingtalk_app_secret", "sec-keep")
+            db.session.commit()
+        self.client.post("/settings/save", data={
+            "section": "dingtalk", "dingtalk_app_secret": "",
+        }, follow_redirects=True)
+        with self.app.app_context():
+            self.assertEqual(get_setting("dingtalk_app_secret"), "sec-keep")
 
 
 class MailSecurityTest(unittest.TestCase):

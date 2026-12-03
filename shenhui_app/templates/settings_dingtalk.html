@@ -1,0 +1,142 @@
+{% extends "settings_base.html" %}
+{% block page_sub %}组织架构迁移 · 审批数据（样品邮寄）历史补数与实时增量{% endblock %}
+{% block page_act %}<button class="btn" type="submit" form="dtForm">保存设置</button>{% endblock %}
+
+{% block settings_body %}
+<form id="dtForm" method="post" action="{{ url_for('settings.save_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="section" value="dingtalk">
+
+  <div class="card">
+    <h2>应用凭证</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      在钉钉开放平台「企业内部应用」里创建应用后获取。AppSecret 只在创建或重置时可见，
+      系统加密留存、页面不回显明文；留空表示不修改。密钥不写入日志、不打印请求体。
+    </p>
+    <div class="form-grid cols-2">
+      <div class="field"><label>CorpId（企业编号）</label>
+        <input name="dingtalk_corp_id" value="{{ s.dingtalk_corp_id or '' }}" placeholder="dingxxxxxxxxxxxx">
+      </div>
+      <div class="field"><label>AppKey</label>
+        <input name="dingtalk_app_key" value="{{ s.dingtalk_app_key or '' }}" placeholder="dingxxxxxxxxxxxx">
+      </div>
+      <div class="field"><label>AppSecret</label>
+        <input name="dingtalk_app_secret" type="password" autocomplete="new-password"
+               placeholder="{{ '已保存，留空不修改' if s.dingtalk_app_secret else '未配置' }}">
+      </div>
+      <div class="field"><label>同步开关</label>
+        <select name="dingtalk_sync_enabled">
+          <option value="1" {{ 'selected' if s.dingtalk_sync_enabled == '1' }}>启用</option>
+          <option value="0" {{ 'selected' if s.dingtalk_sync_enabled != '1' }}>停用</option>
+        </select>
+      </div>
+    </div>
+    <div class="form-actions" style="margin-top:4px">
+      <button class="btn ghost" type="submit" formnovalidate
+              formaction="{{ url_for('settings.test_dingtalk') }}">测试凭证</button>
+      <span class="muted small">仅验证能否换取访问令牌，不读取任何业务数据。</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>同步范围</h2>
+    <div class="form-grid cols-3">
+      <div class="field"><label>根部门 ID</label>
+        <input name="dingtalk_root_dept" value="{{ s.dingtalk_root_dept or '1' }}" placeholder="1">
+      </div>
+      <div class="field full"><label>样品邮寄审批模板 processCode</label>
+        <input name="dingtalk_sample_process_code" class="mono"
+               value="{{ s.dingtalk_sample_process_code or '' }}" placeholder="PROC-XXXXXXXXXXXXXXXX">
+      </div>
+    </div>
+    <p class="muted small">
+      模板编码在钉钉管理后台「工作台 → 审批 → 编辑模板」的地址栏里取 <code>PROC-</code> 开头那串。
+      系统认编码不认表单名。审批单只进「样品邮寄记录」，不直接生成正式单据。
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>审批表单字段映射</h2>
+    <p class="muted small" style="margin:-6px 0 10px">
+      左边是钉钉表单里的字段名（label），右边是本系统字段。按名称匹配、不按顺序，
+      表单加字段或调顺序都不影响。写错的 JSON 不会被保存。可用字段：
+      <code>sample_name</code>、<code>tracking_no</code>、<code>receiver</code>、
+      <code>address</code>、<code>mail_date</code>。
+    </p>
+    <div class="field full">
+      <textarea name="dingtalk_form_field_map" rows="9" class="mono"
+                spellcheck="false">{{ dt_field_map }}</textarea>
+    </div>
+  </div>
+</form>
+
+<div class="card">
+  <h2>同步状态</h2>
+  <table class="tbl">
+    <thead><tr><th>任务</th><th style="width:190px">最后成功时间</th><th style="width:120px">操作</th></tr></thead>
+    <tbody>
+      {% for job in ['组织-部门', '组织-成员', '审批-历史补数', '审批-增量'] %}
+      <tr>
+        <td>{{ job }}</td>
+        <td>
+          {% if dt_last.get(job) %}
+            {{ dt_last[job].strftime('%Y-%m-%d %H:%M') }}
+          {% else %}
+            <span class="tag warn">从未成功</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if job == '组织-部门' %}
+          <form method="post" action="{{ url_for('settings.run_dingtalk_sync') }}" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="what" value="org">
+            <button class="btn ghost sm" type="submit">立即同步</button>
+          </form>
+          {% elif job == '审批-历史补数' %}
+          <form method="post" action="{{ url_for('settings.run_dingtalk_sync') }}" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="what" value="history">
+            <button class="btn ghost sm" type="submit">立即补数</button>
+          </form>
+          {% elif job == '审批-增量' %}
+          <form method="post" action="{{ url_for('settings.run_dingtalk_sync') }}" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="what" value="incremental">
+            <button class="btn ghost sm" type="submit">立即拉取</button>
+          </form>
+          {% else %}
+          <span class="muted small">随组织同步</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small" style="margin:10px 0 0">
+    已入库样品邮寄记录：<b>{{ dt_mail_count }}</b> 条。
+    正式部署请用 <code>python app.py dingtalk-sync</code> 由 systemd timer 或计划任务调用，
+    不要在 Web 进程里起定时器（多进程会重复执行）。
+  </p>
+</div>
+
+<div class="card">
+  <h2>最近同步日志</h2>
+  {% if dt_logs %}
+  <table class="tbl">
+    <thead><tr><th style="width:150px">时间</th><th style="width:130px">任务</th><th style="width:90px">结果</th><th>摘要</th></tr></thead>
+    <tbody>
+      {% for l in dt_logs %}
+      <tr>
+        <td class="mono">{{ l.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td>{{ l.job }}</td>
+        <td><span class="tag {{ 'ok' if l.result == '成功' else 'warn' }}">{{ l.result }}</span></td>
+        <td class="muted small">{{ l.summary or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted small">还没有同步记录。填好凭证后先点「测试凭证」，再点组织架构的「立即同步」。</p>
+  {% endif %}
+</div>
+{% endblock %}

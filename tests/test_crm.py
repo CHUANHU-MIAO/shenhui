@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
-from models import (Customer, CustomerClaim, CustomerTransfer, Dept, Role,  # noqa: E402
-                    User, CustomerFollowup)
+from models import (Customer, CustomerClaim, CustomerTransfer, Dept, Permission,  # noqa: E402
+                    Role, User, CustomerFollowup)
 from config import SUPER_ADMIN  # noqa: E402
 from utils import customer_duplicate as dup  # noqa: E402
 from utils import customer_scope as scope  # noqa: E402
@@ -44,6 +44,11 @@ class CrmBase(unittest.TestCase):
         Customer.query.filter(Customer.customer_no.like("CRM-%")).delete(
             synchronize_session=False)
         db.session.commit()
+        # 清掉可能被别的测试写进同库的销售部门白名单，否则本文件会被误挡
+        from models import set_setting
+        set_setting("crm_sales_depts", "")
+        set_setting("crm_stale_days", "180")
+        db.session.commit()
         role = Role.query.filter_by(name="CRM测试角色").first()
         if not role:
             role = Role(name="CRM测试角色")
@@ -66,6 +71,15 @@ class CrmBase(unittest.TestCase):
         cls.d_sales = dept("CRM销售部")
         cls.d_other = dept("CRM非销售部")
 
+        # 销售部授予客户模块查看/编辑权限，HTTP 级用例才有意义（超管不受此限）
+        for mod in ("customer",):
+            for act in ("view", "edit"):
+                if not Permission.query.filter_by(
+                        dept_id=cls.d_sales.id, module=mod, action=act).first():
+                    db.session.add(Permission(
+                        dept_id=cls.d_sales.id, module=mod, action=act, allowed=True))
+        db.session.commit()
+
         def user(username, name, d, mgr=False, gm=False, is_super=False):
             u = User.query.filter_by(username=username).first()
             if not u:
@@ -87,6 +101,7 @@ class CrmBase(unittest.TestCase):
             "manager": user("crm_manager", "部门经理", cls.d_sales, mgr=True).id,
             "gm": user("crm_gm", "总经理", cls.d_sales, gm=True).id,
             "super": user("crm_super", "超管", cls.d_sales, is_super=True).id,
+            "outsider": user("crm_outsider", "非销售员工", cls.d_other).id,
         }
         cls.d_sales_id = cls.d_sales.id
 
@@ -310,6 +325,90 @@ class TestAgentIsolation(CrmBase):
                     names = {x["名称"] for x in result["items"]}
                     self.assertIn("甲的客户", names)
                     self.assertNotIn("乙的客户", names)
+
+
+class TestCrmHttp(CrmBase):
+    """HTTP 级用例：页面能渲染、权限门禁生效、认领审批真的改归属。
+
+    服务层用例覆盖不到模板和路由里的字段名，这里补一层（认领页的排序字段
+    就曾被服务层用例漏掉，只有真正渲染才暴露）。
+    """
+
+    def _login(self, who):
+        client = self.app.test_client()
+        with client.session_transaction() as sess:
+            sess.clear()
+            sess["_user_id"] = str(self.ids[who])
+            sess["_fresh"] = True
+        return client
+
+    def test_pages_render_for_manager(self):
+        with self.app.app_context():
+            u = self.users()
+            self.customer("CRM-H001", "甲的客户", u["staff_a"])
+        client = self._login("manager")
+        for path in ("/crm/public", "/crm/claims", "/crm/board", "/crm/assistant"):
+            with self.subTest(path=path):
+                self.assertEqual(client.get(path).status_code, 200, path)
+
+    def test_staff_blocked_from_transfer_and_handover(self):
+        with self.app.app_context():
+            u = self.users()
+            c = self.customer("CRM-H002", "甲的客户", u["staff_a"])
+            cid = c.id
+        client = self._login("staff_a")
+        self.assertEqual(client.get(f"/crm/customers/{cid}/transfer").status_code, 403)
+        self.assertEqual(client.get(f"/crm/handover/{self.ids['staff_b']}").status_code, 403)
+
+    def test_manager_allowed_but_outsider_blocked(self):
+        with self.app.app_context():
+            u = self.users()
+            c = self.customer("CRM-H003", "甲的客户", u["staff_a"])
+            cid = c.id
+        self.assertEqual(self._login("manager").get(
+            f"/crm/customers/{cid}/transfer").status_code, 200)
+        # 配好销售部门白名单后，非销售部门即使有客户模块权限，也必须被 404 挡在门外
+        os.environ["SHENHUI_CRM_SALES_DEPTS"] = str(self.d_sales_id)
+        try:
+            self.assertEqual(self._login("outsider").get("/crm/public").status_code, 404)
+            self.assertEqual(self._login("staff_a").get("/crm/public").status_code, 200)
+        finally:
+            os.environ.pop("SHENHUI_CRM_SALES_DEPTS", None)
+
+    def test_claim_and_approve_over_http(self):
+        with self.app.app_context():
+            pub = self.customer("CRM-H004", "公共池客户", None, pool="public", region="石家庄")
+            pub_id = pub.id
+        client = self._login("staff_b")
+        client.post(f"/crm/public/{pub_id}/claim", data={})
+        with self.app.app_context():
+            claim = CustomerClaim.query.filter_by(
+                customer_id=pub_id, status="pending").first()
+            self.assertIsNotNone(claim)
+            claim_id = claim.id
+        # 员工无权审批自己的认领
+        self.assertEqual(client.post(
+            f"/crm/claims/{claim_id}/approve", data={"opinion": "自己批"}).status_code, 403)
+        client = self._login("manager")
+        client.post(f"/crm/claims/{claim_id}/approve", data={"opinion": "同意"})
+        with self.app.app_context():
+            c = db.session.get(Customer, pub_id)
+            self.assertEqual(c.pool, "private")
+            self.assertEqual(c.owner_id, self.ids["staff_b"])
+
+    def test_transfer_requires_confirm(self):
+        with self.app.app_context():
+            u = self.users()
+            c = self.customer("CRM-H005", "甲的客户", u["staff_a"])
+            cid = c.id
+        client = self._login("manager")
+        client.post(f"/crm/customers/{cid}/transfer", data={"to_user_id": self.ids["staff_b"]})
+        with self.app.app_context():
+            self.assertEqual(db.session.get(Customer, cid).owner_id, self.ids["staff_a"])
+        client.post(f"/crm/customers/{cid}/transfer",
+                    data={"to_user_id": self.ids["staff_b"], "confirm": "1"})
+        with self.app.app_context():
+            self.assertEqual(db.session.get(Customer, cid).owner_id, self.ids["staff_b"])
 
 
 if __name__ == "__main__":

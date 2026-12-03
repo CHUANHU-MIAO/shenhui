@@ -15,6 +15,8 @@
   <a class="stab {{ 'active' if active_tab == 'mail' }}" href="{{ url_for('settings.settings_page') }}">邮件设置</a>
   <a class="stab {{ 'active' if active_tab == 'ai' }}" href="{{ url_for('settings.ai_settings') }}">AI 设置</a>
   <a class="stab {{ 'active' if active_tab == 'api' }}" href="{{ url_for('settings.api_settings') }}">数据接口设置</a>
+  <a class="stab {{ 'active' if active_tab == 'crm' }}" href="{{ url_for('settings.crm_settings') }}">客户维护设置</a>
+  <a class="stab {{ 'active' if active_tab == 'dingtalk' }}" href="{{ url_for('settings.dingtalk_settings') }}">钉钉集成设置</a>
   <a class="stab {{ 'active' if active_tab == 'basic' }}" href="{{ url_for('settings.basic_settings') }}">基础设置</a>
   <a class="stab {{ 'active' if active_tab == 'logs' }}" href="{{ url_for('settings.op_logs') }}">最近操作</a>
 </nav>

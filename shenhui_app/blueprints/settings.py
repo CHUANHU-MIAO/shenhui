@@ -4,6 +4,7 @@
 - 每个页面只提交自己的字段；保存时按 section 白名单取字段，避免空表单清掉别的配置。
 - 密钥类字段留空表示"不修改"，页面只显示"是否已保存"，不回显明文。
 """
+import json
 import shutil
 from functools import wraps
 from pathlib import Path
@@ -21,6 +22,15 @@ from utils.audit import write_log
 
 bp = Blueprint("settings", __name__)
 
+# 钉钉审批表单默认字段映射（钉钉 label → 本系统字段），页面可覆盖
+DEFAULT_FIELD_MAP = {
+    "样品名称": "sample_name",
+    "快递单号": "tracking_no",
+    "收件人": "receiver",
+    "收件地址": "address",
+    "邮寄日期": "mail_date",
+}
+
 # 每个二级页只认自己的字段；没出现在表单里的字段一律不动
 SECTION_KEYS = {
     "mail": [
@@ -37,12 +47,20 @@ SECTION_KEYS = {
         "unit_name", "system_name", "attachment_max_mb", "expiry_categories",
         "backup_at", "backup_mirror",
     ],
+    "crm": ["crm_enabled", "crm_sales_depts", "crm_stale_days"],
+    "dingtalk": [
+        "dingtalk_app_key", "dingtalk_app_secret", "dingtalk_corp_id",
+        "dingtalk_root_dept", "dingtalk_sample_process_code",
+        "dingtalk_form_field_map", "dingtalk_sync_enabled",
+    ],
 }
 
 SECTION_TITLES = {
     "mail": "邮件设置",
     "ai": "AI 设置",
     "api": "数据接口设置",
+    "crm": "客户维护设置",
+    "dingtalk": "钉钉集成设置",
     "basic": "基础设置",
     "logs": "最近操作",
 }
@@ -51,7 +69,7 @@ SECTION_TITLES = {
 _AI_TEST_CACHE = {}
 
 # 这些密钥类字段留空表示"不修改"，避免误清空
-SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key"}
+SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key", "dingtalk_app_secret"}
 
 
 def admin_required(fn):
@@ -81,9 +99,29 @@ def _settings_values():
     return values
 
 
+def _dingtalk_stats():
+    """钉钉集成状态：各任务最后成功时间、最近日志、已入库条数。"""
+    from models import SampleMail, SyncCheckpoint, SyncLog
+
+    jobs = ("组织-部门", "组织-成员", "审批-历史补数", "审批-增量")
+    checkpoints = {
+        c.job: c.last_success_at
+        for c in SyncCheckpoint.query.filter_by(source="dingtalk").all()
+    }
+    return {
+        "dt_last": {job: checkpoints.get(job) for job in jobs},
+        "dt_logs": SyncLog.query.filter_by(source="dingtalk").order_by(
+            SyncLog.created_at.desc()).limit(15).all(),
+        "dt_mail_count": SampleMail.query.count(),
+        "dt_field_map": get_setting("dingtalk_form_field_map", "")
+        or json.dumps(DEFAULT_FIELD_MAP, ensure_ascii=False, indent=2),
+    }
+
+
 def _render_settings(tab):
     from jobs.backup_job import list_backups
 
+    extra = _dingtalk_stats() if tab == "dingtalk" else {}
     return render_template(
         f"settings_{tab}.html",
         s=_settings_values(),
@@ -94,6 +132,7 @@ def _render_settings(tab):
         ai_test=_AI_TEST_CACHE.get(current_user.id) if tab == "ai" else None,
         api_token=(get_setting("api_token", "") or ""),
         depts=Dept.query.order_by(Dept.sort, Dept.id).all(),
+        **extra,
     )
 
 
@@ -124,6 +163,20 @@ def api_settings():
 @admin_required
 def basic_settings():
     return _render_settings("basic")
+
+
+@bp.route("/settings/crm")
+@login_required
+@admin_required
+def crm_settings():
+    return _render_settings("crm")
+
+
+@bp.route("/settings/dingtalk")
+@login_required
+@admin_required
+def dingtalk_settings():
+    return _render_settings("dingtalk")
 
 
 def _valid_hhmm(value):
@@ -170,11 +223,24 @@ def save_settings():
     if section not in SECTION_KEYS:
         abort(400)
     for key in SECTION_KEYS[section]:
+        # 复选框组：不勾选时表单里没有这个键，但语义是"清空"，不能沿用旧值
+        if section == "crm" and key == "crm_sales_depts":
+            ids = [x.strip() for x in request.form.getlist(key) if x.strip().isdigit()]
+            set_setting(key, ",".join(ids))
+            continue
         if key not in request.form:
             continue  # 其他页面的字段不在这次提交里，绝不能清掉
         value = request.form.get(key, "")
         if key in SECRET_KEYS and not value:
             continue
+        # 字段映射必须是合法 JSON 对象，写错了不覆盖原配置
+        if key == "dingtalk_form_field_map" and value.strip():
+            try:
+                if not isinstance(json.loads(value), dict):
+                    raise ValueError
+            except (ValueError, TypeError):
+                flash("字段映射不是合法的 JSON 对象，本次未保存该项。", "error")
+                continue
         set_setting(key, value.strip())
 
     # 老库兼容：加密方式同步回 smtp_use_tls（老作业只读这个键）
@@ -249,6 +315,51 @@ def test_ai():
     db.session.commit()
     flash(result["message"], "success" if result["ok"] else "error")
     return redirect(url_for("settings.ai_settings"))
+
+
+@bp.route("/settings/dingtalk/test", methods=["POST"])
+@login_required
+@admin_required
+def test_dingtalk():
+    """只验证凭证能不能换到 token，不取任何业务数据。"""
+    from services import dingtalk_client
+
+    try:
+        token = dingtalk_client.TOKENS.get(force=True)
+        message, ok = ("凭证校验通过，已成功获取访问令牌。", True)
+    except Exception as exc:  # 网络/凭证错误统一提示，不把密钥写进日志
+        message, ok = (f"校验失败：{type(exc).__name__} {str(exc)[:160]}", False)
+    write_log("测试钉钉连接", "系统设置", "钉钉集成", message, result="成功" if ok else "失败")
+    db.session.commit()
+    flash(message, "success" if ok else "error")
+    return redirect(url_for("settings.dingtalk_settings"))
+
+
+@bp.route("/settings/dingtalk/sync", methods=["POST"])
+@login_required
+@admin_required
+def run_dingtalk_sync():
+    """手动触发一次同步（部署上仍以 systemd timer / CLI 为主）。"""
+    from services import dingtalk_sync_service as sync_svc
+
+    what = (request.form.get("what") or "").strip()
+    handlers = {
+        "org": ("组织架构", lambda: (sync_svc.sync_departments(), sync_svc.sync_members())),
+        "history": ("审批历史补数", lambda: sync_svc.sync_approval_history()),
+        "incremental": ("审批增量", lambda: sync_svc.sync_approval_incremental()),
+    }
+    if what not in handlers:
+        abort(400)
+    label, fn = handlers[what]
+    try:
+        fn()
+        message, ok = (f"{label}同步完成，结果见下方同步日志。", True)
+    except Exception as exc:
+        message, ok = (f"{label}同步失败：{type(exc).__name__} {str(exc)[:160]}", False)
+    write_log("手动同步", "系统设置", label, message, result="成功" if ok else "失败")
+    db.session.commit()
+    flash(message, "success" if ok else "error")
+    return redirect(url_for("settings.dingtalk_settings"))
 
 
 @bp.route("/settings/migrate", methods=["POST"])

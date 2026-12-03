@@ -129,6 +129,8 @@
         <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path in ('/settings','/settings/mail') }}"><span class="tx">邮件设置</span></a>
         <a href="{{ url_for('settings.ai_settings') }}" class="{{ 'active' if request.path.startswith('/settings/ai') }}"><span class="tx">AI 设置</span></a>
         <a href="{{ url_for('settings.api_settings') }}" class="{{ 'active' if request.path.startswith('/settings/api') }}"><span class="tx">数据接口设置</span></a>
+        <a href="{{ url_for('settings.crm_settings') }}" class="{{ 'active' if request.path.startswith('/settings/crm') }}"><span class="tx">客户维护设置</span></a>
+        <a href="{{ url_for('settings.dingtalk_settings') }}" class="{{ 'active' if request.path.startswith('/settings/dingtalk') }}"><span class="tx">钉钉集成设置</span></a>
         <a href="{{ url_for('settings.basic_settings') }}" class="{{ 'active' if request.path.startswith('/settings/basic') }}"><span class="tx">基础设置</span></a>
         <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">最近操作</span></a>
       </div>

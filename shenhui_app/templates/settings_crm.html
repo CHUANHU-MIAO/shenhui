@@ -1,0 +1,69 @@
+{% extends "settings_base.html" %}
+{% block page_sub %}私有客户维护 · 公共客户池 · 客户流转与进展预警{% endblock %}
+{% block page_act %}<button class="btn" type="submit" form="crmForm">保存设置</button>{% endblock %}
+
+{% block settings_body %}
+<form id="crmForm" method="post" action="{{ url_for('settings.save_settings') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="section" value="crm">
+
+  <div class="card">
+    <h2>客户维护模式</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      关闭时沿用原有的「本部门 ∪ 本人」数据范围；开启后启用四级可见：
+      员工只看自己绑定的客户、部门经理看本部门、总经理看全公司、超管看全部。
+      同时开放公共客户池、客户移交、认领审批与进展停滞预警。
+    </p>
+    <div class="form-grid cols-3">
+      <div class="field"><label>客户维护模块</label>
+        <select name="crm_enabled">
+          <option value="1" {{ 'selected' if s.crm_enabled == '1' }}>启用（四级可见）</option>
+          <option value="0" {{ 'selected' if s.crm_enabled != '1' }}>停用（沿用原数据范围）</option>
+        </select>
+      </div>
+      <div class="field"><label>进展停滞阈值（天）</label>
+        <input name="crm_stale_days" type="number" min="1" max="3650"
+               value="{{ s.crm_stale_days or 180 }}">
+      </div>
+    </div>
+    <p class="muted small">
+      客户在超过该天数没有新增进展记录时，会在「进展看板」标记为停滞，并提示上级关注。
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>开放部门</h2>
+    <p class="muted small" style="margin:-6px 0 12px">
+      一期只给销售部门开放。勾选的部门才能看到「客户维护」下的客户池、进展看板、
+      客户智能体入口；不勾选任何部门表示暂不限制（过渡期口径，建议上线前务必指定）。
+    </p>
+    {% set picked = (s.crm_sales_depts or '').split(',') %}
+    <div class="form-grid cols-4">
+      {% for d in depts %}
+      <label class="field" style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" name="crm_sales_depts" value="{{ d.id }}"
+               {{ 'checked' if d.id|string in picked }}>
+        <span>{{ d.name }}</span>
+      </label>
+      {% else %}
+      <p class="muted small">尚未建立部门，请先到员工管理里维护部门。</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>规则说明（只读）</h2>
+    <table class="tbl">
+      <thead><tr><th style="width:150px">规则</th><th>当前口径</th></tr></thead>
+      <tbody>
+        <tr><td>可见范围</td><td>员工=本人绑定；部门经理=本部门；总经理=全公司；超管=全部</td></tr>
+        <tr><td>客户移交</td><td>部门经理限本部门内；总经理可跨部门；移交后原持有人立即失去查看权限</td></tr>
+        <tr><td>公共客户池</td><td>认领前仅显示企业名称与所在地区，其他字段不下发到前端</td></tr>
+        <tr><td>认领审批</td><td>员工认领后生成待办纸条给部门经理，经理同意才完成绑定</td></tr>
+        <tr><td>查重</td><td>企业=名称/统一社会信用代码；个人=姓名+电话+地区；政府=名称+所在地</td></tr>
+        <tr><td>进展记录</td><td>不限条数自由填写；超阈值未更新进入停滞列表</td></tr>
+      </tbody>
+    </table>
+  </div>
+</form>
+{% endblock %}

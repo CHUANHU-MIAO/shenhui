@@ -116,7 +116,7 @@ def claims():
         query = query.filter(CustomerClaim.claimant_id.in_(dept_ids))
     elif role == "staff":
         query = query.filter(CustomerClaim.claimant_id == current_user.id)
-    rows = query.order_by(CustomerClaim.created_at.desc()).all()
+    rows = query.order_by(CustomerClaim.submitted_at.desc()).all()
     return render_template("crm_claims.html", claims=rows, role=role)
 
 
