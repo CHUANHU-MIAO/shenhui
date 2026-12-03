@@ -24,6 +24,28 @@ STATUS_LABELS = {
     "archived": "已归档", "terminated": "已终止",
 }
 
+# 静态资源版本清单：改完某个文件后 bump 对应条目，模板引用自动带上 ?v=。
+# 静态资源走 7 天强缓存（见 web/perf.py 与 SEND_FILE_MAX_AGE_DEFAULT），
+# 没有版本号的引用在浏览器里会一直用旧文件，样式改了也不生效。
+STATIC_VERSIONS = {
+    "css/theme.css": "20261203a",
+    "js/searchable-select.js": "20261201e",
+    "js/region-picker.js": "20261130a",
+    "js/async-ui.js": "20261203a",
+    "js/command-palette.js": "20261201b",
+    "js/ai-recognize.js": "20261203a",
+}
+
+
+def asset_url(filename):
+    """静态资源 URL：统一带上 ?v= 版本号，供强缓存下手动失效。"""
+    from flask import url_for
+
+    version = STATIC_VERSIONS.get(filename)
+    if version:
+        return url_for("static", filename=filename, v=version)
+    return url_for("static", filename=filename)
+
 
 def inject_common():
     from flask import current_app
@@ -52,6 +74,7 @@ def inject_common():
         "contract_status_options": contract_status_options,
         "previewable": previewable,
         "dict_options": dict_options,
+        "asset_url": asset_url,
         # 模板里用它隐藏交付时关掉的入口（含不在权限矩阵里的 file_library / assistant）
         "module_enabled": module_enabled,
         "crm_enabled": crm_enabled,

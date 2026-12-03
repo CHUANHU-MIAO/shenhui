@@ -6,8 +6,8 @@
   {# 页面内直接 fetch 的 POST 从这里取 CSRF 令牌；异步换页不刷新 head，同一会话内令牌保持有效 #}
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261203a') }}">
-  <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261201e') }}" defer></script>
+  <link rel="stylesheet" href="{{ asset_url('css/theme.css') }}">
+  <script src="{{ asset_url('js/searchable-select.js') }}" defer></script>
   <script>
     /* 折叠状态在首帧前就贴到 <html>，避免侧栏先展开再收起的闪动 */
     try {
@@ -268,7 +268,7 @@ document.addEventListener('change', function (e) {
 </script>
 {# 地区输入框：<input data-region-picker>，输入即搜全国省/市/区县（后端 /regions/search）。
    候选只是提示，手填任意文本仍然有效，历史自由文本不会丢。 #}
-<script src="/static/js/region-picker.js?v=20261130a" defer></script>
+<script src="{{ asset_url('js/region-picker.js') }}" defer></script>
 {# 侧栏折叠：手动折叠到 64px 图标栏（窄屏由 CSS 自动折叠，与此无关）。
    状态存 localStorage，首帧已在 <head> 内应用。 #}
 <script>
@@ -318,7 +318,7 @@ document.addEventListener('change', function (e) {
 </script>
 {# 异步交互层：站内链接与表单走 fetch + 局部替换，避免整页白屏刷新。
    必须在命令面板之前加载（面板的跳转调用它暴露的 shNavigate）。 #}
-<script src="/static/js/async-ui.js?v=20261203a" defer></script>
-<script src="/static/js/command-palette.js?v=20261201b" defer></script>
+<script src="{{ asset_url('js/async-ui.js') }}" defer></script>
+<script src="{{ asset_url('js/command-palette.js') }}" defer></script>
 </body>
 </html>
