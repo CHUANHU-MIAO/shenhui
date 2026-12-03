@@ -1,38 +1,41 @@
 #!/usr/bin/env bash
 # ==============================================================
-# 金方砖官网 + 综合业务管理平台（正式版）· Ubuntu 一键安装
+# 综合业务管理平台（正式版）· Ubuntu 一键安装
 #
-# 服务器上 git clone 仓库后，在仓库目录里执行：
-#   sudo bash deploy/install_ubuntu.sh 121.43.152.108    # 完整安装（官网 + 业务系统）
+# 说明：官网静态站已拆分到独立仓库 guanwang-jfz（jinfangzhuan.cn 的页面、
+# 图片与 Nginx 官网段都在那边），本仓库只管业务系统。
+# WEBSITE 变量保留以兼容旧调用，但脚本内强制为 0，官网相关分支不会执行。
 #
-# 分两阶段部署（服务器 80/443 已有站点、8080 被其它服务占用时用）：
-#   ① 只把业务系统跑起来，完全不碰 80/443 与现有 Nginx 站点：
-#      WEBSITE=0 DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh
-#   ② 官网要上线时再跑一次完整安装（把官网放到 80 端口按域名匹配）：
-#      sudo bash deploy/install_ubuntu.sh jinfangzhuan.cn
+# 服务器上 git clone 本仓库后，在仓库目录里执行：
+#   sudo bash deploy/install_ubuntu.sh 121.43.152.108
 #
-# WEBSITE=0 时只生成业务系统反代配置，不复制官网文件、不改 demo-config.js、
-# 不占用 80 端口。
+# 服务器 80/443 已有站点、8080 被其它服务占用时，用 DEMO_PORT 换端口：
+#   DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh
+#
+# 只生成业务系统反代配置，不复制任何静态页、不占用 80 端口。
 #
 # 数据库用 PostgreSQL（本机安装）：脚本自动建角色/库、把连接串写进
 # /etc/shenhui/db.env（640 root:www-data），并执行一次 init-db 建表。
 # 重跑脚本会复用已有密码与数据；PG_DB / PG_USER 可用环境变量覆盖。
 #
-# 端口冲突时可覆盖（三个都能改）：
-#   APP_PORT=8100 DEMO_PORT=8181 WEB_PORT=8081 \
-#     sudo -E bash deploy/install_ubuntu.sh 121.43.152.108
+# 端口冲突时可覆盖（APP_PORT / DEMO_PORT 两个）：
+#   APP_PORT=8100 DEMO_PORT=8181 sudo -E bash deploy/install_ubuntu.sh 121.43.152.108
 #
-# 官网上的业务系统入口地址用 DEMO_PUBLIC_URL 覆盖：
-#   DEMO_PUBLIC_URL=http://121.43.152.108:8081/ sudo -E bash deploy/install_ubuntu.sh jinfangzhuan.cn
+# 官网按钮要指向别处时，改 guanwang-jfz 仓库的 assets/demo-config.js。
 # ==============================================================
 set -euo pipefail
 
 HOST="${1:-121.43.152.108}"
 APP_PORT="${APP_PORT:-8000}"        # Flask 后端，仅监听 127.0.0.1
 DEMO_PORT="${DEMO_PORT:-8080}"      # Nginx 对外承载业务系统
-WEB_PORT="${WEB_PORT:-80}"          # Nginx 对外承载官网静态页
-WEBSITE="${WEBSITE:-1}"             # 0 = 只装业务系统（第一阶段），1 = 官网 + 业务系统
-# 默认指向本项目固定公网 IP：HOST 常传官网域名，而 Cloudflare 不代理 8081，
+WEB_PORT="${WEB_PORT:-80}"          # 保留：旧版官网段用，本脚本不再使用
+WEBSITE="${WEBSITE:-0}"             # 官网已拆到 guanwang-jfz，固定为 0
+# 官网静态站已迁出本仓库，传入 WEBSITE=1 也按 0 处理，避免脚本去找不存在的 website/
+if [[ "$WEBSITE" != "0" ]]; then
+  echo "⚠ 官网静态站已拆分到独立仓库 guanwang-jfz，本脚本只部署业务系统（按 WEBSITE=0 执行）。"
+  WEBSITE=0
+fi
+# 默认指向本项目固定公网 IP：HOST 常传域名，而 Cloudflare 不代理 8081，
 # 用域名拼按钮地址会打不开。换服务器时用 DEMO_PUBLIC_URL 覆盖。
 DEMO_PUBLIC_URL="${DEMO_PUBLIC_URL:-http://121.43.152.108:${DEMO_PORT}/}"
 
@@ -44,7 +47,7 @@ if [[ "$WEBSITE" == "1" ]]; then
   MODE_NOTE="官网 + 业务系统"
   WEB_NOTE=" / 官网 $WEB_PORT"
 else
-  MODE_NOTE="仅业务系统（第一阶段）"
+  MODE_NOTE="仅业务系统"
   WEB_NOTE=""
 fi
 
@@ -121,7 +124,7 @@ if [[ "$WEBSITE" == "1" ]]; then
   cp -a "$PKG_ROOT/website/." "$WEBROOT/"
   echo "官网目录：$WEBROOT"
 else
-  echo "第一阶段：官网文件暂不释放，80/443 现有站点保持原样"
+  echo "不释放任何静态页（官网在 guanwang-jfz 仓库），80/443 现有站点保持原样"
 fi
 # 仓库里不含 runtime/：附件与备份落在这里，库本身在 PostgreSQL 里
 echo "程序目录：$DEST（附件 runtime/，数据库 PostgreSQL）"
@@ -192,17 +195,9 @@ sudo -u www-data env \
   "$DEST/.venv/bin/python3" -m flask --app "$DEST/shenhui_app/app.py" db-info 2>&1 | tail -5 || true
 echo
 
-echo "== 6. 官网上业务系统入口按钮的地址 =="
-echo "本次采用地址：$DEMO_PUBLIC_URL"
-if [[ "$WEBSITE" == "1" ]]; then
-  sed -i "s|^window.DEMO_URL = .*|window.DEMO_URL = \"${DEMO_PUBLIC_URL}\";|" \
-    "$WEBROOT/assets/demo-config.js"
-  grep '^window.DEMO_URL' "$WEBROOT/assets/demo-config.js"
-  echo "第一套 DEMO_URL_PMS（5005）保持原样，不改动"
-else
-  echo "第一阶段不写官网文件；第二阶段跑完整安装时会写入这一行"
-  echo "第二阶段用 DEMO_PUBLIC_URL=https://.../ 覆盖"
-fi
+echo "== 6. 官网按钮地址 =="
+echo "本脚本不改官网文件。官网按钮地址在 guanwang-jfz 仓库的 assets/demo-config.js 里配置。"
+echo "本机业务系统地址：http://${HOST}:${DEMO_PORT}/（换 IP 后同步改那边这一行）"
 echo
 
 echo "== 7. 生成 systemd 服务 =="
@@ -233,7 +228,7 @@ if [[ "$WEBSITE" == "1" ]]; then
     echo "检测到已有 default_server 站点，官网段改为 server_name ${HOST} www.${HOST} 共用 ${WEB_PORT} 端口"
   fi
 else
-  # 第一阶段：只有业务系统反代，绝不监听 80/443，不碰现有站点
+  # 只有业务系统反代，绝不监听 80/443，不碰现有站点
   cp "$PKG_ROOT/deploy/nginx-app-only.conf" "$CONF"
   sed -i -e "s|listen 8080;|listen ${DEMO_PORT};|g" \
          -e "s|http://127.0.0.1:8000|http://127.0.0.1:${APP_PORT}|g" "$CONF"
@@ -288,16 +283,9 @@ echo
 
 echo "==================== 部署完成 ===================="
 echo "业务系统：    http://${HOST}:${DEMO_PORT}/"
-echo "按钮拟用地址：$DEMO_PUBLIC_URL"
 echo "PMS 入口：    http://${HOST}:5005/   （服务器原有服务，未改动）"
 echo "后端 ${APP_PORT} 只监听 127.0.0.1，不对公网开放"
-if [[ "$WEBSITE" == "0" ]]; then
-  echo
-  echo "【第一阶段完成】官网还没挂。第二阶段执行（端口要与第一阶段一致）："
-  echo "  DEMO_PUBLIC_URL=http://121.43.152.108:8081/ DEMO_PORT=8081 bash deploy/install_ubuntu.sh jinfangzhuan.cn"
-  echo "  （DEMO_PUBLIC_URL 必须显式给 IP，否则按钮会写成 域名:8081 而打不开；"
-  echo "   若另有入口域名，改成 DEMO_PUBLIC_URL=https://你的域名/）"
-fi
+echo "官网静态站：已独立到 guanwang-jfz 仓库，按其 README 部署到 80 端口"
 echo
 echo "常用命令："
 echo "  systemctl status shenhui              # 看状态"

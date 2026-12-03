@@ -31,8 +31,3 @@ Desktop.ini
 *.xls
 *.pdf
 申辉精化综合业务管理平台_首期代码编制计划.md
-
-# ---------- 官网改动前备份 ----------
-website/index.html.bak*
-website/assets/*.bak*
-website_assets_backup/
