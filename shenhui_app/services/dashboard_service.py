@@ -164,7 +164,7 @@ def build_dashboard():
     todos.extend(_masterdata_todos())
     todos.extend(_snapshot_todos())
 
-    month_prefix = today.strftime("%Y-%m")
+    month_start = date(today.year, today.month, 1)
     try:
         usage_mb = round(sum(
             p.stat().st_size for p in DATA_DIR.rglob("*") if p.is_file()
@@ -197,12 +197,14 @@ def build_dashboard():
         ),
         "total_customers": apply_scope(Customer.query, Customer).count() if customer_on else 0,
         "month_contracts": (
-            Contract.query.filter(Contract.created_at >= month_prefix + "-01").count()
-            if contract_on else 0
+            apply_scope(
+                Contract.query.filter(Contract.created_at >= month_start), Contract
+            ).count() if contract_on else 0
         ),
         "month_customers": (
-            Customer.query.filter(Customer.created_at >= month_prefix + "-01").count()
-            if customer_on else 0
+            apply_scope(
+                Customer.query.filter(Customer.created_at >= month_start), Customer
+            ).count() if customer_on else 0
         ),
         "usage_mb": usage_mb,
     }

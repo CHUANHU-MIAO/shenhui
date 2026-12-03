@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}公共客户池{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>公共客户池</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>公共客户池</h1>
+    <div class="sub">共 <b>{{ total }}</b> 家 · 认领前仅显示企业名称与地区 · 认领后需部门经理审批</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
+    <a class="btn" href="{{ url_for('customers.list_customers') }}">私有客户</a>
+  </div>
+</div>
+
+<form method="get" class="fbar" role="search" aria-label="公共池筛选">
+  <div class="fb-i grow"><input name="q" value="{{ filters.get('q','') }}" placeholder="企业名称"></div>
+  <div class="fb-i"><input name="region" value="{{ filters.get('region','') }}" placeholder="所在地区"></div>
+  <button class="btn sm" type="submit">筛选</button>
+  <a class="btn ghost sm" href="{{ url_for('crm.public_pool') }}">重置</a>
+</form>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+  <table class="has-act">
+    <thead><tr>
+      <th style="width:120px">客户编号</th>
+      <th style="min-width:260px">企业名称</th>
+      <th style="width:160px">所在地区</th>
+      <th class="right" style="width:180px">操作</th>
+    </tr></thead>
+    <tbody>
+    {% for c in customers %}
+      <tr>
+        <td>{{ c.customer_no }}</td>
+        <td><b>{{ c.name }}</b></td>
+        <td>{{ c.region or '—' }}</td>
+        <td class="right">
+          <form method="post" action="{{ url_for('crm.claim', cid=c.id) }}" style="display:inline">
+            <button class="btn sm" type="submit" onclick="return confirm('确认认领该客户？提交后需部门经理审批。')">认领</button>
+          </form>
+          {% if can_lock %}
+          <form method="post" action="{{ url_for('crm.lock_public', cid=c.id) }}" style="display:inline">
+            <button class="btn sm ghost" type="submit" onclick="return confirm('锁定后员工将无法看到该客户，确认？')">锁定</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>公共池暂无客户</p></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="pager">
+    <span>第 {{ page_num }} / {{ pages }} 页 · 共 {{ total }} 家</span>
+    <span class="grow"></span>
+    {% if page_num > 1 %}<a class="btn ghost sm" href="{{ url_for('crm.public_pool', page=page_num-1, **filters) }}">上一页</a>{% endif %}
+    {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('crm.public_pool', page=page_num+1, **filters) }}">下一页</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

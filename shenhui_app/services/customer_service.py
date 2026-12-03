@@ -34,6 +34,14 @@ def build_customer(data, actor):
         entity.owner_name = user_name(entity.owner_id)
     if not entity.dept_id:
         entity.dept_id = actor.dept_id
+    # CRM 默认私有池；customer_type 未显式给出时按旧 type 字段推断
+    if not entity.pool:
+        entity.pool = "private"
+    if not entity.customer_type:
+        raw_type = (data.get("type") or "")
+        mapping = {"企业": "enterprise", "个人": "individual",
+                   "政府/事业单位": "government", "政府": "government"}
+        entity.customer_type = mapping.get(raw_type, "enterprise" if raw_type else "")
     return entity
 
 
@@ -55,6 +63,15 @@ def create_customer(data, actor, save_files=None):
     code = (data.get("credit_code") or "").strip()
     if repo.exists_by_credit_code(code):
         raise ValidationError("统一社会信用代码已存在，疑似重复建档", data)
+    # CRM 三类查重（企业/个人/政府），全局唯一，命中即拦截
+    from utils import customer_duplicate as dup
+    dupes = dup.detect(data)
+    if dupes:
+        first = dupes[0]
+        raise ValidationError(
+            f"疑似重复客户：{first['name']}（{first['customer_no']}），不允许重复建档",
+            dict(data, duplicate_candidates=dupes),
+        )
 
     # 校验通过后再取开关：校验失败回填表单时仍能保住勾选状态
     also_supplier = bool(data.pop("also_supplier", False))
@@ -176,6 +193,9 @@ def add_followup(customer, form, actor):
         status=rules.FOLLOWUP_ACTIVE,
     )
     db.session.add(follow)
+    # CRM：刷新最近进展日期，供 180 天预警与健康度快速计算
+    from services import customer_health_service as health
+    health.refresh_last_followup(customer)
     write_log("新增跟进", "客户", customer.id, f"跟进日期 {follow_date}")
     db.session.commit()
     return follow
@@ -219,6 +239,9 @@ def delete_followup(customer, fid, actor):
     from datetime import datetime as _dt
     follow.deleted_at = _dt.now()
     follow.deleted_name = user_name(getattr(actor, "id", None), "")
+    # CRM：作废后回退到上一条有效进展重新计算天数
+    from services import customer_health_service as health
+    health.refresh_last_followup(customer)
     write_log("作废跟进", "客户", customer.id,
               f"{follow.follow_date} 的跟进记录（{follow.deleted_name}）")
     db.session.commit()

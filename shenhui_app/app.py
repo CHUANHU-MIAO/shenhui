@@ -19,13 +19,21 @@ import sys
 import click
 from flask import Flask, render_template
 
-from config import Config, app_env, ensure_dirs, is_postgres
+from config import Config, app_env, ensure_dirs, is_postgres, database_uri
 from extensions import db, login_manager, csrf
 from models import User
 
 
 def create_app(config_class=Config):
     ensure_dirs()
+    # 未显式配置 SHENHUI_DATABASE_URL 时，按当前 SHENHUI_DATA_DIR 动态解析库名：
+    # 测试文件各自设了不同 DATA_DIR（runtime_*），需连各自独立的 PG 库才能互不污染；
+    # Config 类属性在 import 时就固化了，必须在 create_app 时重算。
+    # 显式配置了连接串（含生产）时，以配置为准，不受 DATA_DIR 影响。
+    import os
+    raw = os.environ.get("SHENHUI_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
+    if not raw.strip() and config_class is Config:
+        Config.SQLALCHEMY_DATABASE_URI = database_uri()
     # 生产模式必须接 PostgreSQL：防止部署时漏配 SHENHUI_DATABASE_URL，
     # 结果把正式数据写进本地 SQLite 文件（备份/并发/迁移全都对不上）。
     if app_env() == "prod" and not is_postgres(config_class.SQLALCHEMY_DATABASE_URI):
@@ -62,12 +70,13 @@ def create_app(config_class=Config):
     from blueprints.regions import bp as regions_bp
     from blueprints.search import bp as search_bp
     from blueprints.custom_fields import bp as custom_fields_bp
+    from blueprints.crm import bp as crm_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
-        custom_fields_bp,
+        custom_fields_bp, crm_bp,
     ):
         app.register_blueprint(bp)
 

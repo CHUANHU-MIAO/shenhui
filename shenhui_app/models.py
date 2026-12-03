@@ -79,6 +79,7 @@ class Dept(db.Model):
     parent_id = db.Column(db.Integer, db.ForeignKey("depts.id"), nullable=True)
     sort = db.Column(db.Integer, default=0)
     status = db.Column(db.String(16), default="启用")
+    dingtalk_dept_id = db.Column(db.String(64), index=True)  # 钉钉部门 ID（组织同步幂等键）
 
     children = db.relationship("Dept", remote_side=[id], backref="parent")
 
@@ -116,6 +117,10 @@ class User(db.Model, UserMixin):
     password_hash = db.Column(db.String(255), nullable=False)
     must_change_password = db.Column(db.Boolean, default=False)
     status = db.Column(db.String(16), default="启用")
+    # CRM 业务身份：与角色(role_id)解耦，专门决定客户可见范围。
+    # 超管看全部；总经理看全部销售部门；部门经理看本部门；普通员工只看自己。
+    is_dept_manager = db.Column(db.Boolean, default=False)
+    is_general_manager = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     dept = db.relationship("Dept")
@@ -219,6 +224,11 @@ class Customer(db.Model):
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
     address = db.Column(db.String(255))
     remark = db.Column(db.Text)
+    # CRM：私有/公共客户池与认领状态。老库由 ensure_columns 补列，默认 private。
+    pool = db.Column(db.String(16), default="private", index=True)       # private / public
+    customer_type = db.Column(db.String(16))                             # enterprise / individual / government
+    claim_status = db.Column(db.String(16), default="")                  # '' / 待审批 / 总经理锁定
+    last_followup_date = db.Column(db.Date)                              # 最近进展日期（冗余，加速 180 天计算）
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -678,3 +688,151 @@ class CustomFieldValue(db.Model):
     __table_args__ = (
         db.UniqueConstraint("field_id", "biz_id", name="uq_custom_field_value"),
     )
+
+
+# ---------------------------------------------------------------- CRM：客户资产流转
+# 需求一~六：绑定/移交/认领/释放/锁定全部留痕；流水表只增不改，可追溯。
+
+class CustomerTransfer(db.Model):
+    """客户绑定流转流水：移交 / 释放 / 认领 / 锁定 / 解锁，一次操作一行。"""
+    __tablename__ = "customer_transfers"
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), nullable=False, index=True)
+    from_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    from_user_name = db.Column(db.String(64))
+    to_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    to_user_name = db.Column(db.String(64))
+    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    operator_name = db.Column(db.String(64))
+    action = db.Column(db.String(16), nullable=False)   # transfer / release / claim / lock / unlock
+    reason = db.Column(db.Text)
+    source = db.Column(db.String(16), default="manual")  # manual / agent / import
+    created_at = db.Column(db.DateTime, default=datetime.now, index=True)
+
+    customer = db.relationship("Customer")
+
+
+class CustomerClaim(db.Model):
+    """公共池认领审批单：员工认领 → 上级部门经理审批 → 通过绑定/驳回回池。"""
+    __tablename__ = "customer_claims"
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), nullable=False, index=True)
+    claimant_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    claimant_name = db.Column(db.String(64))
+    approver_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    approver_name = db.Column(db.String(64))
+    status = db.Column(db.String(16), default="pending", index=True)  # pending / approved / rejected
+    opinion = db.Column(db.Text)
+    submitted_at = db.Column(db.DateTime, default=datetime.now)
+    approved_at = db.Column(db.DateTime)
+
+    customer = db.relationship("Customer")
+    claimant = db.relationship("User", foreign_keys=[claimant_id])
+    approver = db.relationship("User", foreign_keys=[approver_id])
+
+
+# ---------------------------------------------------------------- 钉钉 / 外部集成
+
+class ExternalIdMap(db.Model):
+    """外部身份映射：unionid / 审批单号等 → 本系统记录，幂等键。"""
+    __tablename__ = "external_id_map"
+    __table_args__ = (
+        db.UniqueConstraint("source", "external_id", "biz_type", name="uq_external_id_map"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    source = db.Column(db.String(16), nullable=False, index=True)       # dingtalk / feishu / wecom
+    external_id = db.Column(db.String(128), nullable=False)             # unionid 或 process_instance_id
+    biz_type = db.Column(db.String(32), nullable=False)                 # employee / sample_mail / dept
+    biz_id = db.Column(db.Integer)                                      # 本地记录 id（登录绑定时可为空）
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+
+class SyncCheckpoint(db.Model):
+    """同步游标：每个平台每个任务记录处理到哪、最后一次成功时间。"""
+    __tablename__ = "sync_checkpoint"
+    __table_args__ = (
+        db.UniqueConstraint("source", "job", name="uq_sync_checkpoint"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    source = db.Column(db.String(16), nullable=False)
+    job = db.Column(db.String(32), nullable=False)
+    process_code = db.Column(db.String(128))
+    cursor_value = db.Column(db.String(128))
+    last_success_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+class SyncLog(db.Model):
+    """同步日志：只记摘要，不记密钥与敏感原文。"""
+    __tablename__ = "sync_log"
+    id = db.Column(db.Integer, primary_key=True)
+    source = db.Column(db.String(16), nullable=False, index=True)
+    job = db.Column(db.String(32), nullable=False)
+    result = db.Column(db.String(16), default="成功")    # 成功 / 失败 / 部分成功
+    summary = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.now, index=True)
+
+
+class SampleMail(db.Model):
+    """样品邮寄记录：从钉钉审批流同步，process_instance_id 唯一幂等。"""
+    __tablename__ = "sample_mails"
+    __table_args__ = (
+        db.UniqueConstraint("process_instance_id", name="uq_sample_mail_instance"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    process_instance_id = db.Column(db.String(128), nullable=False, index=True)
+    process_code = db.Column(db.String(128))
+    applicant_unionid = db.Column(db.String(128))
+    employee_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    sample_name = db.Column(db.String(255))
+    receiver = db.Column(db.String(64))
+    receiver_phone = db.Column(db.String(32))
+    address = db.Column(db.String(255))
+    carrier = db.Column(db.String(64))
+    tracking_no = db.Column(db.String(64))
+    mail_date = db.Column(db.Date)
+    status = db.Column(db.String(16), default="待确认", index=True)   # 待确认 / 已确认 / 作废
+    dingtalk_status = db.Column(db.String(16))                        # COMPLETED / TERMINATED
+    submitted_at = db.Column(db.DateTime)
+    approved_at = db.Column(db.DateTime)
+    raw_form = db.Column(db.Text)                                      # 原始表单 JSON 快照
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    employee = db.relationship("User")
+    dept = db.relationship("Dept")
+
+
+# ---------------------------------------------------------------- 智能体审计
+
+class AiConversation(db.Model):
+    """智能体会话：记录发起时的权限快照，只存摘要不存密钥/完整原文。"""
+    __tablename__ = "ai_conversations"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    user_role = db.Column(db.String(32))
+    dept_id = db.Column(db.Integer)
+    question = db.Column(db.Text)
+    answer_summary = db.Column(db.Text)
+    visible_scope = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, default=datetime.now, index=True)
+
+    user = db.relationship("User")
+
+
+class AiAction(db.Model):
+    """智能体操作：写操作预览/确认/结果全量留痕。"""
+    __tablename__ = "ai_actions"
+    id = db.Column(db.Integer, primary_key=True)
+    conversation_id = db.Column(db.Integer, db.ForeignKey("ai_conversations.id"), nullable=False, index=True)
+    action = db.Column(db.String(32))
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"))
+    from_user_id = db.Column(db.Integer)
+    to_user_id = db.Column(db.Integer)
+    preview = db.Column(db.Text)
+    confirmed = db.Column(db.Boolean, default=False)
+    result = db.Column(db.String(32))
+    operator_id = db.Column(db.Integer)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    conversation = db.relationship("AiConversation")

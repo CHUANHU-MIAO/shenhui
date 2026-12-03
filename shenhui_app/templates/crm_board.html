@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}进展看板{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>进展看板</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>客户进展看板</h1>
+    <div class="sub">共 <b>{{ total }}</b> 家可见客户 · 超过 <b>{{ stale_days }}</b> 天无进展视为停滞 · 仅显示你权限范围内的客户</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">客户档案</a>
+    <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
+  </div>
+</div>
+
+<div class="stats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px">
+  <div class="card" style="padding:16px"><div class="muted">可见客户</div><div style="font-size:28px;font-weight:600">{{ total }}</div></div>
+  <div class="card" style="padding:16px"><div class="muted">进展停滞</div><div style="font-size:28px;font-weight:600;color:var(--danger,#c0392b)">{{ stale_count }}</div></div>
+  <div class="card" style="padding:16px"><div class="muted">维护正常</div><div style="font-size:28px;font-weight:600;color:var(--accent)">{{ healthy_count }}</div></div>
+</div>
+
+<div class="card flush">
+  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)"><b>停滞客户（按天数倒序）</b></div>
+  <div class="tbl-wrap tbl-scroll">
+  <table class="has-act">
+    <thead><tr>
+      <th style="min-width:220px">客户名称</th>
+      <th style="width:100px">停滞天数</th>
+      <th style="width:120px">最近进展</th>
+      <th style="min-width:240px">最新进展内容</th>
+      <th class="right" style="width:100px">操作</th>
+    </tr></thead>
+    <tbody>
+    {% for c, days, last_date, note in stale %}
+      <tr>
+        <td><b>{{ c.name }}</b></td>
+        <td><span class="badge" style="color:var(--danger,#c0392b)">{{ days }} 天</span></td>
+        <td>{{ last_date.strftime('%Y-%m-%d') if last_date else '建档至今' }}</td>
+        <td>{{ note or '—' }}</td>
+        <td class="right"><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">查看</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.5"/><path d="M8 12l3 3 5-6"/></svg><p>没有停滞客户，维护节奏良好</p></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

@@ -13,7 +13,8 @@ from services import customer_service as svc
 from services import customer_import_service as import_svc
 from services import custom_field_service
 from utils import customer_excel
-from utils.scope import get_scoped_or_404
+from utils.customer_scope import (visible_customer_query, customer_visible_or_404,
+                                  in_scope, crm_mode, role_of)
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
 bp = Blueprint("customers", __name__)
@@ -74,9 +75,15 @@ def list_customers():
     from models import Customer
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
-    all_customers = repo.list_query(q, ctype).order_by(
-        Customer.created_at.desc()
-    ).all()
+    # 统一可见范围：CRM 模式四级分层，非 CRM 模式沿用旧部门∪本人。
+    all_customers = visible_customer_query(current_user)
+    if q:
+        from sqlalchemy import or_
+        all_customers = all_customers.filter(or_(
+            Customer.name.ilike(f"%{q}%"), Customer.customer_no.ilike(f"%{q}%")))
+    if ctype:
+        all_customers = all_customers.filter(Customer.type == ctype)
+    all_customers = all_customers.order_by(Customer.created_at.desc()).all()
     total = len(all_customers)
     per_page = 20
     page_num = request.args.get("page", 1, type=int) or 1
@@ -105,6 +112,9 @@ def list_customers():
         linked_supplier_ids=linked_supplier_ids,
         cf_cols=cf_cols,
         cf_map=cf_map,
+        crm_on=crm_mode(),
+        crm_role=role_of(current_user),
+        transfer_users=repo.active_users() if crm_mode() and role_of(current_user) in ("manager", "gm", "super") else [],
     )
 
 
@@ -138,7 +148,7 @@ def customer_detail(cid):
     from domain import masterdata
     from services import party_service
     from services import custom_field_service
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     active = rules.active_followups(customer.followups)
     followups = rules.sort_followups(active)
     # 跟进附件按跟进记录分组（一次查询，避免逐条查库）
@@ -173,7 +183,7 @@ def customer_detail(cid):
 @module_permission("customer", "edit")
 def edit_customer(cid):
     from models import Customer
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     if request.method == "GET":
         return render_form(customer=customer)
     data = form_data()
@@ -196,7 +206,7 @@ def edit_customer(cid):
 @module_permission("customer", "edit")
 def add_contact(cid):
     from models import Customer
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     try:
         svc.add_contact(customer, request.form, current_user)
     except svc.ValidationError as e:
@@ -211,7 +221,7 @@ def add_contact(cid):
 @module_permission("customer", "edit")
 def delete_contact(cid, contact_id):
     from models import Customer
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     svc.delete_contact(customer, contact_id)
     return redirect(url_for("customers.customer_detail", cid=cid))
 
@@ -221,7 +231,7 @@ def delete_contact(cid, contact_id):
 @module_permission("customer", "edit")
 def add_followup(cid):
     from models import Customer
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     svc.add_followup(customer, request.form, current_user)
     flash("跟进记录已保存", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
@@ -232,7 +242,7 @@ def add_followup(cid):
 @module_permission("customer", "edit")
 def delete_followup(cid, fid):
     from models import Customer
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     try:
         svc.delete_followup(customer, fid, current_user)
         flash("该条跟进已作废（保留痕迹，可查操作日志）", "success")
@@ -249,7 +259,7 @@ def upload_followup_attachment(cid, fid):
     from models import Customer
     from extensions import db
     from utils.audit import write_log
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     follow = next((f for f in customer.followups if f.id == fid), None)
     if follow is None:
         flash("跟进记录不存在", "error")
@@ -277,7 +287,7 @@ def export_followups(cid):
     from datetime import datetime
     from flask import send_file
     from utils.export import export_followups_xlsx
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     rows = rules.sort_followups(rules.active_followups(customer.followups))
     stream = export_followups_xlsx(customer, rows)
     name = f"跟进记录_{customer.name}_{datetime.now():%Y%m%d}.xlsx"
@@ -294,7 +304,7 @@ def upload_attachment(cid):
     from models import Customer
     from extensions import db
     from utils.audit import write_log
-    customer = get_scoped_or_404(Customer, cid)
+    customer = customer_visible_or_404(cid)
     try:
         att = save_attachment(request.files.get("file"), "customer", cid, current_user.id)
         if not att:
@@ -321,7 +331,14 @@ def export_customers():
     from utils.audit import write_log
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
-    rows = repo.list_query(q, ctype).order_by(Customer.customer_no).all()
+    rows = visible_customer_query(current_user)
+    if q:
+        from sqlalchemy import or_
+        rows = rows.filter(or_(
+            Customer.name.ilike(f"%{q}%"), Customer.customer_no.ilike(f"%{q}%")))
+    if ctype:
+        rows = rows.filter(Customer.type == ctype)
+    rows = rows.order_by(Customer.customer_no).all()
     fields = custom_field_service.form_fields()
     values_map = custom_field_service.values_map("customer", [c.id for c in rows])
     stream = customer_excel.export_customers_xlsx(rows, fields, values_map)

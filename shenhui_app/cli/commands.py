@@ -25,6 +25,29 @@ def register_commands(app):
         result = run()
         click.echo(str(result))
 
+    @app.cli.command("dingtalk-sync")
+    @click.option("--mode", default="all",
+                  type=click.Choice(["all", "org", "history", "incremental"]),
+                  help="同步范围：all/org/history/incremental")
+    def dingtalk_sync_command(mode):
+        """钉钉组织与审批数据同步（systemd timer / cron 调用，勿在 Web 进程内跑）。"""
+        from services import dingtalk_sync_service as svc
+        with app.app_context():
+            try:
+                if mode in ("all", "org"):
+                    d, u = svc.sync_departments()
+                    click.echo(f"部门：新增 {d}，更新 {u}")
+                    d, u = svc.sync_members()
+                    click.echo(f"成员：新增 {d}，更新 {u}")
+                if mode in ("all", "history"):
+                    click.echo(f"审批历史：新增 {svc.sync_approval_history()} 条")
+                if mode in ("all", "incremental"):
+                    click.echo(f"审批增量：新增 {svc.sync_approval_incremental()} 条")
+                click.echo(f"最后成功：{svc.last_success()}")
+            except svc.SyncError as exc:
+                click.echo(f"同步失败：{exc}")
+                raise click.exceptions.Exit(1)
+
     @app.cli.command("dump-schema")
     @click.option("--dialect", default=None, help="sqlite / postgresql；缺省用当前连接")
     def dump_schema_command(dialect):

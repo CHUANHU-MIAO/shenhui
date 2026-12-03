@@ -34,9 +34,22 @@ def ensure_columns():
     from sqlalchemy import text
 
     wanted = {
-        "users": {"must_change_password": "BOOLEAN DEFAULT FALSE"},
+        "users": {
+            "must_change_password": "BOOLEAN DEFAULT FALSE",
+            # CRM 业务身份：与角色解耦，决定客户可见范围
+            "is_dept_manager": "BOOLEAN DEFAULT FALSE",
+            "is_general_manager": "BOOLEAN DEFAULT FALSE",
+        },
         "attachments": {"uploader_name": "VARCHAR(64)"},
-        "customers": {"owner_name": "VARCHAR(64)", "credit_code": "VARCHAR(32)"},
+        "depts": {"dingtalk_dept_id": "VARCHAR(64)"},
+        "customers": {
+            "owner_name": "VARCHAR(64)", "credit_code": "VARCHAR(32)",
+            # CRM：私有/公共池、认领状态、最近进展日期
+            "pool": "VARCHAR(16) DEFAULT 'private'",
+            "customer_type": "VARCHAR(16)",
+            "claim_status": "VARCHAR(16) DEFAULT ''",
+            "last_followup_date": "DATE",
+        },
         "customer_followups": {
             "owner_name": "VARCHAR(64)",
             # 软删除：老库补列时默认 active，历史记录全部视为有效

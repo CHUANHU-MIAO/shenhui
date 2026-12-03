@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}移交客户{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>移交客户</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>移交客户</h1>
+    <div class="sub">移交后原持有人立即失去该客户查看权限 · 全程留痕</div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('customers.customer_detail', cid=customer.id) }}">返回详情</a></div>
+</div>
+
+<div class="card" style="max-width:640px;padding:20px">
+  <div class="fsec">
+    <h3>客户信息</h3>
+    <div class="frow"><label>客户名称</label><div>{{ customer.name }}</div></div>
+    <div class="frow"><label>当前持有人</label><div>{{ customer.owner_name or '—' }}</div></div>
+    <div class="frow"><label>所属部门</label><div>{{ customer.dept.name if customer.dept else '—' }}</div></div>
+  </div>
+
+  <form method="post" action="{{ url_for('crm.transfer', cid=customer.id) }}">
+    <div class="fsec">
+      <h3>移交给</h3>
+      <div class="frow">
+        <label for="to_user_id">接收人</label>
+        <select id="to_user_id" name="to_user_id" required>
+          <option value="">请选择</option>
+          {% for u in candidates %}
+          <option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="frow"><label for="reason">移交原因</label><input id="reason" name="reason" placeholder="选填"></div>
+    </div>
+    <div class="fcatch">
+      <label style="display:inline-flex;align-items:center;gap:6px">
+        <input type="checkbox" name="confirm" value="1" required> 我已确认移交给所选员工
+      </label>
+      <button class="btn" type="submit">确认移交</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

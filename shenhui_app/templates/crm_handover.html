@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}离职交接{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>离职交接</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>离职交接 · {{ leaving.real_name }}</h1>
+    <div class="sub">名下 <b>{{ owned|length }}</b> 家私有客户 · 可一键移交、一键释放，或勾选逐条分配</div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('crm.board') }}">返回看板</a></div>
+</div>
+
+<div class="card flush">
+  <form method="post" action="{{ url_for('crm.handover', uid=leaving.id) }}">
+  <div class="tbl-wrap tbl-scroll">
+  <table class="has-act">
+    <thead><tr>
+      <th style="width:40px"><input type="checkbox" id="chk-all" onchange="document.querySelectorAll('input[name=customer_ids]').forEach(e=>e.checked=this.checked)"></th>
+      <th style="min-width:220px">客户名称</th>
+      <th style="width:140px">客户编号</th>
+      <th style="width:120px">地区</th>
+    </tr></thead>
+    <tbody>
+    {% for c in owned %}
+      <tr>
+        <td><input type="checkbox" name="customer_ids" value="{{ c.id }}"></td>
+        <td><b>{{ c.name }}</b></td>
+        <td>{{ c.customer_no }}</td>
+        <td>{{ c.region or '—' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="empty"><p>该员工名下暂无私有客户</p></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <div class="fsec" style="padding:16px">
+    <div class="frow">
+      <label for="to_user_id">接收人（移交时必填）</label>
+      <select id="to_user_id" name="to_user_id">
+        <option value="">请选择</option>
+        {% for u in candidates %}<option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>{% endfor %}
+      </select>
+    </div>
+    <div class="frow"><label for="mode">处理方式</label>
+      <select id="mode" name="mode">
+        <option value="transfer">全部移交给接收人</option>
+        <option value="release">全部释放到公共客户池</option>
+      </select>
+    </div>
+    <div class="frow"><label style="display:inline-flex;align-items:center;gap:6px">
+      <input type="checkbox" name="freeze" value="1"> 同时冻结该员工账号
+    </label></div>
+    <p class="muted">不勾选任何客户 = 处理名下全部客户；勾选后仅处理所选客户。</p>
+  </div>
+  <div class="fcatch"><button class="btn" type="submit" onclick="return confirm('确认执行交接？操作不可撤销。')">执行交接</button></div>
+  </form>
+</div>
+{% endblock %}

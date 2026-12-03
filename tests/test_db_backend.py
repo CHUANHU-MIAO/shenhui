@@ -43,8 +43,9 @@ class TestDatabaseUrl(unittest.TestCase):
             self.assertTrue(config.database_uri().startswith("postgresql+psycopg://"))
             self.assertTrue(config.is_postgres(config.database_uri()))
             del os.environ["SHENHUI_DATABASE_URL"]
-            self.assertTrue(config.database_uri().startswith("sqlite:///"))
-            self.assertFalse(config.is_postgres(config.database_uri()))
+            # 2026-12-03 起本地也统一 PostgreSQL，不再回落 SQLite。
+            self.assertTrue(config.database_uri().startswith("postgresql+psycopg://"))
+            self.assertTrue(config.is_postgres(config.database_uri()))
         finally:
             if old is None:
                 os.environ.pop("SHENHUI_DATABASE_URL", None)

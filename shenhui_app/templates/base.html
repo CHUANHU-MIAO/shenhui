@@ -54,6 +54,24 @@
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg></span>
         <span class="tx">客户维护</span>
       </a>
+      {% if crm_enabled() %}
+      <a href="{{ url_for('crm.public_pool') }}" class="{{ 'active' if request.path.startswith('/crm/public') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v12H4z"/><path d="M8 11h8M8 15h5"/></svg></span>
+        <span class="tx">公共客户池</span>
+      </a>
+      <a href="{{ url_for('crm.claims') }}" class="{{ 'active' if request.path.startswith('/crm/claims') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16l-7-4-7 4z"/></svg></span>
+        <span class="tx">认领审批</span>
+      </a>
+      <a href="{{ url_for('crm.board') }}" class="{{ 'active' if request.path.startswith('/crm/board') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>
+        <span class="tx">进展看板</span>
+      </a>
+      <a href="{{ url_for('crm.assistant_page') }}" class="{{ 'active' if request.path.startswith('/crm/assistant') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a5 5 0 015 5v3H7V8a5 5 0 015-5z"/><path d="M7 11v3a5 5 0 0010 0v-3M12 19v3"/></svg></span>
+        <span class="tx">客户关系智能体</span>
+      </a>
+      {% endif %}
       {% endif %}
       {% if current_user.has_permission('supplier', 'view') %}
       <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}">

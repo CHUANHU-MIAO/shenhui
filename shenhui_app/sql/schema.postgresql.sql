@@ -43,10 +43,14 @@ CREATE TABLE depts (
 	parent_id INTEGER, 
 	sort INTEGER, 
 	status VARCHAR(16), 
+	dingtalk_dept_id VARCHAR(64), 
 	PRIMARY KEY (id), 
 	UNIQUE (name), 
 	FOREIGN KEY(parent_id) REFERENCES depts (id)
 );
+
+-- index: ix_depts_dingtalk_dept_id
+CREATE INDEX ix_depts_dingtalk_dept_id ON depts (dingtalk_dept_id);
 
 -- table: dict_items
 CREATE TABLE dict_items (
@@ -62,6 +66,21 @@ CREATE TABLE dict_items (
 
 -- index: ix_dict_items_category
 CREATE INDEX ix_dict_items_category ON dict_items (category);
+
+-- table: external_id_map
+CREATE TABLE external_id_map (
+	id SERIAL NOT NULL, 
+	source VARCHAR(16) NOT NULL, 
+	external_id VARCHAR(128) NOT NULL, 
+	biz_type VARCHAR(32) NOT NULL, 
+	biz_id INTEGER, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_external_id_map UNIQUE (source, external_id, biz_type)
+);
+
+-- index: ix_external_id_map_source
+CREATE INDEX ix_external_id_map_source ON external_id_map (source);
 
 -- table: invoices
 CREATE TABLE invoices (
@@ -148,6 +167,35 @@ CREATE TABLE settings (
 	PRIMARY KEY (key)
 );
 
+-- table: sync_checkpoint
+CREATE TABLE sync_checkpoint (
+	id SERIAL NOT NULL, 
+	source VARCHAR(16) NOT NULL, 
+	job VARCHAR(32) NOT NULL, 
+	process_code VARCHAR(128), 
+	cursor_value VARCHAR(128), 
+	last_success_at TIMESTAMP WITHOUT TIME ZONE, 
+	updated_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_sync_checkpoint UNIQUE (source, job)
+);
+
+-- table: sync_log
+CREATE TABLE sync_log (
+	id SERIAL NOT NULL, 
+	source VARCHAR(16) NOT NULL, 
+	job VARCHAR(32) NOT NULL, 
+	result VARCHAR(16), 
+	summary TEXT, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id)
+);
+
+-- index: ix_sync_log_created_at
+CREATE INDEX ix_sync_log_created_at ON sync_log (created_at);
+-- index: ix_sync_log_source
+CREATE INDEX ix_sync_log_source ON sync_log (source);
+
 -- table: custom_field_values
 CREATE TABLE custom_field_values (
 	id SERIAL NOT NULL, 
@@ -221,6 +269,8 @@ CREATE TABLE users (
 	password_hash VARCHAR(255) NOT NULL, 
 	must_change_password BOOLEAN, 
 	status VARCHAR(16), 
+	is_dept_manager BOOLEAN, 
+	is_general_manager BOOLEAN, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(dept_id) REFERENCES depts (id), 
@@ -229,6 +279,25 @@ CREATE TABLE users (
 
 -- index: ix_users_username
 CREATE UNIQUE INDEX ix_users_username ON users (username);
+
+-- table: ai_conversations
+CREATE TABLE ai_conversations (
+	id SERIAL NOT NULL, 
+	user_id INTEGER NOT NULL, 
+	user_role VARCHAR(32), 
+	dept_id INTEGER, 
+	question TEXT, 
+	answer_summary TEXT, 
+	visible_scope VARCHAR(255), 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(user_id) REFERENCES users (id)
+);
+
+-- index: ix_ai_conversations_created_at
+CREATE INDEX ix_ai_conversations_created_at ON ai_conversations (created_at);
+-- index: ix_ai_conversations_user_id
+CREATE INDEX ix_ai_conversations_user_id ON ai_conversations (user_id);
 
 -- table: attachments
 CREATE TABLE attachments (
@@ -266,6 +335,10 @@ CREATE TABLE customers (
 	dept_id INTEGER, 
 	address VARCHAR(255), 
 	remark TEXT, 
+	pool VARCHAR(16), 
+	customer_type VARCHAR(16), 
+	claim_status VARCHAR(16), 
+	last_followup_date DATE, 
 	created_at TIMESTAMP WITHOUT TIME ZONE, 
 	updated_at TIMESTAMP WITHOUT TIME ZONE, 
 	PRIMARY KEY (id), 
@@ -275,6 +348,8 @@ CREATE TABLE customers (
 
 -- index: ix_customers_customer_no
 CREATE UNIQUE INDEX ix_customers_customer_no ON customers (customer_no);
+-- index: ix_customers_pool
+CREATE INDEX ix_customers_pool ON customers (pool);
 
 -- table: expiry_items
 CREATE TABLE expiry_items (
@@ -328,6 +403,38 @@ CREATE INDEX ix_ledger_entries_biz_type ON ledger_entries (biz_type);
 -- index: ix_ledger_entries_entry_no
 CREATE UNIQUE INDEX ix_ledger_entries_entry_no ON ledger_entries (entry_no);
 
+-- table: sample_mails
+CREATE TABLE sample_mails (
+	id SERIAL NOT NULL, 
+	process_instance_id VARCHAR(128) NOT NULL, 
+	process_code VARCHAR(128), 
+	applicant_unionid VARCHAR(128), 
+	employee_id INTEGER, 
+	dept_id INTEGER, 
+	sample_name VARCHAR(255), 
+	receiver VARCHAR(64), 
+	receiver_phone VARCHAR(32), 
+	address VARCHAR(255), 
+	carrier VARCHAR(64), 
+	tracking_no VARCHAR(64), 
+	mail_date DATE, 
+	status VARCHAR(16), 
+	dingtalk_status VARCHAR(16), 
+	submitted_at TIMESTAMP WITHOUT TIME ZONE, 
+	approved_at TIMESTAMP WITHOUT TIME ZONE, 
+	raw_form TEXT, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_sample_mail_instance UNIQUE (process_instance_id), 
+	FOREIGN KEY(employee_id) REFERENCES users (id), 
+	FOREIGN KEY(dept_id) REFERENCES depts (id)
+);
+
+-- index: ix_sample_mails_process_instance_id
+CREATE INDEX ix_sample_mails_process_instance_id ON sample_mails (process_instance_id);
+-- index: ix_sample_mails_status
+CREATE INDEX ix_sample_mails_status ON sample_mails (status);
+
 -- table: suppliers
 CREATE TABLE suppliers (
 	id SERIAL NOT NULL, 
@@ -355,6 +462,27 @@ CREATE TABLE suppliers (
 
 -- index: ix_suppliers_supplier_no
 CREATE INDEX ix_suppliers_supplier_no ON suppliers (supplier_no);
+
+-- table: ai_actions
+CREATE TABLE ai_actions (
+	id SERIAL NOT NULL, 
+	conversation_id INTEGER NOT NULL, 
+	action VARCHAR(32), 
+	customer_id INTEGER, 
+	from_user_id INTEGER, 
+	to_user_id INTEGER, 
+	preview TEXT, 
+	confirmed BOOLEAN, 
+	result VARCHAR(32), 
+	operator_id INTEGER, 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(conversation_id) REFERENCES ai_conversations (id), 
+	FOREIGN KEY(customer_id) REFERENCES customers (id)
+);
+
+-- index: ix_ai_actions_conversation_id
+CREATE INDEX ix_ai_actions_conversation_id ON ai_actions (conversation_id);
 
 -- table: contracts
 CREATE TABLE contracts (
@@ -401,6 +529,29 @@ CREATE INDEX ix_contracts_status ON contracts (status);
 -- index: ix_contracts_supplier_id
 CREATE INDEX ix_contracts_supplier_id ON contracts (supplier_id);
 
+-- table: customer_claims
+CREATE TABLE customer_claims (
+	id SERIAL NOT NULL, 
+	customer_id INTEGER NOT NULL, 
+	claimant_id INTEGER NOT NULL, 
+	claimant_name VARCHAR(64), 
+	approver_id INTEGER, 
+	approver_name VARCHAR(64), 
+	status VARCHAR(16), 
+	opinion TEXT, 
+	submitted_at TIMESTAMP WITHOUT TIME ZONE, 
+	approved_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(customer_id) REFERENCES customers (id), 
+	FOREIGN KEY(claimant_id) REFERENCES users (id), 
+	FOREIGN KEY(approver_id) REFERENCES users (id)
+);
+
+-- index: ix_customer_claims_customer_id
+CREATE INDEX ix_customer_claims_customer_id ON customer_claims (customer_id);
+-- index: ix_customer_claims_status
+CREATE INDEX ix_customer_claims_status ON customer_claims (status);
+
 -- table: customer_contacts
 CREATE TABLE customer_contacts (
 	id SERIAL NOT NULL, 
@@ -432,6 +583,32 @@ CREATE TABLE customer_followups (
 	FOREIGN KEY(customer_id) REFERENCES customers (id), 
 	FOREIGN KEY(owner_id) REFERENCES users (id)
 );
+
+-- table: customer_transfers
+CREATE TABLE customer_transfers (
+	id SERIAL NOT NULL, 
+	customer_id INTEGER NOT NULL, 
+	from_user_id INTEGER, 
+	from_user_name VARCHAR(64), 
+	to_user_id INTEGER, 
+	to_user_name VARCHAR(64), 
+	operator_id INTEGER, 
+	operator_name VARCHAR(64), 
+	action VARCHAR(16) NOT NULL, 
+	reason TEXT, 
+	source VARCHAR(16), 
+	created_at TIMESTAMP WITHOUT TIME ZONE, 
+	PRIMARY KEY (id), 
+	FOREIGN KEY(customer_id) REFERENCES customers (id), 
+	FOREIGN KEY(from_user_id) REFERENCES users (id), 
+	FOREIGN KEY(to_user_id) REFERENCES users (id), 
+	FOREIGN KEY(operator_id) REFERENCES users (id)
+);
+
+-- index: ix_customer_transfers_created_at
+CREATE INDEX ix_customer_transfers_created_at ON customer_transfers (created_at);
+-- index: ix_customer_transfers_customer_id
+CREATE INDEX ix_customer_transfers_customer_id ON customer_transfers (customer_id);
 
 -- table: file_shares
 CREATE TABLE file_shares (

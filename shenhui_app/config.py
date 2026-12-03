@@ -93,18 +93,74 @@ def module_enabled(key):
     return key not in disabled_modules()
 
 
+# ---------------------------------------------------------------- CRM 配置
+# 销售部门白名单：客户维护模块一期只对销售部门开放。
+# 优先读环境变量 SHENHUI_CRM_SALES_DEPTS（逗号分隔的部门 ID），
+# 未配置时读系统设置 crm_sales_depts。两者都为空 = 不限制（兼容过渡期）。
+CRM_SALES_DEPTS_ENV = "SHENHUI_CRM_SALES_DEPTS"
+# CRM 分级可见开关：默认关闭，保持存量系统"本部门∪本人"的旧口径；
+# 客户上线私有/公共客户池时显式打开（环境变量 SHENHUI_CRM_ENABLED=1 或系统设置 crm_enabled=1）。
+CRM_ENABLED_ENV = "SHENHUI_CRM_ENABLED"
+
+
+def crm_enabled():
+    """是否启用 CRM 四级可见/公共池/流转模式。"""
+    raw = os.environ.get(CRM_ENABLED_ENV)
+    if raw is None:
+        try:
+            from models import get_setting
+            raw = get_setting("crm_enabled", "0")
+        except Exception:
+            raw = "0"
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+def crm_sales_dept_ids():
+    """销售部门 ID 集合；空集合表示不限制。"""
+    raw = os.environ.get(CRM_SALES_DEPTS_ENV)
+    if raw is None:
+        try:
+            from models import get_setting
+            raw = get_setting("crm_sales_depts", "")
+        except Exception:
+            raw = ""
+    ids = set()
+    for token in (raw or "").replace(" ", ",").replace(";", ",").split(","):
+        token = token.strip()
+        if token.isdigit():
+            ids.add(int(token))
+    return ids
+
+
+def crm_stale_days():
+    """进展停滞阈值天数，默认 180，可在系统设置调整。"""
+    try:
+        from models import get_setting
+        value = get_setting("crm_stale_days", "180")
+        days = int(value)
+        return days if days > 0 else 180
+    except Exception:
+        return 180
+
+
 def ensure_dirs():
     for d in (DATA_DIR, INSTANCE_DIR, UPLOAD_DIR, RECYCLE_DIR, BACKUP_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 
 # ---------------------------------------------------------------- 数据库连接
-# 正式环境（PostgreSQL）：
-#   SHENHUI_DATABASE_URL=postgresql://shenhui:密码@127.0.0.1:5432/shenhui
-# 本地开发 / 单元测试（不带环境变量时）：SQLite 文件库，零依赖即可跑起来。
-# 生产模式下若没配 PG，启动直接报错，避免"以为在用 PG、其实在写本地文件"。
+# 全环境统一 PostgreSQL（2026-12-03 起本地也不再用 SQLite）：
+#   显式配置：SHENHUI_DATABASE_URL=postgresql://用户:密码@127.0.0.1:5432/shenhui
+#   未配置时：默认连本机 127.0.0.1:5432 的 shenhui 库（免安装 zip 版同机部署）。
+# 单元测试靠 SHENHUI_DATA_DIR 目录名派生独立的 *_test 库，避免污染开发库。
+# 不再提供 SQLite 回落：本系统的金额/Numeric、ILIKE、视图、并发都以 PG 为准，
+# 两套方言长期维护成本高于收益，本地也已随项目附带 PG 实例。
 POSTGRES_PREFIXES = ("postgres://", "postgresql://", "postgresql+psycopg://",
                      "postgresql+psycopg2://")
+DEFAULT_PG_HOST = "127.0.0.1"
+DEFAULT_PG_PORT = 5432
+DEFAULT_PG_USER = "postgres"
+DEFAULT_PG_DB = "shenhui"
 
 
 def normalize_database_url(url):
@@ -122,14 +178,31 @@ def normalize_database_url(url):
 
 
 def sqlite_uri():
+    """仅供历史引用兼容；正常启动路径不再使用。"""
     return "sqlite:///" + str(DB_PATH).replace("\\", "/")
 
 
+def _test_database_name():
+    """测试库隔离：DATA_DIR 目录名以 runtime_ 开头时，库名 = 该目录名。
+
+    这样每个测试文件用独立 PG 库，等价于过去"每个测试一个 SQLite 文件"的隔离。
+    默认 D:\\shenhui 等非测试目录仍连正式库名 shenhui。
+    """
+    name = DATA_DIR.name
+    if name.startswith("runtime_"):
+        return name.lower()
+    return DEFAULT_PG_DB
+
+
 def database_uri():
-    """当前使用的数据库连接串（PG 优先，缺省回落 SQLite）。"""
+    """当前使用的数据库连接串：显式配置优先，否则连本机 PG。"""
     raw = os.environ.get("SHENHUI_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
     normalized = normalize_database_url(raw)
-    return normalized or sqlite_uri()
+    if normalized:
+        return normalized
+    db = _test_database_name()
+    return (f"postgresql+psycopg://{DEFAULT_PG_USER}@{DEFAULT_PG_HOST}:"
+            f"{DEFAULT_PG_PORT}/{db}")
 
 
 def is_postgres(uri=None):

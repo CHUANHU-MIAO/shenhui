@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}认领审批{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>认领审批</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>认领审批</h1>
+    <div class="sub">员工认领公共客户后生成纸条，部门经理/总经理在此审批</div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a></div>
+</div>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+  <table class="has-act">
+    <thead><tr>
+      <th style="min-width:220px">客户</th>
+      <th style="width:120px">认领人</th>
+      <th style="width:120px">审批人</th>
+      <th style="width:140px">申请时间</th>
+      <th class="right" style="width:200px">操作</th>
+    </tr></thead>
+    <tbody>
+    {% for c in claims %}
+      <tr>
+        <td><b>{{ c.customer.name if c.customer else '—' }}</b></td>
+        <td>{{ c.claimant_name }}</td>
+        <td>{{ c.approver_name or '待分配' }}</td>
+        <td>{{ c.created_at.strftime('%Y-%m-%d') if c.created_at else '—' }}</td>
+        <td class="right">
+          <form method="post" action="{{ url_for('crm.decide_claim', cid=c.id, action='approve') }}" style="display:inline">
+            <input type="hidden" name="opinion" value="同意认领">
+            <button class="btn sm" type="submit" onclick="return confirm('同意认领？客户将转为该员工私有。')">同意</button>
+          </form>
+          <form method="post" action="{{ url_for('crm.decide_claim', cid=c.id, action='reject') }}" style="display:inline">
+            <input type="hidden" name="opinion" value="驳回">
+            <button class="btn sm ghost" type="submit" onclick="return confirm('驳回后客户退回公共池，确认？')">驳回</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>暂无待审批的认领申请</p></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
