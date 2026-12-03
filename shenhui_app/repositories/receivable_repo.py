@@ -7,7 +7,12 @@ from utils.scope import apply_scope
 
 
 def scoped_contracts():
-    return apply_scope(Contract.query, Contract).all()
+    from sqlalchemy.orm import joinedload
+
+    # 账龄页每行都要显示对方单位，不预取就是每个合同两条 SQL（实测 37 条）
+    return apply_scope(Contract.query, Contract).options(
+        joinedload(Contract.customer), joinedload(Contract.supplier)
+    ).all()
 
 
 def payments_by_contract(contract_ids=None):

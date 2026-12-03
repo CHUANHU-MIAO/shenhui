@@ -47,6 +47,62 @@ MODULE_LABELS = {
 ACTION_KEYS = ["view", "edit"]
 ACTION_LABELS = {"view": "查看", "edit": "编辑"}
 
+# ---------------------------------------------------------------------------
+# 部门类型 + 权限模板
+#
+# 部门类型只是「默认给哪套权限」的分类标签，不参与任何运行时判定（判定仍看
+# Permission 表）。作用是把「十几个部门 × 12 个勾」的重复劳动压成一次选择：
+# 新部门建档时选类型 → 自动套模板；改过权限的老部门点「按类型套用」即可复位。
+#
+# 模板值统一写成 (view, edit)：「编辑从属于查看」，view 为 False 时 edit 必须为 False。
+DEPT_TYPE_LABELS = {
+    "general": "综合管理",
+    "sales": "销售",
+    "finance": "财务",
+    "tech": "技术",
+    "other": "其他",
+}
+DEPT_TYPE_HINTS = {
+    "general": "全模块可查可改，含部门与账号管理",
+    "sales": "客户与合同为主，供应商与时效只看不改",
+    "finance": "合同、收款与时效可改，客户只读",
+    "tech": "时效文件可改，合同与技术类客户只读",
+    "other": "默认只读，按需单独放开",
+}
+# 模块 → (查看, 编辑)。未列出的模块视为（不可查看、不可编辑）。
+DEPT_TYPE_TEMPLATES = {
+    "general": {m: (True, True) for m in MODULE_KEYS},
+    "sales": {
+        "contract": (True, True),
+        "customer": (True, True),
+        "expiry": (True, False),
+        "supplier": (True, False),
+        "employee": (True, False),
+    },
+    "finance": {
+        "contract": (True, True),
+        "expiry": (True, True),
+        "supplier": (True, True),
+        "customer": (True, False),
+        "employee": (True, False),
+    },
+    "tech": {
+        "expiry": (True, True),
+        "contract": (True, False),
+        "supplier": (True, False),
+        "customer": (True, False),
+    },
+    "other": {m: (True, False) for m in MODULE_KEYS},
+}
+DEFAULT_DEPT_TYPE = "other"
+# 老库升级时按部门名猜一次类型，猜不中落 other（只影响默认模板，不锁死）
+DEPT_TYPE_KEYWORDS = [
+    ("sales", ("销售", "市场", "业务", "商务", "客户")),
+    ("finance", ("财务", "会计", "资金", "结算")),
+    ("tech", ("技术", "研发", "工程", "质检", "生产")),
+    ("general", ("综合", "行政", "人事", "办公", "总经办", "管理")),
+]
+
 # 企业可维护字典的分类 key 与默认项（init-db 只补缺失，不覆盖企业改过的值）
 DICT_CATEGORIES = {
     "contract_type": "合同类型",
@@ -244,7 +300,12 @@ class Config:
     WTF_CSRF_TIME_LIMIT = None
     # 单次请求总体积上限（登记表单支持多文件上传，按单文件 20MB × 约 6 个预留）
     MAX_CONTENT_LENGTH = 120 * 1024 * 1024
-    TEMPLATES_AUTO_RELOAD = True
+    # 模板热重载只在开发时开：开着等于每次渲染都 stat 一遍模板文件，
+    # 生产（waitress）没有任何收益。需要改模板即时生效时设 SHENHUI_DEBUG=1。
+    DEBUG = os.environ.get("SHENHUI_DEBUG") == "1"
+    TEMPLATES_AUTO_RELOAD = DEBUG
+    # 静态资源 7 天强缓存：模板里靠 ?v= 手写版本号，改样式时 bump 一下即可
+    SEND_FILE_MAX_AGE_DEFAULT = 7 * 24 * 3600
 
 
 if is_postgres(Config.SQLALCHEMY_DATABASE_URI):

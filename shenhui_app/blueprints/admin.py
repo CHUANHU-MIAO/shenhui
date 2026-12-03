@@ -11,10 +11,12 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 
 from config import (
-    ACTION_KEYS, ACTION_LABELS, DEPT_MANAGER, DICT_CATEGORIES, GENERAL_MANAGER,
-    MODULE_KEYS, MODULE_LABELS, SUPER_ADMIN, module_enabled,
+    ACTION_KEYS, ACTION_LABELS, DEPT_MANAGER, DEPT_TYPE_HINTS, DEPT_TYPE_LABELS,
+    DICT_CATEGORIES, GENERAL_MANAGER, MODULE_KEYS, MODULE_LABELS, SUPER_ADMIN,
+    module_enabled,
 )
 from decorators import is_super_admin
+from domain import dept_perms
 from extensions import db
 from models import (
     User, Role, Dept, Permission, DictItem, Contract, ExpiryItem, Customer,
@@ -106,21 +108,25 @@ def manageable_roles():
 @login_required
 @account_admin_required
 def admin_home():
+    """一级页面只放账号与部门；权限矩阵挪到 /admin/permissions 二级页。"""
+    depts = Dept.query.order_by(Dept.sort).all()
+    user_counts = {
+        dept_id: count for dept_id, count in
+        db.session.query(User.dept_id, db.func.count(User.id)).group_by(User.dept_id)
+    }
     return render_template(
         "admin.html",
         users=visible_users_query().order_by(User.id).all(),
         roles=Role.query.order_by(Role.id).all(),
         manageable_roles=manageable_roles(),
-        depts=Dept.query.order_by(Dept.sort).all(),
+        depts=depts,
+        user_counts=user_counts,
+        dept_type_labels=DEPT_TYPE_LABELS,
+        dept_type_of={d.id: dept_perms.normalize_type(d.dept_type) for d in depts},
         dict_items=DictItem.query.order_by(
             DictItem.category, DictItem.sort, DictItem.id
         ).all(),
         dict_categories=DICT_CATEGORIES,
-        modules=[m for m in MODULE_KEYS if module_enabled(m)],
-        module_labels=MODULE_LABELS,
-        actions=ACTION_KEYS,
-        action_labels=ACTION_LABELS,
-        matrix={(p.dept_id, p.module, p.action): p.allowed for p in Permission.query.all()},
         is_super=is_super_admin(),
         is_dept_admin=is_dept_admin(),
         scoped_admin=bool(
@@ -128,6 +134,41 @@ def admin_home():
             and is_dept_admin()
             and current_user.has_permission("dept", "view")
         ),
+    )
+
+
+@bp.route("/admin/permissions")
+@login_required
+@admin_required
+def permissions_page():
+    """权限设置二级页：部门 × 模块 × 动作，进页即可编辑，另有类型模板一键套用。"""
+    depts = Dept.query.order_by(Dept.sort).all()
+    matrix = {(p.dept_id, p.module, p.action): p.allowed for p in Permission.query.all()}
+    types = []
+    for key, label in DEPT_TYPE_LABELS.items():
+        types.append({
+            "key": key,
+            "label": label,
+            "hint": DEPT_TYPE_HINTS.get(key, ""),
+            "modules": dept_perms.editable_modules(key),
+        })
+    type_of = {d.id: dept_perms.normalize_type(d.dept_type) for d in depts}
+    drift = {
+        d.id: dept_perms.diff_count(matrix, type_of[d.id], d.id) for d in depts
+    }
+    return render_template(
+        "admin_permissions.html",
+        depts=depts,
+        modules=[m for m in MODULE_KEYS if module_enabled(m)],
+        module_labels=MODULE_LABELS,
+        actions=ACTION_KEYS,
+        action_labels=ACTION_LABELS,
+        matrix=matrix,
+        dept_types=DEPT_TYPE_LABELS,
+        type_of=type_of,
+        drift=drift,
+        templates={k: dept_perms.template(k) for k in DEPT_TYPE_LABELS},
+        type_cards=types,
     )
 
 
@@ -326,15 +367,24 @@ def create_dept():
     if Dept.query.filter_by(name=name).first():
         flash("部门已存在", "error")
         return redirect(url_for("admin.admin_home"))
-    dept = Dept(name=name, sort=request.form.get("sort", type=int) or 0)
+    dept_type = request.form.get("dept_type") or dept_perms.infer_type(name)
+    dept = Dept(name=name, sort=request.form.get("sort", type=int) or 0,
+                dept_type=dept_perms.normalize_type(dept_type))
     db.session.add(dept)
     db.session.flush()  # 先拿到 dept.id 才能生成权限行
     from app import seed_department_permissions
 
-    n = seed_department_permissions(dept.id)
-    write_log("新增部门", "部门", name, f"已同步 {n} 项权限矩阵")
+    # 新部门按类型套模板，而不是一律全开：钉钉同步进来的部门也走这套
+    n = seed_department_permissions(
+        dept.id, defaults=dept_perms.seed_defaults(dept.dept_type))
+    write_log("新增部门", "部门", name,
+              f"类型 {dept_perms.type_label(dept.dept_type)}，已同步 {n} 项权限")
     db.session.commit()
-    flash(f"部门 {name} 已新增，权限矩阵已自动生成 {n} 项（默认全开，可在下方调整）", "success")
+    flash(
+        f"部门 {name} 已新增，按「{dept_perms.type_label(dept.dept_type)}」"
+        f"套用权限模板 {n} 项，可在权限设置页微调",
+        "success",
+    )
     return redirect(url_for("admin.admin_home"))
 
 
@@ -359,6 +409,8 @@ def edit_dept(did):
     old = dept.name
     dept.name = name
     dept.sort = request.form.get("sort", type=int) or dept.sort
+    if is_super_admin() and request.form.get("dept_type"):
+        dept.dept_type = dept_perms.normalize_type(request.form.get("dept_type"))
     write_log("编辑部门", "部门", old, f"{old} → {name}")
     db.session.commit()
     flash("部门已更新", "success")
@@ -417,13 +469,18 @@ def toggle_dept(did):
 @login_required
 @admin_required
 def save_permissions():
-    """保存权限矩阵。
+    """保存权限矩阵（可同时保存各部门类型）。
 
     硬约束：编辑必须建立在可查看之上——某模块 view 未勾选时，edit 一律落库为 False，
     不依赖前端联动（表单可以被绕过）。
     """
     changed = 0
+    type_changed = 0
     for dept in Dept.query.all():
+        new_type = request.form.get(f"dept_type_{dept.id}")
+        if new_type and dept_perms.normalize_type(new_type) != dept.dept_type:
+            dept.dept_type = dept_perms.normalize_type(new_type)
+            type_changed += 1
         for module in MODULE_KEYS:
             allowed_view = f"perm_{dept.id}_{module}_view" in request.form
             for action in ACTION_KEYS:
@@ -440,10 +497,57 @@ def save_permissions():
                 if p.allowed != allowed:
                     p.allowed = allowed
                     changed += 1
-    write_log("保存权限", "权限矩阵", None, f"变更 {changed} 项（按部门）")
+    detail = f"变更 {changed} 项（按部门）"
+    if type_changed:
+        detail += f"，部门类型调整 {type_changed} 个"
+    write_log("保存权限", "权限矩阵", None, detail)
     db.session.commit()
-    flash(f"权限已保存，变更 {changed} 项", "success")
-    return redirect(url_for("admin.admin_home"))
+    flash(f"权限已保存，{detail}", "success")
+    return redirect(url_for("admin.permissions_page"))
+
+
+@bp.route("/admin/permissions/apply-template", methods=["POST"])
+@login_required
+@admin_required
+def apply_permission_templates():
+    """按各部门当前类型重设权限（覆盖式），用于钉钉灌完部门后一次性对齐。
+
+    提交了 dept_id 就只处理这些部门；一个都没提交视为「全部部门」，
+    供权限页底部的「按类型套用并立即保存」使用。套用即落库。
+    """
+    ids = [int(v) for v in request.form.getlist("dept_id") if str(v).isdigit()]
+    query = Dept.query
+    if ids:
+        query = query.filter(Dept.id.in_(ids))
+    depts = query.order_by(Dept.sort).all()
+    if not depts:
+        flash("没有可套用的部门", "error")
+        return redirect(url_for("admin.permissions_page"))
+    changed = 0
+    applied = []
+    for dept in depts:
+        tpl = dept_perms.template(dept.dept_type)
+        for module in MODULE_KEYS:
+            for action in ACTION_KEYS:
+                allowed = tpl[module][action]
+                p = Permission.query.filter_by(
+                    dept_id=dept.id, module=module, action=action
+                ).first()
+                if p is None:
+                    p = Permission(dept_id=dept.id, module=module, action=action)
+                    db.session.add(p)
+                if p.allowed != allowed:
+                    p.allowed = allowed
+                    changed += 1
+        applied.append(f"{dept.name}({dept_perms.type_label(dept.dept_type)})")
+    write_log("套用权限模板", "权限矩阵", None,
+              f"{'、'.join(applied)}：变更 {changed} 项")
+    db.session.commit()
+    flash(
+        f"已按部门类型套用模板：{'、'.join(applied)}，变更 {changed} 项",
+        "success",
+    )
+    return redirect(url_for("admin.permissions_page"))
 
 
 # ---------------------------------------------------------------- 基础字典

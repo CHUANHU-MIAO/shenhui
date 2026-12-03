@@ -54,16 +54,22 @@ def render_form(supplier=None, data=None):
 @login_required
 @module_permission("supplier", "view")
 def list_suppliers():
+    from sqlalchemy.orm import selectinload
+
     from models import Supplier
     q = (request.args.get("q") or "").strip()
     status = (request.args.get("status") or "").strip()
-    rows = repo.list_query(q, status).order_by(Supplier.created_at.desc()).all()
-    total = len(rows)
+    query = repo.list_query(q, status)
+    # 分页下推到 SQL，并批量取合同（列表要显示「合作合同数」）
+    total = query.count()
     per_page = 20
-    page_num = request.args.get("page", 1, type=int) or 1
     pages = max(1, (total + per_page - 1) // per_page)
-    page_num = min(max(1, page_num), pages)
-    page_rows = rows[(page_num - 1) * per_page: page_num * per_page]
+    page_num = min(max(1, request.args.get("page", 1, type=int) or 1), pages)
+    page_rows = (
+        query.options(selectinload(Supplier.contracts))
+        .order_by(Supplier.created_at.desc())
+        .offset((page_num - 1) * per_page).limit(per_page).all()
+    )
     base_args = {k: v for k, v in request.args.items() if k != "page"}
     from models import PartyLink
     ids = [s.id for s in page_rows]

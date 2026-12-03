@@ -2089,6 +2089,30 @@ a.stat:hover { transform: translateY(-1px); border-color: var(--line); }
 /* 矩阵里的开关列：窄一点，行高松一点更好点 */
 table.mx td.grp, table.mx th.grp { text-align: center; }
 
+/* 权限设置页：部门类型模板卡片 + 行内类型下拉 */
+.tpl-grid {
+  display: grid; gap: 10px; margin-top: 4px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.tpl-card {
+  border: 1px solid var(--line); border-radius: var(--r-s);
+  background: var(--canvas-2, #FDFBF5); padding: 11px 12px;
+}
+.tpl-card b { display: block; font-size: 13px; margin-bottom: 2px; }
+.tpl-card .small { line-height: 1.5; min-height: 32px; }
+.tpl-mods { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.tpl-mods span {
+  font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 5px;
+  background: #fff; border: 1px solid var(--line-2); color: var(--ink-3);
+}
+@media (max-width: 1180px) { .tpl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .tpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+table.mx select.mx-type {
+  width: 104px; height: 30px; padding: 0 6px; font-size: 12.5px;
+  border: 1px solid var(--line-2); border-radius: var(--r-s); background: #fff;
+}
+
 /* 六列统计卡（账龄分桶）：一行放完，不留 4+3 的尾巴 */
 .stats.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .stats.six .stat { padding: 14px 14px 13px; }

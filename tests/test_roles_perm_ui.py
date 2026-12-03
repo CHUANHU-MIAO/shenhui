@@ -145,17 +145,32 @@ class RolesAndPermissionUITest(unittest.TestCase):
             self.assertFalse(mgr.is_general_manager)
 
     # ------------------------------------------------------------ 权限页
-    def test_matrix_readonly_until_edit(self):
-        html = self.client.get("/admin").get_data(as_text=True)
-        # 默认整表禁用
-        fieldset = re.search(r'<fieldset[^>]*id="permField"[^>]*>', html)
-        self.assertIsNotNone(fieldset, "未找到权限矩阵容器")
-        self.assertIn("disabled", fieldset.group(0))
-        # 编辑入口存在，保存条默认隐藏
-        self.assertIn('id="permEdit"', html)
-        self.assertIn('class="perm-save" hidden', html)
-        # 复选框带 aria 标签，便于读屏
+    def test_matrix_moved_to_second_level_page(self):
+        """一级页只留入口按钮，勾选框不进一级页，避免误触。"""
+        home = self.client.get("/admin").get_data(as_text=True)
+        self.assertNotIn('class="mx-box"', home, "一级页不应再出现权限勾选框")
+        self.assertIn("/admin/permissions", home)
+        self.assertRegex(home, r">\s*编辑权限\s*<")
+
+        page = self.client.get("/admin/permissions")
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        # 二级页进去就能编辑：不再有 fieldset disabled 的只读态
+        self.assertNotRegex(html, r'<fieldset[^>]*id="permField"[^>]*disabled')
+        self.assertIn('class="perm-save"', html)
         self.assertRegex(html, r'class="mx-box"[^>]*aria-label="[^"]+ 查看"')
+        # 部门类型下拉与模板卡片都在
+        self.assertIn("mx-type", html)
+        self.assertIn("部门类型模板", html)
+
+    def test_permission_page_admin_only(self):
+        """非超管（部门经理）打不开权限设置页。"""
+        mgr_id = self._user(DEPT_MANAGER)
+        client = self.app.test_client()
+        with client.session_transaction() as sess:
+            sess["_user_id"] = str(mgr_id)
+            sess["_fresh"] = True
+        self.assertEqual(client.get("/admin/permissions").status_code, 403)
 
     def test_view_off_keeps_edit_locked(self):
         """只读态下也不能出现「查看未开、编辑却可勾」的格子。"""
@@ -172,7 +187,7 @@ class RolesAndPermissionUITest(unittest.TestCase):
             db.session.commit()
             dept_id = dept.id
 
-        html = self.client.get("/admin").get_data(as_text=True)
+        html = self.client.get("/admin/permissions").get_data(as_text=True)
         pattern = (
             r'<input[^>]*data-dept="%d"[^>]*data-module="supplier"'
             r'[^>]*data-action="edit"[^>]*>' % dept_id

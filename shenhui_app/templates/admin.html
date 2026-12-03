@@ -74,13 +74,14 @@
     <h2>部门管理 <span class="muted small">有业务引用的部门只能停用，不能删除</span></h2>
   </div>
   <div class="tbl-wrap"><table>
-    <thead><tr><th>部门</th><th style="width:80px">排序</th><th style="width:80px">状态</th><th style="width:80px">账号数</th><th style="width:88px"></th></tr></thead>
+    <thead><tr><th>部门</th><th style="width:110px">类型</th><th style="width:80px">排序</th><th style="width:80px">状态</th><th style="width:80px">账号数</th><th style="width:88px"></th></tr></thead>
     <tbody>
       {% for d in depts %}<tr>
         <td class="nowrap"><b>{{ d.name }}</b></td>
+        <td class="nowrap">{{ dept_type_labels[dept_type_of[d.id]] }}</td>
         <td class="num">{{ d.sort }}</td>
         <td><span class="badge {{ 'ok' if d.status=='启用' else 'danger' }}">{{ d.status }}</span></td>
-        <td class="num">{{ users|selectattr('dept_id','equalto',d.id)|list|length }}</td>
+        <td class="num">{{ user_counts.get(d.id, 0) }}</td>
         <td class="actions nowrap">
           <details>
             <summary class="btn link sm">管理</summary>
@@ -89,6 +90,7 @@
               <div class="form-grid cols-2">
                 <div class="field"><label>部门名称</label><input name="name" value="{{ d.name }}" required></div>
                 <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}"></div>
+                {% if is_super %}<div class="field"><label>部门类型</label><select name="dept_type">{% for k, label in dept_type_labels.items() %}<option value="{{ k }}" {{ 'selected' if k==dept_type_of[d.id] }}>{{ label }}</option>{% endfor %}</select></div>{% endif %}
               </div><button class="btn sm mt8" type="submit">保存</button>
             </form>
             {% if is_super %}
@@ -107,9 +109,11 @@
     <form method="post" action="{{ url_for('admin.create_dept') }}" class="flex mt8" style="gap:8px">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input name="name" placeholder="新部门名称" required style="max-width:220px">
+      <select name="dept_type" style="max-width:150px">{% for k, label in dept_type_labels.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select>
       <input name="sort" type="number" placeholder="排序" value="99" style="width:90px">
       <button class="btn sm" type="submit">新增部门</button>
     </form>
+    <p class="muted small mt8">新增部门会按所选类型自动套用权限模板，无需逐格勾选；后续可在权限设置页微调。</p>
   </details>
   {% endif %}
 </div>
@@ -117,116 +121,12 @@
 {% if is_super %}
 <div class="card">
   <div class="card-titlerow">
-    <h2>权限矩阵 <span class="muted small">部门 × 模块 × 动作</span></h2>
-    <button class="btn sm" type="button" id="permEdit">编辑权限</button>
+    <h2>权限设置 <span class="muted small">部门 × 模块 × 动作，独立页面编辑</span></h2>
+    <a class="btn sm" href="{{ url_for('admin.permissions_page') }}">编辑权限</a>
   </div>
-  <p class="muted small" style="margin:-4px 0 12px">按部门授权，部门内成员继承本部门权限；超级管理员不受限制。平时为只读，点「编辑权限」后才能勾选。</p>
-  <form id="permForm" method="post" action="{{ url_for('admin.save_permissions') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <fieldset id="permField" class="mx-field" disabled>
-      <div class="tbl-wrap"><table class="mx">
-        <thead>
-          <tr>
-            <th class="first" rowspan="2">部门</th>
-            {% for m in modules %}<th class="grp" colspan="{{ actions|length }}">{{ module_labels[m] }}</th>{% endfor %}
-          </tr>
-          <tr>
-            {% for m in modules %}{% for a in actions %}<th class="grp">{{ action_labels[a] }}</th>{% endfor %}{% endfor %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for d in depts %}
-          <tr>
-            <td class="name first">{{ d.name }}<span>{{ users|selectattr('dept_id','equalto',d.id)|list|length }} 个账号{% if d.status != '启用' %} · 已停用{% endif %}</span></td>
-            {% for m in modules %}{% for a in actions %}
-            {% set view_on = matrix.get((d.id, m, 'view')) %}
-            {% set cell_on = view_on if a == 'view' else (view_on and matrix.get((d.id, m, a))) %}
-            {% set locked = (a != 'view' and not view_on) %}
-            <td class="grp">
-              <input type="checkbox"
-                     class="mx-box"
-                     name="perm_{{ d.id }}_{{ m }}_{{ a }}"
-                     value="1"
-                     data-dept="{{ d.id }}"
-                     data-module="{{ m }}"
-                     data-action="{{ a }}"
-                     aria-label="{{ d.name }} {{ module_labels[m] }} {{ action_labels[a] }}"
-                     {{ 'checked' if cell_on }}
-                     {{ 'disabled' if locked }}>
-            </td>
-            {% endfor %}{% endfor %}
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table></div>
-    </fieldset>
-    <div class="perm-save" hidden>
-      <button class="btn" type="submit">保存权限</button>
-      <button class="btn ghost" type="button" id="permCancel">取消</button>
-      <span class="muted small">取消查看会自动关闭并锁定该模块的编辑；矩阵只影响非超管账号</span>
-    </div>
-  </form>
-  <script>
-  // 只读优先：默认整表禁用，点「编辑权限」才放开；取消恢复原值。
-  (function () {
-    var form = document.getElementById('permForm');
-    if (!form || form.dataset.bound === '1') return;
-    form.dataset.bound = '1';
-
-    var field = document.getElementById('permField');
-    var bar = form.querySelector('.perm-save');
-    var editBtn = document.getElementById('permEdit');
-    var cancelBtn = document.getElementById('permCancel');
-    var boxes = Array.prototype.slice.call(form.querySelectorAll('input.mx-box'));
-    var initial = boxes.map(function (b) {
-      return { checked: b.checked, disabled: b.disabled };
-    });
-
-    function viewOf(box) {
-      return form.querySelector(
-        'input[data-dept="' + box.getAttribute('data-dept') + '"]' +
-        '[data-module="' + box.getAttribute('data-module') + '"]' +
-        '[data-action="view"]');
-    }
-
-    // 编辑从属于查看：查看未开时清空并锁定同模块的编辑
-    function applyLock() {
-      boxes.forEach(function (box) {
-        if (box.getAttribute('data-action') === 'view') return;
-        var view = viewOf(box);
-        var viewOn = !!(view && view.checked);
-        if (!viewOn) box.checked = false;
-        box.disabled = !viewOn;
-      });
-    }
-
-    boxes.forEach(function (box) {
-      if (box.getAttribute('data-action') !== 'view') return;
-      box.addEventListener('change', applyLock);
-    });
-
-    editBtn.addEventListener('click', function () {
-      field.disabled = false;
-      form.classList.add('is-editing');
-      bar.hidden = false;
-      editBtn.hidden = true;
-      applyLock();
-      var first = form.querySelector('input.mx-box');
-      if (first) first.focus({ preventScroll: true });
-    });
-
-    cancelBtn.addEventListener('click', function () {
-      boxes.forEach(function (box, i) {
-        box.checked = initial[i].checked;
-        box.disabled = initial[i].disabled;
-      });
-      field.disabled = true;
-      form.classList.remove('is-editing');
-      bar.hidden = true;
-      editBtn.hidden = false;
-    });
-  })();
-  </script>
+  <p class="muted small" style="margin:-4px 0 0">
+    按部门授权，部门内成员继承本部门权限；超级管理员不受限制。勾选在独立页面进行，日常停留在本页不会误触。
+  </p>
 </div>
 
 <div class="card">

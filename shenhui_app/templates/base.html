@@ -6,7 +6,7 @@
   {# 页面内直接 fetch 的 POST 从这里取 CSRF 令牌；异步换页不刷新 head，同一会话内令牌保持有效 #}
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261201f') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/theme.css', v='20261203a') }}">
   <script src="{{ url_for('static', filename='js/searchable-select.js', v='20261201e') }}" defer></script>
   <script>
     /* 折叠状态在首帧前就贴到 <html>，避免侧栏先展开再收起的闪动 */
@@ -318,7 +318,7 @@ document.addEventListener('change', function (e) {
 </script>
 {# 异步交互层：站内链接与表单走 fetch + 局部替换，避免整页白屏刷新。
    必须在命令面板之前加载（面板的跳转调用它暴露的 shNavigate）。 #}
-<script src="/static/js/async-ui.js?v=20261201a" defer></script>
+<script src="/static/js/async-ui.js?v=20261203a" defer></script>
 <script src="/static/js/command-palette.js?v=20261201b" defer></script>
 </body>
 </html>

@@ -78,28 +78,77 @@ def _save_cursor(job, value, process_code=None, success=True):
 # ------------------------------------------------------------------ 组织迁移
 
 def sync_departments():
-    """部门同步：按钉钉部门 ID 幂等写入，保留层级关系。"""
+    """部门同步：按钉钉部门 ID 幂等写入，保留层级关系。
+
+    三条硬规则（组织以钉钉为准，本地只做投影）：
+    - 改名：钉钉改名 → 本地跟着改，历史单据挂的是 dept_id，不受影响；
+    - 停用不删：钉钉删掉的部门，本地只置「停用」，绝不物理删除——合同/客户/时效
+      都挂着 dept_id，删了会丢归属；层级也用 parent_id 保留下来；
+    - 复活：钉钉里重新出现的部门，状态恢复「启用」。
+    """
     rows = client.fetch_departments()
-    created = updated = 0
+    created = updated = renamed = 0
+    seen = set()
+    pending_parents = []
     for raw in rows:
         ext = raw.get("deptId") or raw.get("id")
         name = raw.get("name")
         if not ext or not name:
             continue
-        dept = Dept.query.filter_by(dingtalk_dept_id=str(ext)).first()
+        ext = str(ext)
+        seen.add(ext)
+        dept = Dept.query.filter_by(dingtalk_dept_id=ext).first()
         if dept is None:
+            from domain import dept_perms
             dept = Dept(name=name, sort=int(raw.get("order") or 99),
-                        dingtalk_dept_id=str(ext))
+                        dingtalk_dept_id=ext,
+                        dept_type=dept_perms.infer_type(name))
             db.session.add(dept)
             db.session.flush()
             created += 1
         else:
-            dept.name = name
+            if dept.name != name and not Dept.query.filter(
+                Dept.name == name, Dept.id != dept.id
+            ).first():
+                dept.name = name
+                renamed += 1
+            dept.status = "启用"
+            dept.sort = int(raw.get("order") or dept.sort or 99)
             updated += 1
+        parent_ext = raw.get("parentId") or raw.get("parent_id")
+        if parent_ext:
+            pending_parents.append((dept, str(parent_ext)))
         _remember(ext, "dept", dept.id)
+
+    # 第二遍补层级：父部门可能比子部门晚出现
+    for dept, parent_ext in pending_parents:
+        parent_id = _map_id(parent_ext, "dept")
+        if parent_id and parent_id != dept.id:
+            dept.parent_id = parent_id
+
+    deactivated = _deactivate_missing_departments(seen)
     db.session.commit()
-    _log("组织-部门", "成功", f"新增 {created}，更新 {updated}")
+    _log("组织-部门", "成功",
+         f"新增 {created}，更新 {updated}（改名 {renamed}），"
+         f"钉钉已删除置停用 {deactivated}")
     return created, updated
+
+
+def _deactivate_missing_departments(seen_ext):
+    """钉钉侧已不存在的部门 → 本地置停用（不删）。拉空时不动，避免误停用。"""
+    if not seen_ext:
+        return 0
+    rows = Dept.query.filter(
+        Dept.dingtalk_dept_id.isnot(None), Dept.dingtalk_dept_id != ""
+    ).all()
+    n = 0
+    for dept in rows:
+        if dept.dingtalk_dept_id in seen_ext:
+            continue
+        if dept.status == "启用":
+            dept.status = "停用"
+            n += 1
+    return n
 
 
 def sync_members(dept_id=None):
@@ -107,9 +156,12 @@ def sync_members(dept_id=None):
 
     只建档不发账号：发放账号仍走既有 /employees/<id>/issue-account 流程，
     避免钉钉同步绕过「缺部门/离职/重名一律拒绝」的规则。
+    全量同步时，钉钉通讯录里已经没有的同步账号会被置「停用」（不删账号、不删数据），
+    由人工确认后再走「人员交接」把客户/合同转出去。
     """
     dept_ext = dept_id or _setting("dingtalk_root_dept", "1")
     created = updated = 0
+    seen = set()
     cursor = 0
     while True:
         users, next_cursor = client.fetch_dept_members(dept_ext, cursor=cursor)
@@ -117,6 +169,7 @@ def sync_members(dept_id=None):
             unionid = raw.get("unionid")
             if not unionid:
                 continue
+            seen.add(str(unionid))
             detail = client.fetch_user_detail(unionid)
             name = detail.get("name") or raw.get("name") or ""
             if not name:
@@ -144,9 +197,31 @@ def sync_members(dept_id=None):
         if not next_cursor or next_cursor == cursor:
             break
         cursor = next_cursor
+    deactivated = 0
+    if dept_id is None:
+        # 只有全量同步才敢判「离职」；按单个部门拉时看不到其他部门的人
+        deactivated = _deactivate_missing_members(seen)
     db.session.commit()
-    _log("组织-成员", "成功", f"新增 {created}，更新 {updated}")
+    _log("组织-成员", "成功",
+         f"新增 {created}，更新 {updated}，离职/移除置停用 {deactivated}")
     return created, updated
+
+
+def _deactivate_missing_members(seen_unionids):
+    """钉钉通讯录里已不存在的同步账号 → 停用登录，不动业务数据。"""
+    if not seen_unionids:
+        return 0
+    rows = ExternalIdMap.query.filter_by(source=SOURCE, biz_type="employee").all()
+    n = 0
+    for link in rows:
+        if link.external_id in seen_unionids:
+            continue
+        user = db.session.get(User, link.biz_id)
+        if user and user.status == "启用":
+            user.status = "停用"
+            n += 1
+    return n
+
 
 
 # ------------------------------------------------------------------ 审批历史补数

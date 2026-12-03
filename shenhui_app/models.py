@@ -107,6 +107,9 @@ class Dept(db.Model):
     sort = db.Column(db.Integer, default=0)
     status = db.Column(db.String(16), default="启用")
     dingtalk_dept_id = db.Column(db.String(64), index=True)  # 钉钉部门 ID（组织同步幂等键）
+    # 部门类型（general/sales/finance/tech/other）：只决定默认套哪套权限模板，
+    # 不参与运行时判定；改成别的类型不会自动改权限，需在权限页显式套用。
+    dept_type = db.Column(db.String(16), default="other")
 
     children = db.relationship("Dept", remote_side=[id], backref="parent")
 

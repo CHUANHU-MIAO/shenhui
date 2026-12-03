@@ -42,7 +42,13 @@ def ensure_columns():
             "is_general_manager": "BOOLEAN DEFAULT FALSE",
         },
         "attachments": {"uploader_name": "VARCHAR(64)"},
-        "depts": {"dingtalk_dept_id": "VARCHAR(64)"},
+        "depts": {
+            "dingtalk_dept_id": "VARCHAR(64)",
+            # 部门类型：决定默认套哪套权限模板，不参与运行时判定。
+            # 故意不带 DEFAULT：老库补列后留空，由 backfill_dept_types() 按部门名猜一次，
+            # 之后用户手工选的「其他」不会被 init-db 反复改回去。
+            "dept_type": "VARCHAR(16)",
+        },
         "customers": {
             "owner_name": "VARCHAR(64)", "credit_code": "VARCHAR(32)",
             # CRM：私有/公共池、认领状态、最近进展日期
@@ -293,6 +299,19 @@ def normalize_roles():
     return merged
 
 
+def backfill_dept_types():
+    """老库补部门类型：只补空值，按部门名猜一次；用户设过的值不覆盖。"""
+    from domain import dept_perms
+
+    filled = 0
+    for dept in Dept.query.filter(
+        (Dept.dept_type.is_(None)) | (Dept.dept_type == "")
+    ).all():
+        dept.dept_type = dept_perms.infer_type(dept.name)
+        filled += 1
+    return filled
+
+
 def seed_department_permissions(dept_id=None, defaults=None):
     """为部门生成权限矩阵行（已存在则不覆盖）。defaults 可指定各模块允许的动作。"""
     depts = [db.session.get(Dept, dept_id)] if dept_id else Dept.query.all()
@@ -384,10 +403,13 @@ def init_db():
     db.create_all()
     migrate_columns()
 
+    from domain import dept_perms
+
     dept_names = ["综合部", "生产部", "技术部", "工程部"]
     for i, name in enumerate(dept_names, 1):
         if not Dept.query.filter_by(name=name).first():
-            db.session.add(Dept(name=name, sort=i))
+            db.session.add(Dept(name=name, sort=i,
+                                dept_type=dept_perms.infer_type(name)))
 
     # 角色只有四个：超管 / 总经理 / 部门经理 / 员工（见 config.ROLE_SPECS）
     for name, remark in ROLE_SPECS:
@@ -433,7 +455,11 @@ def init_db():
         ~Permission.module.in_(MODULE_KEYS) | ~Permission.action.in_(ACTION_KEYS)
     ).delete(synchronize_session=False)
 
-    # 权限按部门授权：每个部门默认四个模块全部 view/edit，超管可逐格调整
+    # 权限按部门授权：每个部门默认四个模块全部 view/edit，超管可逐格调整。
+    # 部门类型只用于「新建部门套模板」与权限页的一键套用，这里不按类型收窄，
+    # 避免老库升级后有人突然失去原本有的权限。
+    backfill_dept_types()
+    db.session.flush()
     seed_department_permissions()
 
     defaults = {

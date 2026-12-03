@@ -44,6 +44,7 @@ CREATE TABLE depts (
 	sort INTEGER, 
 	status VARCHAR(16), 
 	dingtalk_dept_id VARCHAR(64), 
+	dept_type VARCHAR(16), 
 	PRIMARY KEY (id), 
 	UNIQUE (name), 
 	FOREIGN KEY(parent_id) REFERENCES depts (id)

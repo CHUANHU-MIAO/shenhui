@@ -1,4 +1,6 @@
 """看板应用服务：待办卷宗、统计聚合。路由只取结果渲染。"""
+import os
+import time
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -139,7 +141,9 @@ def build_dashboard():
     followups = []
     if customer_on:
         followups = (
-            CustomerFollowup.query.filter(
+            CustomerFollowup.query
+            .options(joinedload(CustomerFollowup.customer))
+            .filter(
                 CustomerFollowup.next_date.isnot(None),
                 CustomerFollowup.next_date <= today + timedelta(days=7),
                 # 作废（软删除）的跟进不再进入待办
@@ -174,12 +178,6 @@ def build_dashboard():
     todos.extend(_snapshot_todos())
 
     month_start = date(today.year, today.month, 1)
-    try:
-        usage_mb = round(sum(
-            p.stat().st_size for p in DATA_DIR.rglob("*") if p.is_file()
-        ) / 1024 / 1024, 1)
-    except OSError:
-        usage_mb = 0
 
     contract_amount = Decimal("0")
     if contract_on:
@@ -215,5 +213,36 @@ def build_dashboard():
                 Customer.query.filter(Customer.created_at >= month_start), Customer
             ).count() if customer_on else 0
         ),
-        "usage_mb": usage_mb,
+        "usage_mb": _usage_mb(),
     }
+
+
+# 数据目录体积：递归遍历整个上传/备份目录，附件上万后会明显拖慢首页，
+# 而磁盘占用并不需要秒级准确 —— 60 秒缓存即可。
+_USAGE_CACHE = {"at": 0.0, "mb": 0.0}
+_USAGE_TTL = 60.0
+
+
+def _usage_mb():
+    now = time.time()
+    if now - _USAGE_CACHE["at"] < _USAGE_TTL:
+        return _USAGE_CACHE["mb"]
+    total = 0
+    try:
+        stack = [str(DATA_DIR)]
+        while stack:
+            current = stack.pop()
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+    except OSError:
+        total = 0
+    mb = round(total / 1024 / 1024, 1)
+    _USAGE_CACHE.update(at=now, mb=mb)
+    return mb

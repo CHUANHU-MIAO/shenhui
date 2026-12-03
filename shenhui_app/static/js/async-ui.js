@@ -50,8 +50,69 @@
     }, 3000);
   }
 
-  function saveBlob(blob, response) {
-    var cd = response.headers.get('content-disposition') || '';
+  /* ---- 预取：鼠标移到导航/列表链接上时先取回页面 ----
+   * 局域网里单页 10-50ms 感觉不出差别，但外网/隧道下一个来回就是几百毫秒，
+   * 悬停 80ms 后开始取，点下去时通常已经在缓存里，观感上就是「秒开」。
+   * 缓存只留 GET 的 HTML，8 秒过期，最多 10 条；有写操作就整体清空。 */
+  var PREFETCH_TTL = 8000;
+  var PREFETCH_MAX = 10;
+  var PREFETCH_DELAY = 80;
+  var prefetchCache = new Map();
+  var prefetching = Object.create(null);
+  var prefetchTimer = null;
+
+  function prefetch(url) {
+    var key;
+    try { key = new URL(url, location.href).href; } catch (e) { return; }
+    if (prefetchCache.has(key) || prefetching[key]) return;
+    prefetching[key] = true;
+    fetch(key, {
+      credentials: 'same-origin',
+      headers: { 'X-Shenhui-Ajax': '1' }
+    }).then(function (response) {
+      if (!response.ok) return null;
+      var type = response.headers.get('content-type') || '';
+      if (type.indexOf('text/html') < 0) return null;
+      return response.text().then(function (html) {
+        if (prefetchCache.size >= PREFETCH_MAX) {
+          var oldest = prefetchCache.keys().next();
+          if (!oldest.done) prefetchCache.delete(oldest.value);
+        }
+        prefetchCache.set(key, { html: html, url: response.url || key, at: Date.now() });
+      });
+    }).catch(function () {
+      /* 预取失败就退化成正常点击，不提示 */
+    }).then(function () {
+      delete prefetching[key];
+    });
+  }
+
+  function linkTarget(node) {
+    var a = node && node.closest && node.closest('a[href]');
+    if (!a || a.target || a.hasAttribute('download') || a.hasAttribute('data-no-ajax')) return null;
+    var href = a.getAttribute('href');
+    if (!href || href.charAt(0) === '#' || /^(javascript|mailto|tel):/i.test(href)) return null;
+    if (!sameOrigin(href) || isDownload(href)) return null;
+    return href;
+  }
+
+  function schedulePrefetch(href) {
+    if (prefetchTimer) window.clearTimeout(prefetchTimer);
+    prefetchTimer = window.setTimeout(function () { prefetch(href); }, PREFETCH_DELAY);
+  }
+
+  document.addEventListener('mouseover', function (e) {
+    if (e.buttons) return;  // 拖拽选文字时不要预取
+    var href = linkTarget(e.target);
+    if (href) schedulePrefetch(href);
+  });
+
+  document.addEventListener('focusin', function (e) {
+    var href = linkTarget(e.target);
+    if (href) prefetch(href);  // 键盘 Tab 切换，直接取
+  });
+
+  function saveBlob(blob, response) {    var cd = response.headers.get('content-disposition') || '';
     var match = /filename\*?=(?:UTF-8'')?([^;]+)/i.exec(cd);
     var name = match ? decodeURIComponent(match[1].replace(/^"|"$/g, '').trim()) : 'download';
     var href = URL.createObjectURL(blob);
@@ -138,11 +199,27 @@
     return true;
   }
 
-  /* 统一的请求出口：返回 Promise<boolean>，true 表示页面内容已更新 */
+  /* 统一请求出口：返回 Promise<boolean>，true 表示页面内容已更新 */
   function request(url, init, options) {
     var opts = options || {};
-    var mine = ++seq;
     init = init || {};
+    var method = (init.method || 'GET').toUpperCase();
+
+    // 命中预取（鼠标悬停时已取回页面）：点击瞬间直接换 DOM，不再等网络
+    if (method === 'GET' && !init.body) {
+      var key = new URL(url, location.href).href;
+      var cached = prefetchCache.get(key);
+      if (cached && Date.now() - cached.at < PREFETCH_TTL) {
+        var mine0 = ++seq;
+        prefetchCache.delete(key);
+        progress(true);
+        var ok0 = applyHtml(cached.html, cached.url || key, opts.push);
+        if (mine0 === seq) progress(false);
+        return Promise.resolve(ok0);
+      }
+    }
+
+    var mine = ++seq;
     init.credentials = 'same-origin';
     init.headers = Object.assign({ 'X-Shenhui-Ajax': '1' }, init.headers || {});
     progress(true);
@@ -234,6 +311,8 @@
     setBusy(form, true);
     request(url, init).then(function (ok) {
       setBusy(form, false);
+      // 写过库了，预取的页面可能已经过期
+      if (method !== 'GET') prefetchCache.clear();
       // 抽屉内提交成功：关掉抽屉并刷新父页面的列表
       if (ok && inFrame) window.parent.postMessage({ sh: 'done' }, '*');
     });

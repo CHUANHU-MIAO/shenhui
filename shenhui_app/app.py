@@ -91,6 +91,10 @@ def create_app(config_class=Config):
     from web.hooks import register_hooks
     register_hooks(app)
 
+    # ---- 传输层优化：gzip + 静态资源强缓存 ----
+    from web.perf import register_perf
+    register_perf(app)
+
     # ---- CLI 命令 ----
     from cli.commands import register_commands
     register_commands(app)

@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}权限设置{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与账号</a><i>/</i><b>权限设置</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>权限设置</h1>
+    <div class="sub">部门 × 模块 × 动作 · 进页即可编辑，改完点底部「保存权限」生效</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回部门与账号</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>部门类型模板 <span class="muted small">选类型 → 自动套用，取代逐格勾选</span></h2>
+    <button class="btn ghost sm" type="button" id="tplAll">全部按类型套用</button>
+  </div>
+  <div class="tpl-grid">
+    {% for t in type_cards %}
+    <div class="tpl-card">
+      <b>{{ t.label }}</b>
+      <div class="muted small">{{ t.hint }}</div>
+      <div class="tpl-mods">{% for m in t.modules %}<span>{{ m }}</span>{% endfor %}</div>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted small" style="margin:10px 0 0">
+    模板只决定默认勾选：套用后仍可逐格微调。部门行显示「已微调 N 处」表示与模板不一致。
+    套用先只改页面，「保存权限」才写库；需要一次性覆盖全部部门时用底部第二个按钮。
+  </p>
+</div>
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>权限矩阵 <span class="muted small">查看未开时，同模块的编辑自动关闭并锁定</span></h2>
+    <button class="btn ghost sm" type="button" id="resetAll">恢复为已保存</button>
+  </div>
+  <form id="permForm" method="post" action="{{ url_for('admin.save_permissions') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="tbl-wrap"><table class="mx">
+      <thead>
+        <tr>
+          <th class="first" rowspan="2">部门</th>
+          <th class="grp" rowspan="2">类型</th>
+          {% for m in modules %}<th class="grp" colspan="{{ actions|length }}">{{ module_labels[m] }}</th>{% endfor %}
+        </tr>
+        <tr>
+          {% for m in modules %}{% for a in actions %}<th class="grp">{{ action_labels[a] }}</th>{% endfor %}{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in depts %}
+        <tr data-dept="{{ d.id }}">
+          <td class="name first">{{ d.name }}
+            <span>{{ d.status }}{% if drift[d.id] %} · 已微调 {{ drift[d.id] }} 处{% endif %}</span>
+          </td>
+          <td class="grp">
+            <select class="mx-type" name="dept_type_{{ d.id }}" data-dept="{{ d.id }}"
+                    aria-label="{{ d.name }} 部门类型">
+              {% for k, label in dept_types.items() %}
+              <option value="{{ k }}" {{ 'selected' if k == type_of[d.id] }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          {% for m in modules %}{% for a in actions %}
+          {% set view_on = matrix.get((d.id, m, 'view')) %}
+          {% set cell_on = view_on if a == 'view' else (view_on and matrix.get((d.id, m, a))) %}
+          {% set locked = (a != 'view' and not view_on) %}
+          <td class="grp">
+            <input type="checkbox"
+                   class="mx-box"
+                   name="perm_{{ d.id }}_{{ m }}_{{ a }}"
+                   value="1"
+                   data-dept="{{ d.id }}"
+                   data-module="{{ m }}"
+                   data-action="{{ a }}"
+                   aria-label="{{ d.name }} {{ module_labels[m] }} {{ action_labels[a] }}"
+                   {{ 'checked' if cell_on }}
+                   {{ 'disabled' if locked }}>
+          </td>
+          {% endfor %}{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+
+    <div class="perm-save">
+      <button class="btn" type="submit">保存权限</button>
+      <button class="btn ghost" type="button" id="resetAll2">取消修改</button>
+      <button class="btn ghost" type="submit" form="applyTplForm"
+              onclick="return confirm('按各部门当前类型覆盖全部权限并立即保存？这会丢掉手工微调。');">
+        按类型套用并立即保存
+      </button>
+      <span class="muted small">「取消修改」恢复成进入本页时的状态；矩阵只影响非超管账号</span>
+    </div>
+  </form>
+
+  <form id="applyTplForm" method="post" action="{{ url_for('admin.apply_permission_templates') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  </form>
+</div>
+
+<script type="application/json" id="permTemplates">{{ templates|tojson }}</script>
+<script>
+(function () {
+  var form = document.getElementById('permForm');
+  if (!form || form.dataset.bound === '1') return;
+  form.dataset.bound = '1';
+
+  var templates = JSON.parse(document.getElementById('permTemplates').textContent || '{}');
+  var boxes = Array.prototype.slice.call(form.querySelectorAll('input.mx-box'));
+  var rows = Array.prototype.slice.call(form.querySelectorAll('tr[data-dept]'));
+  var initial = boxes.map(function (b) {
+    return { checked: b.checked, disabled: b.disabled };
+  });
+  var initialTypes = Array.prototype.map.call(
+    form.querySelectorAll('select.mx-type'), function (s) { return s.value; });
+
+  function viewOf(box) {
+    return form.querySelector(
+      'input[data-dept="' + box.getAttribute('data-dept') + '"]' +
+      '[data-module="' + box.getAttribute('data-module') + '"]' +
+      '[data-action="view"]');
+  }
+
+  // 编辑从属于查看：查看未开 → 同模块编辑清空并禁用
+  function applyLock(scope) {
+    (scope || boxes).forEach(function (box) {
+      if (box.getAttribute('data-action') === 'view') return;
+      var view = viewOf(box);
+      var on = !!(view && view.checked);
+      if (!on) box.checked = false;
+      box.disabled = !on;
+    });
+  }
+
+  boxes.forEach(function (box) {
+    if (box.getAttribute('data-action') !== 'view') return;
+    box.addEventListener('change', function () { applyLock(); });
+  });
+
+  // 按类型套用某一行（只改勾选，不提交）
+  function applyRow(row) {
+    var select = row.querySelector('select.mx-type');
+    var tpl = templates[select.value];
+    if (!tpl) return;
+    Array.prototype.forEach.call(row.querySelectorAll('input.mx-box'), function (box) {
+      var module = box.getAttribute('data-module');
+      var action = box.getAttribute('data-action');
+      var want = tpl[module] && tpl[module][action];
+      box.checked = !!want;
+    });
+    applyLock(Array.prototype.slice.call(row.querySelectorAll('input.mx-box')));
+  }
+
+  rows.forEach(function (row) {
+    var select = row.querySelector('select.mx-type');
+    if (!select) return;
+    select.addEventListener('change', function () { applyRow(row); });
+  });
+
+  var tplAll = document.getElementById('tplAll');
+  if (tplAll) {
+    tplAll.addEventListener('click', function () {
+      rows.forEach(applyRow);
+    });
+  }
+
+  function reset() {
+    boxes.forEach(function (box, i) {
+      box.checked = initial[i].checked;
+      box.disabled = initial[i].disabled;
+    });
+    Array.prototype.forEach.call(
+      form.querySelectorAll('select.mx-type'), function (select, i) {
+        select.value = initialTypes[i];
+      });
+    applyLock();
+  }
+
+  var r1 = document.getElementById('resetAll');
+  var r2 = document.getElementById('resetAll2');
+  if (r1) r1.addEventListener('click', reset);
+  if (r2) r2.addEventListener('click', reset);
+})();
+</script>
+{% endblock %}

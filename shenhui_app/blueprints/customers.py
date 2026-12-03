@@ -72,24 +72,29 @@ def _save_files_for(customer):
 @login_required
 @module_permission("customer", "view")
 def list_customers():
+    from sqlalchemy.orm import selectinload
+
     from models import Customer
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
     # 统一可见范围：CRM 模式四级分层，非 CRM 模式沿用旧部门∪本人。
-    all_customers = visible_customer_query(current_user)
+    query = visible_customer_query(current_user)
     if q:
         from sqlalchemy import or_
-        all_customers = all_customers.filter(or_(
+        query = query.filter(or_(
             Customer.name.ilike(f"%{q}%"), Customer.customer_no.ilike(f"%{q}%")))
     if ctype:
-        all_customers = all_customers.filter(Customer.type == ctype)
-    all_customers = all_customers.order_by(Customer.created_at.desc()).all()
-    total = len(all_customers)
+        query = query.filter(Customer.type == ctype)
+    # 分页下推到 SQL：原来把全部客户读进内存再切片，客户上千后每页都要全表
+    total = query.count()
     per_page = 20
-    page_num = request.args.get("page", 1, type=int) or 1
     pages = max(1, (total + per_page - 1) // per_page)
-    page_num = min(max(1, page_num), pages)
-    customers = all_customers[(page_num - 1) * per_page: page_num * per_page]
+    page_num = min(max(1, request.args.get("page", 1, type=int) or 1), pages)
+    customers = (
+        query.options(selectinload(Customer.contracts))  # 列表要显示合同数，一次批量取
+        .order_by(Customer.created_at.desc())
+        .offset((page_num - 1) * per_page).limit(per_page).all()
+    )
     base_args = {k: v for k, v in request.args.items() if k != "page"}
     from models import PartyLink
     ids = [c.id for c in customers]

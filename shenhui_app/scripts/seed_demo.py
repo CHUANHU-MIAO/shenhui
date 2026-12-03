@@ -176,11 +176,16 @@ def reset():
 
 
 def dept_of(name, sort):
+    from domain import dept_perms
+
     row = Dept.query.filter_by(name=name).first()
     if not row:
-        row = Dept(name=name, sort=sort)
+        # 类型按名字猜，演示数据里也能看到部门类型/模板的效果
+        row = Dept(name=name, sort=sort, dept_type=dept_perms.infer_type(name))
         db.session.add(row)
         db.session.flush()
+    elif not row.dept_type:
+        row.dept_type = dept_perms.infer_type(name)
     return row
 
 

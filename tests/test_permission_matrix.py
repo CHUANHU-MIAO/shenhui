@@ -139,7 +139,7 @@ class PermissionMatrixTest(unittest.TestCase):
     def test_matrix_renders_locked_edit_switch(self):
         """查看关闭的模块，编辑开关渲染成锁定态（disabled 且不勾选）。"""
         self._set_rows("contract", view=False, edit=True)
-        html = self.client.get("/admin").get_data(as_text=True)
+        html = self.client.get("/admin/permissions").get_data(as_text=True)
         pattern = (
             r'<input[^>]*data-dept="%d"[^>]*data-module="contract"[^>]*data-action="edit"[^>]*>'
             % self.dept_id
