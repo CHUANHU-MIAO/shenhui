@@ -771,8 +771,7 @@ details[open] summary { margin-bottom: 8px; }
 .sw.is-off:active i::after { width: 15px; left: 2px; }
 
 /* 矩阵表 */
-.mx { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-.mx th {
+.mx { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }.mx th {
   font-size: 11.5px; font-weight: 600; letter-spacing: .06em; color: var(--ink-4);
   background: #F8FAFD; padding: 8px 10px; text-align: center;
   border-bottom: 1px solid var(--line);
@@ -784,6 +783,77 @@ details[open] summary { margin-bottom: 8px; }
 .mx td.name span { display: block; font-size: 11.5px; color: var(--ink-4); font-weight: 400; margin-top: 1px; }
 .mx td.grp { border-left: 1px solid var(--line-2); }
 .mx tbody tr:hover td { background: #FAFBFE; }
+/* 部门列吸左：横向滚动时仍能对上部门 */
+.mx th.first, .mx td.first { position: sticky; left: 0; z-index: 2; background: var(--paper); }
+.mx th.first { background: #F8FAFD; z-index: 3; }
+.mx tbody tr:hover td.first { background: #FAFBFE; }
+
+/* ---------------------------------------------------------------- 权限矩阵：勾选 + 编辑锁 */
+/* 卡片标题行：标题左、动作右；替代 .card-head，保持 .card > h2 的分隔线观感 */
+.card-titlerow {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px; margin-bottom: 14px;
+  border-bottom: 1px solid var(--line-2);
+}
+.card-titlerow > h2 {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0; padding: 0; border: 0; font-size: 14px; font-weight: 600;
+}
+.card-titlerow > h2 .muted { font-weight: 400; }
+.card-titlerow .btn[hidden] { display: none; }
+
+/* fieldset 只做禁用容器，不画框 */
+.mx-field { border: 0; margin: 0; padding: 0; min-width: 0; }
+
+/* 全局有 input[type=checkbox]{width:auto;height:auto} 与 input{background:#fff}，
+   这里一律用「元素+属性+类」把特异性抬上去，避免被基础输入框样式压回去 */
+input[type="checkbox"].mx-box {
+  appearance: none; -webkit-appearance: none;
+  width: 15px; height: 15px; margin: 0; padding: 0;
+  border: 1px solid #C9D4E2; border-radius: 4px; background: #fff;
+  display: inline-block; vertical-align: middle; position: relative;
+  cursor: pointer;
+}
+input[type="checkbox"].mx-box:hover { border-color: var(--accent); }
+input[type="checkbox"].mx-box:checked { background: var(--accent); border-color: var(--accent); }
+input[type="checkbox"].mx-box:checked::after {
+  content: ""; position: absolute; left: 4px; top: 1px;
+  width: 4px; height: 8px; border: 2px solid #fff; border-top: 0; border-right: 0;
+  transform: rotate(-42deg);
+}
+input[type="checkbox"].mx-box:focus-visible { outline: 0; box-shadow: 0 0 0 3px rgba(28, 51, 88, .16); }
+input[type="checkbox"].mx-box:disabled { cursor: default; }
+input[type="checkbox"].mx-box:disabled:not(:checked) { border-color: #E7ECF3; background: #FAFBFD; }
+/* 只读态：已勾选降一档，和「可编辑」有明显区别，避免误以为能点 */
+.mx-field[disabled] input[type="checkbox"].mx-box:checked { background: #8B9BB0; border-color: #8B9BB0; }
+.mx-field[disabled] input[type="checkbox"].mx-box:disabled:not(:checked) { border-color: #E7ECF3; }
+.mx-field[disabled] td.grp { background: transparent; }
+
+/* 保存条只在编辑态出现；.perm-save 自带 display:flex，必须显式让 hidden 生效 */
+.perm-save[hidden] { display: none; }
+
+/* 行内次级操作（停用/重置/删除）：折叠进「管理/编辑」面板，平时不占位 */
+.row-acts {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line-2);
+}
+.btn.link.danger, td.actions .btn.link.danger { color: var(--danger); }
+.btn.link.danger:hover { color: #A33; }
+
+/* 新增表单默认折叠：需要时才展开，页面不做一屏表单 */
+.addbox { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line-2); }
+.addbox > summary {
+  list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+  font-size: 13px; font-weight: 600; color: var(--accent);
+}
+.addbox > summary::-webkit-details-marker { display: none; }
+.addbox > summary .plus {
+  width: 18px; height: 18px; border-radius: 6px; background: var(--accent-bg);
+  color: var(--accent); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; line-height: 1;
+}
+.addbox[open] > summary { margin-bottom: 4px; }
 
 /* ---------------------------------------------------------------- 客户档案卡 */
 .profile {

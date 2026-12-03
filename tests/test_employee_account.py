@@ -63,7 +63,7 @@ class EmployeeAccountTest(unittest.TestCase):
             self.assertEqual(user.email, "account@test.local")
             self.assertTrue(user.check_password("123456"))
             self.assertTrue(user.must_change_password)
-            self.assertEqual(user.role.name, "普通成员")
+            self.assertEqual(user.role.name, "员工")
 
     def test_issue_account_rejects_duplicate_and_missing_dept(self):
         with self.app.app_context():
@@ -110,7 +110,7 @@ class EmployeeAccountTest(unittest.TestCase):
             db.session.add(dept)
             db.session.flush()
             seed_department_permissions(dept.id)
-            role = Role.query.filter_by(name="普通成员").first()
+            role = Role.query.filter_by(name="员工").first()
             user = User(username=f"noperm{tag}", real_name="无权用户",
                         role_id=role.id, dept_id=dept.id)
             user.set_password("123456")

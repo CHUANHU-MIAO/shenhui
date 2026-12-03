@@ -18,7 +18,7 @@ BASE = str(Path(__file__).resolve().parent.parent)
 sys.path.insert(0, BASE)
 
 from app import create_app  # noqa: E402
-from config import DEPT_ADMIN, SUPER_ADMIN  # noqa: E402
+from config import DEPT_MANAGER, GENERAL_MANAGER, STAFF, SUPER_ADMIN  # noqa: E402
 from domain import masterdata  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (Contract, ContractStatusLog, Customer, CustomerClaim,  # noqa: E402
@@ -30,17 +30,17 @@ TAG = "[demo]"
 PASSWORD = "123456"
 TODAY = date.today()
 
-# (用户名, 姓名, 部门, 角色, 是否部门经理, 是否总经理)
+# (用户名, 姓名, 部门, 角色)：角色只有四个，身份（经理/总经理）由角色决定
 ACCOUNTS = [
-    ("gm01", "张总", "综合部", "普通成员", False, True),
-    ("mgr01", "李国强", "销售一部", DEPT_ADMIN, True, False),
-    ("mgr02", "王海燕", "销售二部", DEPT_ADMIN, True, False),
-    ("sales01", "陈志远", "销售一部", "合同经办", False, False),
-    ("sales02", "刘敏", "销售一部", "合同经办", False, False),
-    ("sales03", "赵鹏", "销售二部", "合同经办", False, False),
-    ("sales04", "孙晓雯", "销售二部", "普通成员", False, False),
-    ("fin01", "周立", "财务部", "合同经办", False, False),
-    ("view01", "吴静", "技术部", "只读访客", False, False),
+    ("gm01", "张总", "综合部", GENERAL_MANAGER),
+    ("mgr01", "李国强", "销售一部", DEPT_MANAGER),
+    ("mgr02", "王海燕", "销售二部", DEPT_MANAGER),
+    ("sales01", "陈志远", "销售一部", STAFF),
+    ("sales02", "刘敏", "销售一部", STAFF),
+    ("sales03", "赵鹏", "销售二部", STAFF),
+    ("sales04", "孙晓雯", "销售二部", STAFF),
+    ("fin01", "周立", "财务部", STAFF),
+    ("view01", "吴静", "技术部", STAFF),
 ]
 
 # (名称, 客户类型, 类型枚举, 地区, 等级, 行业, 信用代码尾号, 归属, 池, 认领状态)
@@ -207,19 +207,20 @@ def main():
         # ---- 账号 ----
         users = {}
         super_role = role_of(SUPER_ADMIN)
-        for username, real_name, dept_name, role_name, is_mgr, is_gm in ACCOUNTS:
+        for username, real_name, dept_name, role_name in ACCOUNTS:
             u = User(username=username, real_name=real_name,
                      dept_id=depts[dept_name].id, role_id=role_of(role_name).id,
                      email="%s@example.com" % username, status="启用",
-                     must_change_password=False, is_dept_manager=is_mgr,
-                     is_general_manager=is_gm)
+                     must_change_password=False,
+                     is_dept_manager=(role_name == DEPT_MANAGER),
+                     is_general_manager=(role_name == GENERAL_MANAGER))
             u.set_password(PASSWORD)
             db.session.add(u)
             users[username] = u
         db.session.flush()
         users["admin"] = User.query.filter_by(username="admin").first()
 
-        # ---- 权限：部门矩阵（只读访客所在技术部关掉编辑）----
+        # ---- 权限：部门矩阵（技术部作为“只读部门”关掉编辑）----
         from cli.db_init import seed_department_permissions
         seed_department_permissions()
         db.session.flush()

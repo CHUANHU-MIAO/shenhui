@@ -50,7 +50,7 @@ class PartyHandoverFollowupTest(unittest.TestCase):
             db.session.commit()
             cls.admin_id = admin.id
             cls.dept_id = admin.dept_id
-            member_role = Role.query.filter_by(name="普通成员").first()
+            member_role = Role.query.filter_by(name="员工").first()
             cls.member = User.query.filter_by(username="PL0001").first()
             if cls.member is None:
                 cls.member = User(

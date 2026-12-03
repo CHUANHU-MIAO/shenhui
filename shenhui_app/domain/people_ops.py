@@ -3,8 +3,8 @@ from datetime import date
 
 EMPLOYEE_STATUS = ["在职", "离职"]
 HANDOVER_STATUS = ["未交接", "交接中", "已交接"]
-# 发放账号固定使用普通成员角色，不授予管理员权限
-ISSUE_ACCOUNT_ROLE = "普通成员"
+# 发放账号固定使用员工角色，不授予管理身份（领域层不依赖 config，字面量写死）
+ISSUE_ACCOUNT_ROLE = "员工"
 ISSUE_ACCOUNT_PASSWORD = "123456"
 
 # 离职交接清单：这些是"人走了资料要留下"的关键项

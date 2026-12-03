@@ -80,7 +80,7 @@ def active_followups(followups):
 
 def can_modify_followup(followup, customer, actor, *, is_super=False,
                         is_dept_admin=False, same_dept=False):
-    """跟进记录的删改权限：记录本人 / 客户责任人 / 本部门管理员 / 超管。
+    """跟进记录的删改权限：记录本人 / 客户责任人 / 本部门经理 / 超管。
 
     以前"有 customer:edit 就能删任何人的跟进"，客户要求收口到上面这四类人。
     """

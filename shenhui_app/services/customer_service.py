@@ -202,8 +202,8 @@ def add_followup(customer, form, actor):
 
 
 def _followup_perm(customer, follow, actor):
-    """按角色算出删改权限（超管 / 部门管理员 / 同部门）。"""
-    from config import DEPT_ADMIN, SUPER_ADMIN
+    """按角色算出删改权限（超管 / 同部门经理 / 本人）。"""
+    from config import DEPT_MANAGER, SUPER_ADMIN
 
     role_name = getattr(getattr(actor, "role", None), "name", "")
     same_dept = bool(
@@ -213,7 +213,7 @@ def _followup_perm(customer, follow, actor):
     return rules.can_modify_followup(
         follow, customer, actor,
         is_super=role_name == SUPER_ADMIN,
-        is_dept_admin=role_name == DEPT_ADMIN,
+        is_dept_admin=role_name == DEPT_MANAGER,
         same_dept=same_dept,
     )
 
@@ -224,7 +224,7 @@ def followup_editable_ids(customer, actor, followups):
 
 
 def delete_followup(customer, fid, actor):
-    """作废跟进记录（软删除）：仅本人 / 客户责任人 / 本部门管理员 / 超管。
+    """作废跟进记录（软删除）：仅本人 / 客户责任人 / 本部门经理 / 超管。
 
     不物理删除，保留 deleted_at / deleted_name 与操作日志，误删可追溯。
     """
@@ -234,7 +234,7 @@ def delete_followup(customer, fid, actor):
     if getattr(follow, "status", None) == rules.FOLLOWUP_DELETED:
         return follow
     if not _followup_perm(customer, follow, actor):
-        raise ValidationError("只有记录本人、客户责任人或部门管理员可以删除该跟进记录")
+        raise ValidationError("只有记录本人、客户责任人或部门经理可以删除该跟进记录")
     follow.status = rules.FOLLOWUP_DELETED
     from datetime import datetime as _dt
     follow.deleted_at = _dt.now()

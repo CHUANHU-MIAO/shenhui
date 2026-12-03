@@ -25,8 +25,8 @@ class PeopleOpsTest(unittest.TestCase):
         self.assertIn("交接未完成", r.leave_summary("离职", date.today(), "未交接", ""))
 
     def test_issue_account_defaults(self):
-        """发放账号固定普通成员 + 初始密码，不给管理员角色。"""
-        self.assertEqual(r.ISSUE_ACCOUNT_ROLE, "普通成员")
+        """发放账号固定员工 + 初始密码，不给管理员角色。"""
+        self.assertEqual(r.ISSUE_ACCOUNT_ROLE, "员工")
         self.assertEqual(r.ISSUE_ACCOUNT_PASSWORD, "123456")
 
     def test_checklist_present(self):

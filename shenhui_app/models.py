@@ -7,7 +7,7 @@ from flask_login import UserMixin
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from extensions import db
-from config import DEPT_ADMIN, SUPER_ADMIN, module_enabled
+from config import DEPT_MANAGER, SUPER_ADMIN, module_enabled
 from utils import money
 
 
@@ -144,8 +144,9 @@ class User(db.Model, UserMixin):
     password_hash = db.Column(db.String(255), nullable=False)
     must_change_password = db.Column(db.Boolean, default=False)
     status = db.Column(db.String(16), default="启用")
-    # CRM 业务身份：与角色(role_id)解耦，专门决定客户可见范围。
-    # 超管看全部；总经理看全部销售部门；部门经理看本部门；普通员工只看自己。
+    # CRM 业务身份：由角色的名字决定（总经理 / 部门经理 / 员工），这两个布尔列
+    # 保留为旧库兼容与查询索引（如“找本部门经理”），init-db 会按角色回写。
+    # 超管看全部；总经理看全部销售部门；部门经理看本部门；员工只看自己。
     is_dept_manager = db.Column(db.Boolean, default=False)
     is_general_manager = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
@@ -164,7 +165,8 @@ class User(db.Model, UserMixin):
 
     @property
     def is_dept_admin(self):
-        return bool(self.role and self.role.name == DEPT_ADMIN)
+        """部门经理（旧称部门管理员）：可看本部门账号，能否增删改另由矩阵 dept:edit 决定。"""
+        return bool(self.role and self.role.name == DEPT_MANAGER)
 
     def has_permission(self, module, action="view"):
         """权限按部门判定：部门矩阵行决定该部门所有人的模块权限；超管直通。

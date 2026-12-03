@@ -60,7 +60,7 @@ class DashboardExportTest(unittest.TestCase):
                     db.session.commit()
                 depts[name] = dept.id
 
-            member_role = Role.query.filter_by(name="普通成员").first()
+            member_role = Role.query.filter_by(name="员工").first()
             user = User.query.filter_by(username=U1).first()
             if user is None:
                 user = User(username=U1, real_name="统计测试员工", dept_id=depts[D1],

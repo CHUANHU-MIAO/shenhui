@@ -24,7 +24,9 @@ from openpyxl import Workbook, load_workbook  # noqa: E402
 from app import create_app, init_db  # noqa: E402
 from cli.db_init import seed_department_permissions  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Customer, CustomField, CustomFieldValue, Dept, Role, User  # noqa: E402
+from models import (  # noqa: E402
+    Contract, Customer, CustomField, CustomFieldValue, Dept, Role, User,
+)
 from services import custom_field_service as cf  # noqa: E402
 
 DEPT_A = "导入测试部甲"
@@ -106,6 +108,9 @@ class CustomerImportTest(unittest.TestCase):
             CustomFieldValue.query.filter(
                 CustomFieldValue.biz_type == "customer",
                 CustomFieldValue.biz_id.in_(customer_ids)).delete(synchronize_session=False)
+            # 共用测试库里别的用例可能挂了合同，先解开外键再删客户
+            Contract.query.filter(Contract.customer_id.in_(customer_ids)).update(
+                {"customer_id": None}, synchronize_session=False)
             Customer.query.filter(
                 Customer.id.in_(customer_ids)).delete(synchronize_session=False)
         db.session.commit()

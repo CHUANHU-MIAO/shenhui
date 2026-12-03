@@ -11,7 +11,27 @@ RECYCLE_DIR = DATA_DIR / "recycle"
 BACKUP_DIR = DATA_DIR / "backup"
 DB_PATH = INSTANCE_DIR / "system.db"
 
+# 角色只有四个：身份决定「能看谁的数据」，模块权限仍由部门矩阵决定。
 SUPER_ADMIN = "超级管理员"
+GENERAL_MANAGER = "总经理"
+DEPT_MANAGER = "部门经理"
+STAFF = "员工"
+
+# 角色定义与适用说明（init-db 按此建档；旧库的五个角色会被归并到这里）
+ROLE_SPECS = [
+    (SUPER_ADMIN, "全部模块全部权限，不受权限矩阵限制"),
+    (GENERAL_MANAGER, "全部销售部门客户，可锁定公共池客户、跨部门移交"),
+    (DEPT_MANAGER, "本部门客户与账号，可审批认领、部门内移交"),
+    (STAFF, "本人名下客户，按所在部门权限矩阵使用模块"),
+]
+# 旧角色 → 新角色：部门管理员并入部门经理，合同经办/普通成员/只读访客统一为员工
+LEGACY_ROLES = {
+    "部门管理员": DEPT_MANAGER,
+    "普通成员": STAFF,
+    "合同经办": STAFF,
+    "只读访客": STAFF,
+}
+
 # 权限矩阵只列已落地的模块。后期新增模块（如贡献文件）时在此追加 key、
 # 在 app.py 的 grants 中给默认权限、在对应蓝图加 module_permission 装饰器即可。
 MODULE_KEYS = ["contract", "expiry", "customer", "supplier", "dept", "employee"]
@@ -23,7 +43,6 @@ MODULE_LABELS = {
     "dept": "部门与账号",
     "employee": "员工档案",
 }
-DEPT_ADMIN = "部门管理员"
 # 只保留实际被校验的动作。
 ACTION_KEYS = ["view", "edit"]
 ACTION_LABELS = {"view": "查看", "edit": "编辑"}

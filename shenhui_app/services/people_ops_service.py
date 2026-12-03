@@ -78,7 +78,7 @@ def handover(employee, to_whom, note, actor):
 def issue_account(employee, actor):
     """按工号发放账号：登录名=工号，初始密码 123456，部门取员工档案登记部门。
 
-    角色固定为「普通成员」，不授予管理员；离职员工、缺部门、账号已存在一律不发。
+    角色固定为「员工」，不授予管理身份；离职员工、缺部门、账号已存在一律不发。
     首次登录强制改密，避免弱口令长期存在。
     """
     if employee.status == "离职":
@@ -90,7 +90,7 @@ def issue_account(employee, actor):
         raise ValidationError(f"工号 {username} 的账号已存在，请勿重复发放")
     role = Role.query.filter_by(name=rules.ISSUE_ACCOUNT_ROLE).first()
     if role is None:
-        raise ValidationError("系统缺少「普通成员」角色，请先执行数据库初始化")
+        raise ValidationError("系统缺少「员工」角色，请先执行数据库初始化")
 
     if not employee.employee_no:
         employee.employee_no = username
@@ -106,6 +106,6 @@ def issue_account(employee, actor):
     db.session.add(user)
     dept = db.session.get(Dept, employee.dept_id)
     write_log("发放账号", "员工档案", username,
-              f"{employee.name} / 普通成员 / {dept.name}", operator=actor, ip="本机")
+              f"{employee.name} / 员工 / {dept.name}", operator=actor, ip="本机")
     db.session.commit()
     return user

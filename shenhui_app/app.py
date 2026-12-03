@@ -100,7 +100,9 @@ def create_app(config_class=Config):
 
 # ---------------------------------------------------------------- 兼容导出
 # 历史调用点：tests / blueprints/admin.py 从 app 导入这些名字。
-from cli.db_init import app_context, init_db, migrate_columns, seed_department_permissions  # noqa: E402,F401
+from cli.db_init import (  # noqa: E402,F401
+    app_context, init_db, migrate_columns, normalize_roles, seed_department_permissions,
+)
 
 
 if __name__ == "__main__":

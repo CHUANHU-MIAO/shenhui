@@ -14,13 +14,15 @@
 </div>
 
 {% if scoped_admin %}
-<div class="flash success">账号管理员：仅可管理本部门（{{ current_user.dept.name if current_user.dept else '—' }}）账号；具体能否增删改由下方权限矩阵的「部门与账号 · 编辑」决定。角色与权限矩阵仅超级管理员可修改。</div>
+<div class="flash success">部门经理：仅可管理本部门（{{ current_user.dept.name if current_user.dept else '—' }}）账号；能否增删改由权限矩阵「部门与账号 · 编辑」决定。角色与权限矩阵仅超级管理员可修改。</div>
 {% endif %}
 
 <div class="card">
-  <h2>账号清单 <span class="muted small">工号删除后可复用，历史记录保留姓名</span></h2>
+  <div class="card-titlerow">
+    <h2>账号清单 <span class="muted small">工号删除后可复用，历史记录保留姓名</span></h2>
+  </div>
   <div class="tbl-wrap"><table>
-    <thead><tr><th style="width:100px">工号</th><th style="width:100px">姓名</th><th style="width:110px">部门</th><th style="width:110px">角色</th><th>提醒邮箱</th><th style="width:74px">状态</th><th style="width:220px"></th></tr></thead>
+    <thead><tr><th style="width:100px">工号</th><th style="width:100px">姓名</th><th style="width:110px">部门</th><th style="width:110px">角色</th><th>提醒邮箱</th><th style="width:74px">状态</th><th style="width:88px"></th></tr></thead>
     <tbody>
       {% for u in users %}<tr>
         <td class="mono nowrap">{{ u.username }}</td>
@@ -30,7 +32,8 @@
         <td>{{ u.email or '未填写' }}</td>
         <td><span class="badge {{ 'ok' if u.status=='启用' else 'danger' }}">{{ u.status }}</span></td>
         <td class="actions nowrap">
-          <details><summary class="btn link sm">编辑</summary>
+          <details>
+            <summary class="btn link sm">编辑</summary>
             <form method="post" action="{{ url_for('admin.edit_user', uid=u.id) }}" class="mt8">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <div class="form-grid cols-2">
@@ -40,32 +43,38 @@
                 <div class="field"><label>角色</label><select name="role_id">{% for r in roles %}<option value="{{ r.id }}" {{ 'selected' if r.id==u.role_id }}>{{ r.name }}</option>{% endfor %}</select></div>{% endif %}
               </div><button class="btn sm mt8" type="submit">保存</button>
             </form>
+            <div class="row-acts">
+              <form method="post" action="{{ url_for('admin.toggle_user', uid=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用账号' if u.status=='启用' else '启用账号' }}</button></form>
+              <form method="post" action="{{ url_for('admin.reset_password', uid=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">重置密码</button></form>
+              <form method="post" action="{{ url_for('admin.delete_user', uid=u.id) }}" onsubmit="return confirm('确认删除账号 {{ u.username }}？工号将释放，历史记录保留姓名。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除账号</button></form>
+            </div>
           </details>
-          <form method="post" action="{{ url_for('admin.toggle_user', uid=u.id) }}" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用' if u.status=='启用' else '启用' }}</button></form>
-          <form method="post" action="{{ url_for('admin.reset_password', uid=u.id) }}" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">重置密码</button></form>
-          <form method="post" action="{{ url_for('admin.delete_user', uid=u.id) }}" style="display:inline" onsubmit="return confirm('确认删除账号 {{ u.username }}？工号将释放，历史记录保留姓名。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" style="color:var(--danger)" type="submit">删除</button></form>
         </td></tr>
       {% else %}<tr><td colspan="7" class="muted small">暂无账号</td></tr>{% endfor %}
     </tbody></table></div>
 
-  <h2 class="mt24">新增账号</h2>
-  <form method="post" action="{{ url_for('admin.create_user') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="form-grid cols-3">
-      <div class="field"><label>工号（可复用已删除工号）</label><input name="username" required></div>
-      <div class="field"><label>姓名</label><input name="real_name" required></div>
-      <div class="field"><label>初始密码</label><input name="password" value="123456"></div>
-      {% if is_super %}<div class="field"><label>部门</label><select name="dept_id">{% for d in depts %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></div>{% endif %}
-      <div class="field"><label>角色</label><select name="role_id">{% for r in manageable_roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
-      <div class="field"><label>提醒邮箱</label><input name="email"></div>
-    </div><button class="btn sm mt8" type="submit">创建账号</button>
-  </form>
+  <details class="addbox">
+    <summary><span class="plus">+</span>新增账号</summary>
+    <form method="post" action="{{ url_for('admin.create_user') }}" class="mt8">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-3">
+        <div class="field"><label>工号（可复用已删除工号）</label><input name="username" required></div>
+        <div class="field"><label>姓名</label><input name="real_name" required></div>
+        <div class="field"><label>初始密码</label><input name="password" value="123456"></div>
+        {% if is_super %}<div class="field"><label>部门</label><select name="dept_id">{% for d in depts %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></div>{% endif %}
+        <div class="field"><label>角色</label><select name="role_id">{% for r in manageable_roles %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></div>
+        <div class="field"><label>提醒邮箱</label><input name="email"></div>
+      </div><button class="btn sm mt8" type="submit">创建账号</button>
+    </form>
+  </details>
 </div>
 
 <div class="card">
-  <h2>部门管理</h2>
+  <div class="card-titlerow">
+    <h2>部门管理 <span class="muted small">有业务引用的部门只能停用，不能删除</span></h2>
+  </div>
   <div class="tbl-wrap"><table>
-    <thead><tr><th>部门</th><th style="width:80px">排序</th><th style="width:80px">状态</th><th style="width:80px">账号数</th><th style="width:200px"></th></tr></thead>
+    <thead><tr><th>部门</th><th style="width:80px">排序</th><th style="width:80px">状态</th><th style="width:80px">账号数</th><th style="width:88px"></th></tr></thead>
     <tbody>
       {% for d in depts %}<tr>
         <td class="nowrap"><b>{{ d.name }}</b></td>
@@ -73,114 +82,163 @@
         <td><span class="badge {{ 'ok' if d.status=='启用' else 'danger' }}">{{ d.status }}</span></td>
         <td class="num">{{ users|selectattr('dept_id','equalto',d.id)|list|length }}</td>
         <td class="actions nowrap">
-          <details><summary class="btn link sm">编辑</summary>
+          <details>
+            <summary class="btn link sm">管理</summary>
             <form method="post" action="{{ url_for('admin.edit_dept', did=d.id) }}" class="mt8">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <div class="field"><label>部门名称</label><input name="name" value="{{ d.name }}" required></div>
-              <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}" style="width:100px"></div>
-              <button class="btn sm mt8" type="submit">保存</button>
+              <div class="form-grid cols-2">
+                <div class="field"><label>部门名称</label><input name="name" value="{{ d.name }}" required></div>
+                <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}"></div>
+              </div><button class="btn sm mt8" type="submit">保存</button>
             </form>
+            {% if is_super %}
+            <div class="row-acts">
+              <form method="post" action="{{ url_for('admin.toggle_dept', did=d.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用部门' if d.status=='启用' else '启用部门' }}</button></form>
+              <form method="post" action="{{ url_for('admin.delete_dept', did=d.id) }}" onsubmit="return confirm('确认删除部门 {{ d.name }}？仍被引用的部门无法删除。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除部门</button></form>
+            </div>
+            {% endif %}
           </details>
-          {% if is_super %}
-          <form method="post" action="{{ url_for('admin.toggle_dept', did=d.id) }}" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用' if d.status=='启用' else '启用' }}</button></form>
-          <form method="post" action="{{ url_for('admin.delete_dept', did=d.id) }}" style="display:inline" onsubmit="return confirm('确认删除部门 {{ d.name }}？仍被引用的部门无法删除。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" style="color:var(--danger)" type="submit">删除</button></form>
-          {% endif %}
         </td></tr>
       {% endfor %}
     </tbody></table></div>
   {% if is_super %}
-  <form method="post" action="{{ url_for('admin.create_dept') }}" class="flex mt16" style="gap:8px">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input name="name" placeholder="新部门名称" required style="max-width:220px">
-    <input name="sort" type="number" placeholder="排序" value="99" style="width:90px">
-    <button class="btn sm" type="submit">新增部门</button>
-  </form>
+  <details class="addbox">
+    <summary><span class="plus">+</span>新增部门</summary>
+    <form method="post" action="{{ url_for('admin.create_dept') }}" class="flex mt8" style="gap:8px">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input name="name" placeholder="新部门名称" required style="max-width:220px">
+      <input name="sort" type="number" placeholder="排序" value="99" style="width:90px">
+      <button class="btn sm" type="submit">新增部门</button>
+    </form>
+  </details>
   {% endif %}
-  <p class="muted small mt8">有业务引用的部门只能停用，不能删除。</p>
 </div>
 
 {% if is_super %}
 <div class="card">
-  <h2>权限矩阵 <span class="muted small">部门 × 模块 × 动作</span></h2>
-  <p class="muted small" style="margin:-4px 0 12px">按部门授权，部门内成员继承本部门权限；超级管理员不受限制。</p>
+  <div class="card-titlerow">
+    <h2>权限矩阵 <span class="muted small">部门 × 模块 × 动作</span></h2>
+    <button class="btn sm" type="button" id="permEdit">编辑权限</button>
+  </div>
+  <p class="muted small" style="margin:-4px 0 12px">按部门授权，部门内成员继承本部门权限；超级管理员不受限制。平时为只读，点「编辑权限」后才能勾选。</p>
   <form id="permForm" method="post" action="{{ url_for('admin.save_permissions') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="tbl-wrap"><table class="mx">
-      <thead>
-        <tr>
-          <th class="first" rowspan="2" style="vertical-align:bottom">部门</th>
-          {% for m in modules %}<th class="grp" colspan="{{ actions|length }}">{{ module_labels[m] }}</th>{% endfor %}
-        </tr>
-        <tr>
-          {% for m in modules %}{% for a in actions %}<th class="grp">{{ action_labels[a] }}</th>{% endfor %}{% endfor %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for d in depts %}
-        <tr>
-          <td class="name">{{ d.name }}<span>{{ users|selectattr('dept_id','equalto',d.id)|list|length }} 个账号{% if d.status != '启用' %} · 已停用{% endif %}</span></td>
-          {% for m in modules %}{% for a in actions %}
-          {% set view_on = matrix.get((d.id, m, 'view')) %}
-          {% set cell_on = view_on if a == 'view' else (view_on and matrix.get((d.id, m, a))) %}
-          {% set locked = (a != 'view' and not view_on) %}
-          <td class="grp">
-            <label class="sw{{ ' is-off' if locked }}">
+    <fieldset id="permField" class="mx-field" disabled>
+      <div class="tbl-wrap"><table class="mx">
+        <thead>
+          <tr>
+            <th class="first" rowspan="2">部门</th>
+            {% for m in modules %}<th class="grp" colspan="{{ actions|length }}">{{ module_labels[m] }}</th>{% endfor %}
+          </tr>
+          <tr>
+            {% for m in modules %}{% for a in actions %}<th class="grp">{{ action_labels[a] }}</th>{% endfor %}{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in depts %}
+          <tr>
+            <td class="name first">{{ d.name }}<span>{{ users|selectattr('dept_id','equalto',d.id)|list|length }} 个账号{% if d.status != '启用' %} · 已停用{% endif %}</span></td>
+            {% for m in modules %}{% for a in actions %}
+            {% set view_on = matrix.get((d.id, m, 'view')) %}
+            {% set cell_on = view_on if a == 'view' else (view_on and matrix.get((d.id, m, a))) %}
+            {% set locked = (a != 'view' and not view_on) %}
+            <td class="grp">
               <input type="checkbox"
+                     class="mx-box"
                      name="perm_{{ d.id }}_{{ m }}_{{ a }}"
                      value="1"
                      data-dept="{{ d.id }}"
                      data-module="{{ m }}"
                      data-action="{{ a }}"
+                     aria-label="{{ d.name }} {{ module_labels[m] }} {{ action_labels[a] }}"
                      {{ 'checked' if cell_on }}
                      {{ 'disabled' if locked }}>
-              <i></i>
-            </label>
-          </td>
-          {% endfor %}{% endfor %}
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table></div>
-    <div class="perm-save">
+            </td>
+            {% endfor %}{% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+    </fieldset>
+    <div class="perm-save" hidden>
       <button class="btn" type="submit">保存权限</button>
+      <button class="btn ghost" type="button" id="permCancel">取消</button>
       <span class="muted small">取消查看会自动关闭并锁定该模块的编辑；矩阵只影响非超管账号</span>
     </div>
   </form>
   <script>
-  // 编辑从属于查看：查看关掉时，同模块的编辑开关自动关闭并锁定
+  // 只读优先：默认整表禁用，点「编辑权限」才放开；取消恢复原值。
   (function () {
     var form = document.getElementById('permForm');
-    if (!form) return;
-    function sync(dept, module) {
-      var q = 'input[data-dept="' + dept + '"][data-module="' + module + '"]';
-      var view = form.querySelector(q + '[data-action="view"]');
-      var edit = form.querySelector(q + '[data-action="edit"]');
-      if (!view || !edit) return;
-      if (!view.checked) edit.checked = false;
-      edit.disabled = !view.checked;
-      var sw = edit.closest('.sw');
-      if (sw) sw.classList.toggle('is-off', !view.checked);
+    if (!form || form.dataset.bound === '1') return;
+    form.dataset.bound = '1';
+
+    var field = document.getElementById('permField');
+    var bar = form.querySelector('.perm-save');
+    var editBtn = document.getElementById('permEdit');
+    var cancelBtn = document.getElementById('permCancel');
+    var boxes = Array.prototype.slice.call(form.querySelectorAll('input.mx-box'));
+    var initial = boxes.map(function (b) {
+      return { checked: b.checked, disabled: b.disabled };
+    });
+
+    function viewOf(box) {
+      return form.querySelector(
+        'input[data-dept="' + box.getAttribute('data-dept') + '"]' +
+        '[data-module="' + box.getAttribute('data-module') + '"]' +
+        '[data-action="view"]');
     }
-    Array.prototype.forEach.call(
-      form.querySelectorAll('input[data-action="view"]'),
-      function (box) {
-        box.addEventListener('change', function () {
-          sync(box.getAttribute('data-dept'), box.getAttribute('data-module'));
-        });
-      }
-    );
+
+    // 编辑从属于查看：查看未开时清空并锁定同模块的编辑
+    function applyLock() {
+      boxes.forEach(function (box) {
+        if (box.getAttribute('data-action') === 'view') return;
+        var view = viewOf(box);
+        var viewOn = !!(view && view.checked);
+        if (!viewOn) box.checked = false;
+        box.disabled = !viewOn;
+      });
+    }
+
+    boxes.forEach(function (box) {
+      if (box.getAttribute('data-action') !== 'view') return;
+      box.addEventListener('change', applyLock);
+    });
+
+    editBtn.addEventListener('click', function () {
+      field.disabled = false;
+      form.classList.add('is-editing');
+      bar.hidden = false;
+      editBtn.hidden = true;
+      applyLock();
+      var first = form.querySelector('input.mx-box');
+      if (first) first.focus({ preventScroll: true });
+    });
+
+    cancelBtn.addEventListener('click', function () {
+      boxes.forEach(function (box, i) {
+        box.checked = initial[i].checked;
+        box.disabled = initial[i].disabled;
+      });
+      field.disabled = true;
+      form.classList.remove('is-editing');
+      bar.hidden = true;
+      editBtn.hidden = false;
+    });
   })();
   </script>
 </div>
 
 <div class="card">
-  <h2>基础字典 <span class="muted small">修改后即时生效</span></h2>
+  <div class="card-titlerow">
+    <h2>基础字典 <span class="muted small">修改后即时生效</span></h2>
+  </div>
   {% for cat_key, cat_label in dict_categories.items() %}
     {% set group = dict_items | selectattr('category', 'equalto', cat_key) | list | sort(attribute='sort') %}
     <details class="dict-group" open>
       <summary>{{ cat_label }}<span class="muted small">{{ group|length }} 项</span></summary>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>显示名称</th><th>选项值</th><th style="width:70px">排序</th><th style="width:74px">状态</th><th style="width:200px"></th></tr></thead>
+        <thead><tr><th>显示名称</th><th>选项值</th><th style="width:70px">排序</th><th style="width:74px">状态</th><th style="width:88px"></th></tr></thead>
         <tbody>
           {% for d in group %}<tr>
             <td class="nowrap"><b>{{ d.label }}</b></td>
@@ -188,32 +246,37 @@
             <td class="num">{{ d.sort }}</td>
             <td><span class="badge {{ 'ok' if d.status=='启用' else 'danger' }}">{{ d.status }}</span></td>
             <td class="actions nowrap">
-              <details><summary class="btn link sm">编辑</summary>
+              <details>
+                <summary class="btn link sm">管理</summary>
                 <form method="post" action="{{ url_for('admin.edit_dict_item', did=d.id) }}" class="mt8">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <div class="field"><label>显示名称</label><input name="label" value="{{ d.label }}" required></div>
-                  <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}" style="width:90px"></div>
+                  <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}"></div>
                   <button class="btn sm mt8" type="submit">保存</button>
                 </form>
+                <div class="row-acts">
+                  <form method="post" action="{{ url_for('admin.toggle_dict_item', did=d.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用' if d.status=='启用' else '启用' }}</button></form>
+                  <form method="post" action="{{ url_for('admin.delete_dict_item', did=d.id) }}" onsubmit="return confirm('确认删除字典项 {{ d.label }}？历史记录仍显示原值。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除</button></form>
+                </div>
               </details>
-              <form method="post" action="{{ url_for('admin.toggle_dict_item', did=d.id) }}" style="display:inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用' if d.status=='启用' else '启用' }}</button></form>
-              <form method="post" action="{{ url_for('admin.delete_dict_item', did=d.id) }}" style="display:inline" onsubmit="return confirm('确认删除字典项 {{ d.label }}？历史记录仍显示原值。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" style="color:var(--danger)" type="submit">删除</button></form>
             </td></tr>
           {% else %}<tr><td colspan="5" class="muted small">该分类暂无字典项</td></tr>{% endfor %}
         </tbody>
       </table></div>
     </details>
   {% endfor %}
-  <h2 class="mt24">新增字典项</h2>
-  <form method="post" action="{{ url_for('admin.create_dict_item') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="form-grid cols-4">
-      <div class="field"><label>分类</label><select name="category">{% for k, label in dict_categories.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
-      <div class="field"><label>显示名称</label><input name="label" placeholder="如 检定证书" required></div>
-      <div class="field"><label>选项值（留空同显示名称）</label><input name="value"></div>
-      <div class="field"><label>排序</label><input name="sort" type="number" value="99"></div>
-    </div><button class="btn sm mt8" type="submit">新增</button>
-  </form>
+  <details class="addbox">
+    <summary><span class="plus">+</span>新增字典项</summary>
+    <form method="post" action="{{ url_for('admin.create_dict_item') }}" class="mt8">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-4">
+        <div class="field"><label>分类</label><select name="category">{% for k, label in dict_categories.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="field"><label>显示名称</label><input name="label" placeholder="如 检定证书" required></div>
+        <div class="field"><label>选项值（留空同显示名称）</label><input name="value"></div>
+        <div class="field"><label>排序</label><input name="sort" type="number" value="99"></div>
+      </div><button class="btn sm mt8" type="submit">新增</button>
+    </form>
+  </details>
 </div>
 {% endif %}
 {% endblock %}

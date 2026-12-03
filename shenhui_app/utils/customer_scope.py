@@ -12,7 +12,9 @@
 from flask import abort
 from flask_login import current_user
 
-from config import SUPER_ADMIN, crm_enabled, crm_sales_dept_ids
+from config import (
+    DEPT_MANAGER, GENERAL_MANAGER, SUPER_ADMIN, crm_enabled, crm_sales_dept_ids,
+)
 from extensions import db
 from models import Customer, User
 
@@ -23,25 +25,31 @@ def crm_mode():
 
 
 def role_of(user):
-    """返回 CRM 业务身份：super / gm / manager / staff。身份来自服务端会话。"""
+    """返回 CRM 业务身份：super / gm / manager / staff。身份来自服务端会话。
+
+    优先看角色名（四个角色里三个决定身份）；旧库里没同步角色的账号，
+    回落到 is_general_manager / is_dept_manager 布尔列。
+    """
     if not getattr(user, "is_authenticated", False):
         return "anon"
-    if getattr(user, "role", None) and user.role.name == SUPER_ADMIN:
+    role = getattr(getattr(user, "role", None), "name", None)
+    if role == SUPER_ADMIN:
         return "super"
-    if getattr(user, "is_general_manager", False):
+    if role == GENERAL_MANAGER or getattr(user, "is_general_manager", False):
         return "gm"
-    if getattr(user, "is_dept_manager", False):
+    if role == DEPT_MANAGER or getattr(user, "is_dept_manager", False):
         return "manager"
     return "staff"
 
 
 def in_sales_scope(user):
-    """用户是否在 CRM 销售条线范围内。超管恒真；其余按部门白名单判定。
+    """用户是否在 CRM 销售条线范围内。
 
-    白名单为空表示不限制（兼容未配置部门时的过渡期）；配置后非销售部门直接拒绝。
+    超管与总经理恒真（总经理看全部销售部门，不因本人挂在综合部而被挡住）；
+    其余按部门白名单判定。白名单为空表示不限制（未配置部门时的过渡期）。
     """
     role = role_of(user)
-    if role == "super":
+    if role in ("super", "gm"):
         return True
     if not crm_mode():
         return True

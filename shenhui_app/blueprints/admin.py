@@ -2,7 +2,7 @@
 
 权限分层：
 - 超级管理员：全部账号、全部部门、权限矩阵、授权审批
-- 部门管理员：仅本部门账号增删改停用/重置密码；不能动角色、权限矩阵、跨部门数据
+- 部门经理：仅本部门账号增删改停用/重置密码；不能动角色、权限矩阵、跨部门数据
 - 工号可删除并释放复用；所有历史记录保存姓名快照，不因删号而断链
 """
 from functools import wraps
@@ -11,8 +11,8 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 
 from config import (
-    ACTION_KEYS, ACTION_LABELS, DEPT_ADMIN, DICT_CATEGORIES, MODULE_KEYS,
-    MODULE_LABELS, SUPER_ADMIN, module_enabled,
+    ACTION_KEYS, ACTION_LABELS, DEPT_MANAGER, DICT_CATEGORIES, GENERAL_MANAGER,
+    MODULE_KEYS, MODULE_LABELS, SUPER_ADMIN, module_enabled,
 )
 from decorators import is_super_admin
 from extensions import db
@@ -23,8 +23,8 @@ from utils.audit import write_log
 
 bp = Blueprint("admin", __name__)
 
-# 部门管理员不可授予/修改这些角色，防止自我提权
-ELEVATED_ROLES = {SUPER_ADMIN, DEPT_ADMIN}
+# 部门经理不可授予/修改管理身份，防止自我提权
+ELEVATED_ROLES = {SUPER_ADMIN, GENERAL_MANAGER, DEPT_MANAGER}
 
 
 def admin_required(fn):
@@ -41,12 +41,12 @@ def is_dept_admin():
     return bool(
         current_user.is_authenticated
         and current_user.role
-        and current_user.role.name == DEPT_ADMIN
+        and current_user.role.name == DEPT_MANAGER
     )
 
 
 def account_admin_required(fn):
-    """进入账号管理页：仅超管或部门管理员角色；部门矩阵 dept:view 再叠一层开关。"""
+    """进入账号管理页：仅超管或部门经理；部门矩阵 dept:view 再叠一层开关。"""
     @wraps(fn)
     def wrapper(*args, **kwargs):
         if not current_user.is_authenticated:
@@ -60,7 +60,7 @@ def account_admin_required(fn):
 
 
 def dept_edit_required(fn):
-    """账号/部门写操作：超管直通；部门管理员还须部门矩阵 dept:edit 打开。"""
+    """账号/部门写操作：超管直通；部门经理还须部门矩阵 dept:edit 打开。"""
     @wraps(fn)
     def wrapper(*args, **kwargs):
         if not current_user.is_authenticated:
@@ -75,7 +75,7 @@ def dept_edit_required(fn):
 
 
 def visible_users_query():
-    """超级管理员看全部；部门管理员只看本部门。"""
+    """超级管理员看全部；部门经理只看本部门。"""
     if is_super_admin():
         return User.query
     return User.query.filter(User.dept_id == current_user.dept_id)
@@ -86,7 +86,7 @@ def can_manage_user(user):
         return False
     if is_super_admin():
         return True
-    # 必须是部门管理员角色 + 部门矩阵 dept:edit；只能管本部门，不能操作管理员账号
+    # 必须是部门经理角色 + 部门矩阵 dept:edit；只能管本部门，不能操作管理身份账号
     if not is_dept_admin() or not current_user.has_permission("dept", "edit"):
         return False
     if user.dept_id != current_user.dept_id:

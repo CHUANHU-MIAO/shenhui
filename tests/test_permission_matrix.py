@@ -44,7 +44,7 @@ class PermissionMatrixTest(unittest.TestCase):
                 db.session.commit()
             cls.dept_id = dept.id
 
-            member_role = Role.query.filter_by(name="普通成员").first()
+            member_role = Role.query.filter_by(name="员工").first()
             member = User.query.filter_by(username=USERNAME).first()
             if member is None:
                 member = User(

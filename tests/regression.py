@@ -44,6 +44,16 @@ def main():
     app = create_app()
     app.config["WTF_CSRF_ENABLED"] = False
     with app.app_context():
+        # PG 下 fresh() 只删了数据目录，数据库本身还在：先清表，保证每次是干净基线
+        db.session.remove()
+        if db.engine.dialect.name == "postgresql":
+            # 库里有 v_contract_finance 等视图，必须 CASCADE 才能删表
+            from sqlalchemy import text
+            with db.engine.begin() as conn:
+                for table in reversed(db.metadata.sorted_tables):
+                    conn.execute(text(f'DROP TABLE IF EXISTS "{table.name}" CASCADE'))
+        else:
+            db.drop_all()
         init_db()
         # 测试夹具：清掉"首次登录强制改密码"标记，否则所有页面都被 302 到改密页
         admin = User.query.filter_by(username="admin").first()
@@ -166,7 +176,7 @@ def main():
     with app.app_context():
         admin = User.query.filter_by(username="admin").first()
         check("超管全权限", admin.has_permission("contract", "edit"))
-        role = Role.query.filter_by(name="普通成员").first()
+        role = Role.query.filter_by(name="员工").first()
         u = User.query.filter_by(username="regression_reader").first()
         if u is None:
             u = User(username="regression_reader", real_name="回归只读", role_id=role.id,
@@ -175,13 +185,13 @@ def main():
             db.session.add(u)
             db.session.commit()
         uid = u.id
-    # 用普通成员账号登录，验证部门矩阵生效
+    # 用员工账号登录，验证部门矩阵生效
     c2 = app.test_client()
     with c2.session_transaction() as sess:
         sess["_user_id"] = str(uid)
         sess["_fresh"] = True
     r = c2.get("/contracts")
-    check("普通成员可查看合同", r.status_code == 200, f"got {r.status_code}")
+    check("员工可查看合同", r.status_code == 200, f"got {r.status_code}")
 
     # ---- 汇总 ----
     print("\n" + "=" * 60)

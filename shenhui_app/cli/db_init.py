@@ -7,7 +7,8 @@ import os
 
 from config import (
     Config, ensure_dirs, MODULE_KEYS, ACTION_KEYS, DICT_DEFAULTS,
-    SUPER_ADMIN, DICT_CATEGORIES, LEGACY_REGION_DEFAULTS,
+    SUPER_ADMIN, GENERAL_MANAGER, DEPT_MANAGER, STAFF, ROLE_SPECS, LEGACY_ROLES,
+    DICT_CATEGORIES, LEGACY_REGION_DEFAULTS,
 )
 from extensions import db
 from models import Dept, Role, Permission, DictItem, Setting, User, set_setting
@@ -242,6 +243,56 @@ def _drop_duplicate_region_dicts():
     return len(stale)
 
 
+def normalize_roles():
+    """把旧库的角色收敛成四个：超管 / 总经理 / 部门经理 / 员工。
+
+    - 目标角色不存在时直接把旧角色改名（保留 id，用户外键不用动）
+    - 目标角色已存在时，把旧角色的账号迁过去，再删旧角色
+    - 旧账号原本靠布尔列标记的总经理/部门经理身份，归并前先升到对应角色，
+      否则并成「员工」会把身份弄丢
+    - 最后按角色回写 is_dept_manager / is_general_manager，
+      让「找本部门经理」这类按布尔列查询的地方与角色保持一致
+    """
+    for name, remark in ROLE_SPECS:
+        if not Role.query.filter_by(name=name).first():
+            db.session.add(Role(name=name, remark=remark))
+    db.session.flush()
+
+    remarks = dict(ROLE_SPECS)
+    gm_role = Role.query.filter_by(name=GENERAL_MANAGER).first()
+    dm_role = Role.query.filter_by(name=DEPT_MANAGER).first()
+    merged = 0
+    for old, new in LEGACY_ROLES.items():
+        legacy = Role.query.filter_by(name=old).first()
+        if legacy is None:
+            continue
+        target = Role.query.filter_by(name=new).first()
+        if target is None:
+            legacy.name = new
+            legacy.remark = remarks.get(new, legacy.remark)
+            db.session.flush()
+            continue
+        if new == STAFF:
+            for user in User.query.filter_by(role_id=legacy.id).all():
+                if user.is_general_manager and gm_role is not None:
+                    user.role_id = gm_role.id
+                elif user.is_dept_manager and dm_role is not None:
+                    user.role_id = dm_role.id
+            db.session.flush()
+        moved = User.query.filter_by(role_id=legacy.id).update(
+            {"role_id": target.id}, synchronize_session=False
+        )
+        merged += moved
+        db.session.delete(legacy)
+        db.session.flush()
+
+    for user in User.query.all():
+        role_name = user.role.name if user.role else ""
+        user.is_general_manager = role_name == GENERAL_MANAGER
+        user.is_dept_manager = role_name == DEPT_MANAGER
+    return merged
+
+
 def seed_department_permissions(dept_id=None, defaults=None):
     """为部门生成权限矩阵行（已存在则不覆盖）。defaults 可指定各模块允许的动作。"""
     depts = [db.session.get(Dept, dept_id)] if dept_id else Dept.query.all()
@@ -338,17 +389,12 @@ def init_db():
         if not Dept.query.filter_by(name=name).first():
             db.session.add(Dept(name=name, sort=i))
 
-    role_matrix = {
-        SUPER_ADMIN: "全部模块全部权限",
-        "部门管理员": "本部门合同/时效/客户读写 + 本部门账号管理",
-        "合同经办": "合同读写，时效与客户只读",
-        "普通成员": "三模块只读",
-        "只读访客": "三模块只读",
-    }
-    for name, remark in role_matrix.items():
+    # 角色只有四个：超管 / 总经理 / 部门经理 / 员工（见 config.ROLE_SPECS）
+    for name, remark in ROLE_SPECS:
         if not Role.query.filter_by(name=name).first():
             db.session.add(Role(name=name, remark=remark))
     db.session.flush()
+    normalize_roles()
 
     # 字典默认项：只补不存在的，不覆盖企业已经改过的显示名/排序/状态
     for category, values in DICT_DEFAULTS.items():
