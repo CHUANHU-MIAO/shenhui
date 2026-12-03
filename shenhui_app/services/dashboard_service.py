@@ -5,6 +5,7 @@ from decimal import Decimal
 from config import DATA_DIR, module_enabled
 from domain import masterdata
 from models import Contract, ExpiryItem, CustomerFollowup, Customer, Supplier
+from sqlalchemy.orm import joinedload, selectinload
 from utils.scope import apply_scope
 
 
@@ -65,7 +66,11 @@ def _masterdata_todos(limit=12):
         sources.append((masterdata.PARTY_SUPPLIER, Supplier, "/suppliers/"))
     for role, model, url_prefix in sources:
         label = masterdata.role_label(role)
-        for row in apply_scope(model.query, model).all():
+        query = apply_scope(model.query, model)
+        if model is Customer:
+            # 缺项判定要看"有没有联系人"，不预取就是每个客户一条 SQL（实测首页 25 条）
+            query = query.options(selectinload(Customer.contacts))
+        for row in query.all():
             missing = masterdata.missing_labels(role, row)
             if not missing:
                 continue
@@ -83,6 +88,8 @@ def _snapshot_todos(limit=8):
         return []
     rows = apply_scope(
         Contract.query.filter(Contract.snapshot_stale.is_(True)), Contract
+    ).options(
+        joinedload(Contract.customer), joinedload(Contract.supplier)
     ).limit(limit).all()
     todos = []
     for c in rows:
@@ -113,7 +120,9 @@ def build_dashboard():
                     Contract.end_date <= horizon,
                 ),
                 Contract,
-            ).order_by(Contract.end_date.asc()).limit(20).all()
+            )
+            .options(joinedload(Contract.customer), joinedload(Contract.supplier))
+            .order_by(Contract.end_date.asc()).limit(20).all()
         )
     expiries = []
     if expiry_on:

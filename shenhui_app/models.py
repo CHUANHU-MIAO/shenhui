@@ -49,15 +49,36 @@ class Setting(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+def _settings_map():
+    """取本次请求内的 settings 全量缓存（键数很少，一次查询换掉上百次单键查询）。
+
+    列表页里 ExpiryItem.level 之类的属性每行都会问一次 remind_w1/remind_w2，
+    不缓存时 10 行就能打出 100+ 条 SQL（实测 /expiry 120 条）。
+    请求结束 g 自动回收，不会读陈旧配置。
+    """
+    from flask import g
+
+    cache = getattr(g, "_settings_cache", None)
+    if cache is None:
+        cache = {row.key: row.value for row in Setting.query.all()}
+        g._settings_cache = cache
+    return cache
+
+
 def get_setting(key, default=None):
     try:
-        row = Setting.query.filter_by(key=key).first()
+        cache = _settings_map()
     except RuntimeError:
-        # 无应用上下文（如独立脚本直接调用）时返回默认值
-        return default
-    if row is None or row.value is None:
-        return default
-    return row.value
+        # 无应用上下文（如独立脚本直接调用）时退回单键查询
+        try:
+            row = Setting.query.filter_by(key=key).first()
+        except RuntimeError:
+            return default
+        if row is None or row.value is None:
+            return default
+        return row.value
+    value = cache.get(key)
+    return default if value is None else value
 
 
 def set_setting(key, value):
@@ -67,6 +88,12 @@ def set_setting(key, value):
         db.session.add(row)
     else:
         row.value = str(value) if value is not None else None
+    # 同请求内后续读取拿到新值，不要用旧缓存
+    try:
+        from flask import g
+        g._settings_cache = None
+    except RuntimeError:
+        pass
     return row
 
 

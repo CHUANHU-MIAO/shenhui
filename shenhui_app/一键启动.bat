@@ -1,12 +1,12 @@
 @echo off
 chcp 936 >nul
 setlocal EnableExtensions
-title 金方砖综合业务管理平台
+title 申辉综合业务管理平台
 
 cd /d "%~dp0"
 
 echo ==============================================================
-echo   金方砖综合业务管理平台 · 一键启动
+echo   申辉综合业务管理平台 · 一键启动
 echo ==============================================================
 echo.
 
@@ -21,12 +21,12 @@ if "%PYEXE%"=="" (
   echo [错误] 未找到 Python。请先安装 Python 3.10 及以上版本，安装时勾选"加入 PATH"。
   goto :fail
 )
-echo [1/4] Python: %PYEXE%
+echo [1/5] Python: %PYEXE%
 
 rem ---- 2. 依赖检查；缺失则自动安装，代理失效时自动清代理重试 ----
-"%PYEXE%" -c "import flask, flask_login, flask_sqlalchemy, flask_wtf, openpyxl, waitress" >nul 2>nul
+"%PYEXE%" -c "import flask, flask_login, flask_sqlalchemy, flask_wtf, openpyxl, waitress, psycopg" >nul 2>nul
 if errorlevel 1 (
-  echo [2/4] 依赖不完整，正在安装（首次可能需要几分钟）...
+  echo [2/5] 依赖不完整，正在安装（首次可能需要几分钟）...
   "%PYEXE%" -m pip install -r requirements.txt
   if errorlevel 1 (
     echo [提示] 常规安装失败，清除代理配置后重试...
@@ -43,34 +43,74 @@ if errorlevel 1 (
     )
   )
 ) else (
-  echo [2/4] 依赖已就绪
+  echo [2/5] 依赖已就绪
 )
 
-rem ---- 3. 数据库检查；首次运行自动建库并写 schema ----
-set "DATA_DIR=%SHENHUI_DATA_DIR%"
-if "%DATA_DIR%"=="" set "DATA_DIR=D:\shenhui"
-set "DB_FILE=%DATA_DIR%\instance\system.db"
-if not exist "%DB_FILE%" (
-  echo [3/4] 首次运行，正在初始化数据库...
+rem ---- 3. 数据库服务（本机 PostgreSQL 免安装包，随项目附带）----
+rem 说明：PostgreSQL 没有注册成 Windows 服务，机器重启后需要先拉起进程再启动本系统。
+set "PG_HOME=%SHENHUI_PG_HOME%"
+if "%PG_HOME%"=="" set "PG_HOME=E:\opc\pgsql"
+set "PG_BIN=%PG_HOME%\pg17bin\pgsql\bin"
+set "PG_DATA=%PG_HOME%\data"
+set "PG_PORT=%SHENHUI_PG_PORT%"
+if "%PG_PORT%"=="" set "PG_PORT=5432"
+
+if not exist "%PG_BIN%\pg_ctl.exe" (
+  echo [3/5] 未找到本机 PostgreSQL，按外部数据库处理（跳过）
+  goto :pg_ready
+)
+
+"%PG_BIN%\pg_isready.exe" -h 127.0.0.1 -p %PG_PORT% -q >nul 2>nul
+if errorlevel 1 (
+  echo [3/5] 数据库未运行，正在启动...
+  if not exist "%PG_DATA%\PG_VERSION" (
+    echo [错误] 数据库目录不存在：%PG_DATA%
+    echo        如数据库装在别处，请设置环境变量 SHENHUI_PG_HOME 指向该目录。
+    goto :fail
+  )
+  rem 上次非正常退出会留下 postmaster.pid，导致本次启动失败；此时进程已确认不在运行，可直接清理。
+  if exist "%PG_DATA%\postmaster.pid" del /f /q "%PG_DATA%\postmaster.pid" >nul 2>nul
+  "%PG_BIN%\pg_ctl.exe" -D "%PG_DATA%" -l "%PG_HOME%\pg.log" -o "-p %PG_PORT%" -w -t 120 start
+  if errorlevel 1 (
+    echo [错误] 数据库启动失败，请查看日志：%PG_HOME%\pg.log
+    goto :fail
+  )
+) else (
+  echo [3/5] 数据库已在运行
+)
+:pg_ready
+
+rem ---- 4. 数据库结构检查；缺表时自动建表并写初始数据 ----
+echo [4/5] 检查数据库结构...
+"%PYEXE%" scripts\check_db.py >nul 2>nul
+if errorlevel 2 (
+  echo [错误] 连不上数据库，详细信息：
+  "%PYEXE%" scripts\check_db.py
+  goto :fail
+)
+if errorlevel 1 (
+  echo       首次运行，正在建表并写入初始数据...
   "%PYEXE%" app.py init-db
   if errorlevel 1 (
     echo [错误] 数据库初始化失败。
     goto :fail
   )
 ) else (
-  echo [3/4] 数据库已就绪
+  echo       数据库结构正常
 )
 
-rem ---- 4. 启动服务；延迟打开浏览器 ----
+rem ---- 5. 启动服务；延迟打开浏览器 ----
 set "PORT=%SHENHUI_PORT%"
 if "%PORT%"=="" set "PORT=8000"
 set "URL=http://127.0.0.1:%PORT%"
 
-echo [4/4] 正在启动服务...
+echo [5/5] 正在启动服务...
 echo.
 echo 浏览器将在几秒后自动打开；如未打开，请手动访问：%URL%
 echo 其他电脑访问请用屏幕上输出的"局域网访问"地址
-echo 停止服务：在本窗口按 Ctrl + C
+echo 停止服务：在本窗口按 Ctrl + C（数据库会继续运行）
+echo.
+echo 默认管理员：admin / 123456（首次登录会要求改密码）
 echo.
 
 start "" powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Sleep -Seconds 5; Start-Process '%URL%'"

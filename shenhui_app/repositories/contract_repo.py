@@ -3,6 +3,7 @@ from datetime import date
 
 from extensions import db
 from models import Contract, ContractStatusLog, Attachment, ExpiryItem, Customer
+from sqlalchemy.orm import joinedload
 from utils.dateutil_cn import parse_cn_date
 from utils.scope import apply_scope
 
@@ -16,7 +17,9 @@ def filtered_query(args, model=Contract):
     date_from = parse_cn_date(args.get("date_from"))
     date_to = parse_cn_date(args.get("date_to"))
 
-    query = apply_scope(Contract.query, Contract)
+    # 列表每行都要显示对方主体名称与部门：预取关联，避免逐行懒加载（50 行就是 50 条 SQL）
+    query = apply_scope(Contract.query, Contract).options(
+        joinedload(Contract.customer), joinedload(Contract.supplier))
     if q:
         like = f"%{q}%"
         query = query.filter(
