@@ -1,8 +1,6 @@
 """备份作业：数据库转储 + 附件增量 + 30 份轮转 + 第三处介质镜像。
 
-数据库按实际后端走：
-- PostgreSQL：pg_dump（custom 格式，可 pg_restore 精确恢复）
-- SQLite（本地开发）：sqlite3 在线备份 API，避免直接复制时写到一半
+数据库使用 PostgreSQL：pg_dump（custom 格式，可 pg_restore 精确恢复）。
 
 由计划任务每日 02:00 调用：python -m jobs.backup_job
 """
@@ -10,7 +8,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 from datetime import datetime
@@ -23,15 +20,14 @@ if BASE_DIR not in sys.path:
 from sqlalchemy.engine import make_url  # noqa: E402
 
 from app import create_app  # noqa: E402
-from config import BACKUP_DIR, Config, is_postgres  # noqa: E402
+from config import BACKUP_DIR, Config  # noqa: E402
 from extensions import db  # noqa: E402
 from models import get_setting, set_setting  # noqa: E402
 
 NAME_RE = re.compile(r"^backup_\d{8}_\d{6}$")
 KEEP = 30
 
-#: 备份目录里数据库文件名（按后端区分，恢复时两个都认）
-SQLITE_DB_FILE = "system.db"
+#: 备份目录里的 PostgreSQL custom-format 转储文件名
 PG_DB_FILE = "system.dump"
 
 
@@ -39,8 +35,8 @@ def database_uri():
     return Config.SQLALCHEMY_DATABASE_URI
 
 
-def db_dump_name(uri=None):
-    return PG_DB_FILE if is_postgres(uri or database_uri()) else SQLITE_DB_FILE
+def db_dump_name():
+    return PG_DB_FILE
 
 
 
@@ -91,52 +87,23 @@ def _run_pg(command, url):
 
 
 def dump_database(target):
-    """把当前数据库导出到 target 文件。"""
-    uri = database_uri()
-    if is_postgres(uri):
-        url = make_url(uri)
-        _run_pg(["pg_dump", *_pg_args(url), "-Fc", "--no-owner", "--no-privileges",
-                 "-f", str(target)], url)
-        return PG_DB_FILE
-
-    from config import DB_PATH
-
-    src = sqlite3.connect(str(DB_PATH))
-    dst = sqlite3.connect(str(target))
-    try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
-    return SQLITE_DB_FILE
+    """把当前 PostgreSQL 数据库导出到 target 文件。"""
+    url = make_url(database_uri())
+    _run_pg(["pg_dump", *_pg_args(url), "-Fc", "--no-owner", "--no-privileges",
+             "-f", str(target)], url)
+    return PG_DB_FILE
 
 
 def restore_database(source):
-    """用备份文件覆盖当前数据库。"""
-    from config import DB_PATH
-
-    uri = database_uri()
-    if is_postgres(uri):
-        url = make_url(uri)
-        _run_pg(["pg_restore", *_pg_args(url), "--clean", "--if-exists",
-                 "--no-owner", "--no-privileges", str(source)], url)
-        return
-
-    src = sqlite3.connect(str(source))
-    dst = sqlite3.connect(str(DB_PATH))
-    try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
+    """用 PostgreSQL custom-format 备份覆盖当前数据库。"""
+    url = make_url(database_uri())
+    _run_pg(["pg_restore", *_pg_args(url), "--clean", "--if-exists",
+             "--no-owner", "--no-privileges", str(source)], url)
 
 
 def _existing_db_file(backup_dir):
-    for name in (PG_DB_FILE, SQLITE_DB_FILE):
-        candidate = backup_dir / name
-        if candidate.exists():
-            return candidate
-    return None
+    candidate = backup_dir / PG_DB_FILE
+    return candidate if candidate.exists() else None
 
 
 def list_backups():
@@ -177,7 +144,7 @@ def run():
         dest.mkdir(parents=True)
         (dest / "uploads").mkdir(exist_ok=True)
 
-        # 数据库转储：PG 走 pg_dump，SQLite 走在线备份 API（均不会读到写一半的文件）
+        # PostgreSQL 转储：pg_dump custom 格式
         db_file = dump_database(dest / db_dump_name())
 
         last_raw = get_setting("last_backup_at", "") or ""

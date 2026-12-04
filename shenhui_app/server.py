@@ -37,16 +37,13 @@ def lan_addresses():
 
 
 def db_label():
-    """横幅上显示当前数据库（PG 显示主机/库名，SQLite 显示文件路径）。"""
-    from config import Config, DB_PATH, is_postgres
+    """横幅上显示当前 PostgreSQL 主机与库名。"""
+    from sqlalchemy.engine import make_url
 
-    uri = Config.SQLALCHEMY_DATABASE_URI
-    if is_postgres(uri):
-        from sqlalchemy.engine import make_url
+    from config import Config
 
-        url = make_url(uri)
-        return f"PostgreSQL · {url.host}:{url.port or 5432}/{url.database}"
-    return f"SQLite · {DB_PATH}"
+    url = make_url(Config.SQLALCHEMY_DATABASE_URI)
+    return f"PostgreSQL · {url.host}:{url.port or 5432}/{url.database}"
 
 
 def print_banner(port, engine):

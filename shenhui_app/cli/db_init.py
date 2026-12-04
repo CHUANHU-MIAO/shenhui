@@ -15,7 +15,7 @@ from models import Dept, Role, Permission, DictItem, Setting, User, set_setting
 
 
 def _columns(table):
-    """取表的现有列名（SQLAlchemy Inspector，SQLite / PostgreSQL 通用）。"""
+    """取表的现有列名（SQLAlchemy Inspector）。"""
     from sqlalchemy import inspect
 
     inspector = inspect(db.engine)
@@ -108,24 +108,6 @@ def migrate_columns():
     from sqlalchemy import text
 
     ensure_columns()
-
-    # 权限表从"角色维度"迁移到"部门维度"：重建表，旧的角色权限语义作废。
-    # 仅 SQLite 老库需要（PG 从空库建起，create_all 直接就是新结构）。
-    if db.engine.dialect.name == "sqlite" and "dept_id" not in _columns("permissions"):
-        db.session.execute(text("""
-            CREATE TABLE permissions_new (
-                id INTEGER PRIMARY KEY,
-                dept_id INTEGER,
-                role_id INTEGER,
-                module VARCHAR(32) NOT NULL,
-                action VARCHAR(16) NOT NULL,
-                allowed BOOLEAN DEFAULT 0,
-                CONSTRAINT uq_dept_module_action UNIQUE (dept_id, module, action)
-            )
-        """))
-        db.session.execute(text("DROP TABLE permissions"))
-        db.session.execute(text("ALTER TABLE permissions_new RENAME TO permissions"))
-        db.session.commit()
 
     # 跨部门授权功能已移除：删除历史 grants 表（确认无业务数据）
     if "grants" in _table_names():
@@ -336,26 +318,17 @@ def seed_department_permissions(dept_id=None, defaults=None):
     return added
 
 
-def _dialect_for(name):
-    """按名称取方言对象；不依赖已有数据库连接（可离线生成建表脚本）。"""
-    if name == "postgresql":
-        from sqlalchemy.dialects import postgresql
+def _dialect_for(name="postgresql"):
+    """取 PostgreSQL 方言对象；不依赖已有数据库连接。"""
+    if name not in (None, "postgresql"):
+        raise ValueError("仅支持导出 PostgreSQL 建表脚本")
+    from sqlalchemy.dialects import postgresql
 
-        return postgresql.dialect()
-    if name == "sqlite":
-        from sqlalchemy.dialects import sqlite
-
-        return sqlite.dialect()
-    return db.engine.dialect
+    return postgresql.dialect()
 
 
-def export_schema_sql(dialect_name=None):
-    """导出建表脚本，作为交付物之一（与 ORM 完全一致，按指定方言生成）。
-
-    输出到 sql/schema.<dialect>.sql：PostgreSQL 部署看 schema.postgresql.sql，
-    本地 SQLite 看 schema.sqlite.sql。视图也一并导出（DROP + CREATE）。
-    dialect_name 为空时用当前连接方言；指定 postgresql 时**不需要**连上数据库。
-    """
+def export_schema_sql(dialect_name="postgresql"):
+    """导出 PostgreSQL 建表脚本（与 ORM 一致，含视图）。"""
     from sqlalchemy.schema import CreateIndex, CreateTable
 
     from views.finance import VIEW_SQL

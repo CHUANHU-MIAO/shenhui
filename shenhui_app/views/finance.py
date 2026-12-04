@@ -57,7 +57,7 @@ VIEW_SQL = {
 
 
 def _table_exists(name):
-    """依赖表是否存在（Inspector，SQLite / PostgreSQL 通用）。"""
+    """依赖表是否存在（SQLAlchemy Inspector）。"""
     from sqlalchemy import inspect
 
     return inspect(db.engine).has_table(name)
@@ -73,7 +73,7 @@ def create_views():
     for name, ddl in VIEW_SQL.items():
         if not all(_table_exists(t) for t in dependencies[name]):
             continue
-        # PostgreSQL 不支持 CREATE VIEW IF NOT EXISTS，SQLite 用同一套写法则两边都能跑
+        # PostgreSQL 不支持 CREATE VIEW IF NOT EXISTS，统一先 DROP 再 CREATE。
         db.session.execute(text(f"DROP VIEW IF EXISTS {name}"))
         db.session.execute(text(ddl))
         created.append(name)

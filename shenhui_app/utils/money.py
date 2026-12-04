@@ -9,7 +9,7 @@
 
 约定：
 - 内部计算一律 Decimal，只在渲染（模板/JSON/CSV）时按需转字符串或 float；
-- 数据库层见 models.Money（PostgreSQL 为 numeric(14,2)，SQLite 为 REAL + Python 侧量化）；
+- 数据库层见 models.Money（PostgreSQL numeric(14,2)，模型层统一量化）；
 - 舍入一律 ROUND_HALF_UP（四舍五入），与财务习惯一致。
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP

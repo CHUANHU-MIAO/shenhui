@@ -4,6 +4,7 @@
 from datetime import date, datetime
 
 from flask_login import UserMixin
+from sqlalchemy import event, inspect
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from extensions import db
@@ -12,32 +13,20 @@ from utils import money
 
 
 class Money(db.TypeDecorator):
-    """金额列类型：PostgreSQL 走 numeric(14,2) 精确十进制，SQLite 走 REAL 存储。
+    """金额列类型：PostgreSQL numeric(14,2)，读写统一量化到分。"""
 
-    SQLite 没有原生 decimal，若直接用 Numeric 会触发 SQLAlchemy 的
-    "does not support Decimal objects natively" 告警并在结果处理时反复转换。
-    这里按方言分派：PG 存精确 numeric；SQLite 存 REAL 但读写都经 utils.money
-    量化为两位小数，Python 侧始终拿到 Decimal，业务代码无需关心底层。
-    """
     impl = db.Numeric(14, 2)
     cache_ok = True
-
-    def load_dialect_impl(self, dialect):
-        if dialect.name == "sqlite":
-            return dialect.type_descriptor(db.Float())
-        return dialect.type_descriptor(db.Numeric(14, 2))
 
     def process_bind_param(self, value, dialect):
         if value is None:
             return None
-        amount = money.to_decimal(value)
-        return float(amount) if dialect.name == "sqlite" else amount
+        return money.to_decimal(value)
 
     def process_result_value(self, value, dialect):
         if value is None:
             return None
         return money.to_decimal(value)
-
 
 
 # ---------------------------------------------------------------- 设置
@@ -208,6 +197,31 @@ class Permission(db.Model):
     role = db.relationship("Role")
 
 
+class PermissionGrant(db.Model):
+    """授权点：按角色、部门或个人三层粒度开关功能。"""
+    __tablename__ = "permission_grants"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "subject_type", "subject_id", "permission_code",
+            name="uq_permission_grant_subject",
+        ),
+        db.Index("ix_permission_grants_code", "permission_code"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    subject_type = db.Column(db.String(16), nullable=False)  # role / dept / user
+    subject_id = db.Column(db.Integer, nullable=False)
+    permission_code = db.Column(db.String(64), nullable=False)
+    enabled = db.Column(db.Boolean, nullable=False, default=True)
+    expire_at = db.Column(db.DateTime)
+    granted_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(
+        db.DateTime, default=datetime.now, onupdate=datetime.now
+    )
+
+    grantor = db.relationship("User")
+
+
 class OpLog(db.Model):
     __tablename__ = "op_logs"
     id = db.Column(db.Integer, primary_key=True)
@@ -219,6 +233,72 @@ class OpLog(db.Model):
     ip = db.Column(db.String(64))
     result = db.Column(db.String(16), default="成功")
     created_at = db.Column(db.DateTime, default=datetime.now, index=True)
+
+
+class ExportLog(db.Model):
+    """客户及业务数据导出审计日志，保留 180 天。"""
+    __tablename__ = "export_logs"
+    __table_args__ = (
+        db.Index("ix_export_logs_user_created", "user_id", "created_at"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    module = db.Column(db.String(32), nullable=False)
+    filter_snapshot = db.Column(db.Text)
+    field_scope = db.Column(db.Text)
+    row_count = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    user = db.relationship("User")
+
+
+class NotificationLog(db.Model):
+    """站内/邮件通知发送日志，支撑重试与漏发排查。"""
+    __tablename__ = "notification_logs"
+    __table_args__ = (
+        db.Index("ix_notification_logs_user_sent", "user_id", "sent_at"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    channel = db.Column(db.String(16), nullable=False)  # inapp / email
+    event = db.Column(db.String(32), nullable=False)
+    object_type = db.Column(db.String(32))
+    object_id = db.Column(db.String(64))
+    status = db.Column(db.String(16), nullable=False, default="pending", index=True)
+    sent_at = db.Column(db.DateTime)
+    error_message = db.Column(db.Text)
+    retry_count = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    user = db.relationship("User")
+
+
+class HealthRuleConfig(db.Model):
+    """客户健康度参数，可按部门覆盖全局默认值。"""
+    __tablename__ = "health_rule_config"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "dept_id", "dimension", name="uq_health_rule_dept_dimension"
+        ),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"), index=True)
+    dimension = db.Column(db.String(32), nullable=False)
+    weight = db.Column(db.Numeric(8, 2), nullable=False)
+    threshold = db.Column(db.Numeric(8, 2))
+    level_boundary = db.Column(db.String(64))
+    updated_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(
+        db.DateTime, default=datetime.now, onupdate=datetime.now
+    )
+
+    dept = db.relationship("Dept")
+    updater = db.relationship("User")
 
 
 class Attachment(db.Model):
@@ -242,25 +322,63 @@ class Attachment(db.Model):
 
 class Customer(db.Model):
     __tablename__ = "customers"
+    __table_args__ = (
+        db.Index(
+            "ix_customers_scope",
+            "pool_status", "dept_id", "owner_id", "stage",
+        ),
+        db.Index("ix_customers_region_stage", "region_code", "stage"),
+        db.Index(
+            "ux_customers_std_name_active",
+            "std_name",
+            unique=True,
+            postgresql_where=db.text("is_deleted = false"),
+        ),
+        db.Index(
+            "ux_customers_tax_no_active",
+            "tax_no",
+            unique=True,
+            postgresql_where=db.text("is_deleted = false AND tax_no IS NOT NULL"),
+        ),
+    )
     id = db.Column(db.Integer, primary_key=True)
     customer_no = db.Column(db.String(32), nullable=False, unique=True, index=True)
     name = db.Column(db.String(255), nullable=False)
+    std_name = db.Column(db.String(255), nullable=False)
+    tax_no = db.Column(db.String(32))
     credit_code = db.Column(db.String(32))
     type = db.Column(db.String(32))
     industry = db.Column(db.String(64))
     region = db.Column(db.String(64))
+    region_code = db.Column(db.String(32))
     level = db.Column(db.String(16))
     status = db.Column(db.String(16), default="合作中")
+    stage = db.Column(
+        db.String(16), nullable=False, default="线索",
+        server_default=db.text("'线索'"), index=True,
+    )
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     owner_name = db.Column(db.String(64))
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
     address = db.Column(db.String(255))
     remark = db.Column(db.Text)
-    # CRM：私有/公共客户池与认领状态。老库由 ensure_columns 补列，默认 private。
-    pool = db.Column(db.String(16), default="private", index=True)       # private / public
-    customer_type = db.Column(db.String(16))                             # enterprise / individual / government
-    claim_status = db.Column(db.String(16), default="")                  # '' / 待审批 / 总经理锁定
-    last_followup_date = db.Column(db.Date)                              # 最近进展日期（冗余，加速 180 天计算）
+    # 旧字段保留一期兼容；新代码以 pool_status 为准。
+    pool = db.Column(db.String(16), default="private", index=True)
+    pool_status = db.Column(
+        db.String(16), nullable=False,
+        server_default=db.text("'private'"), index=True,
+    )
+    customer_type = db.Column(db.String(16))
+    claim_status = db.Column(db.String(16), default="")
+    release_reason = db.Column(db.String(32))
+    last_followup_date = db.Column(db.Date)
+    last_followup_at = db.Column(db.DateTime)
+    last_deal_date = db.Column(db.Date)
+    is_deleted = db.Column(
+        db.Boolean, nullable=False, default=False,
+        server_default=db.false(), index=True,
+    )
+    deleted_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -273,6 +391,56 @@ class Customer(db.Model):
     followups = db.relationship(
         "CustomerFollowup", back_populates="customer", cascade="all, delete-orphan"
     )
+    co_owners = db.relationship(
+        "CustomerCoOwner", back_populates="customer", cascade="all, delete-orphan"
+    )
+    stage_history = db.relationship(
+        "CustomerStageHistory", back_populates="customer",
+        cascade="all, delete-orphan", order_by="CustomerStageHistory.created_at",
+    )
+    recycle_candidates = db.relationship(
+        "CustomerRecycleCandidate", back_populates="customer",
+        cascade="all, delete-orphan", order_by="CustomerRecycleCandidate.created_at",
+    )
+
+
+def _canonical_tax_no(value):
+    return (value or "").strip().upper() or None
+
+
+def _legacy_pool_status(customer):
+    if customer.claim_status == "总经理锁定":
+        return "locked"
+    if customer.pool == "public":
+        return "public"
+    return "private"
+
+
+@event.listens_for(Customer, "before_insert")
+def _fill_customer_v13_fields(mapper, connection, target):
+    """旧调用方只写 credit_code/pool 时，同步写入 V1.3 字段。"""
+    from domain.masterdata import name_key
+
+    target.std_name = name_key(target.name)
+    target.tax_no = _canonical_tax_no(target.tax_no or target.credit_code)
+    target.stage = target.stage or "线索"
+    if not target.pool_status:
+        target.pool_status = _legacy_pool_status(target)
+    if target.is_deleted is None:
+        target.is_deleted = False
+
+
+@event.listens_for(Customer, "before_update")
+def _sync_customer_v13_fields(mapper, connection, target):
+    """名称、税号和旧池字段变更时，保持 V1.3 字段一致。"""
+    from domain.masterdata import name_key
+
+    target.std_name = name_key(target.name)
+    target.tax_no = _canonical_tax_no(target.tax_no or target.credit_code)
+    state = inspect(target)
+    if (state.attrs.pool.history.has_changes()
+            or state.attrs.claim_status.history.has_changes()):
+        target.pool_status = _legacy_pool_status(target)
 
 
 class CustomerContact(db.Model):
@@ -306,6 +474,90 @@ class CustomerFollowup(db.Model):
 
     customer = db.relationship("Customer", back_populates="followups")
     owner = db.relationship("User")
+
+
+class CustomerCoOwner(db.Model):
+    """客户协办关系：一名客户可有 0～5 名有效协办人。"""
+    __tablename__ = "customer_co_owners"
+    __table_args__ = (
+        db.Index(
+            "ux_customer_co_owners_active",
+            "customer_id", "user_id",
+            unique=True,
+            postgresql_where=db.text("status = 'active'"),
+        ),
+        db.Index("ix_customer_co_owners_user_status", "user_id", "status"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False, index=True
+    )
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False, index=True
+    )
+    status = db.Column(db.String(16), nullable=False, default="active", index=True)
+    added_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    added_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    removed_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    removed_at = db.Column(db.DateTime)
+
+    customer = db.relationship("Customer", back_populates="co_owners")
+    user = db.relationship("User", foreign_keys=[user_id])
+    adder = db.relationship("User", foreign_keys=[added_by])
+    remover = db.relationship("User", foreign_keys=[removed_by])
+
+
+class CustomerStageHistory(db.Model):
+    """客户阶段流水：只追加，记录变动前后阶段与来源。"""
+    __tablename__ = "customer_stage_history"
+    __table_args__ = (
+        db.Index(
+            "ix_customer_stage_history_customer_created",
+            "customer_id", "created_at",
+        ),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False
+    )
+    from_stage = db.Column(db.String(16))
+    to_stage = db.Column(db.String(16), nullable=False)
+    source = db.Column(db.String(16), nullable=False, default="manual")
+    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    operator_name = db.Column(db.String(64))
+    reason = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    customer = db.relationship("Customer", back_populates="stage_history")
+    operator = db.relationship("User")
+
+
+class CustomerRecycleCandidate(db.Model):
+    """无成交客户回收候选：定时生成，人工复核释放、延期或改派。"""
+    __tablename__ = "customer_recycle_candidates"
+    __table_args__ = (
+        db.Index(
+            "ix_customer_recycle_candidates_customer_review_due",
+            "customer_id", "review_result", "due_at",
+        ),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False, index=True
+    )
+    trigger_type = db.Column(db.String(32), nullable=False)
+    due_at = db.Column(db.DateTime)
+    review_result = db.Column(
+        db.String(16), nullable=False, default="pending", index=True
+    )
+    reviewer_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    reviewer_name = db.Column(db.String(64))
+    reviewed_at = db.Column(db.DateTime)
+    new_deadline = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    customer = db.relationship("Customer", back_populates="recycle_candidates")
+    reviewer = db.relationship("User")
 
 
 # ---------------------------------------------------------------- 合同
@@ -736,12 +988,53 @@ class CustomerTransfer(db.Model):
     to_user_name = db.Column(db.String(64))
     operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     operator_name = db.Column(db.String(64))
+    from_dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    to_dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
     action = db.Column(db.String(16), nullable=False)   # transfer / release / claim / lock / unlock
     reason = db.Column(db.Text)
+    note = db.Column(db.Text)
     source = db.Column(db.String(16), default="manual")  # manual / agent / import
     created_at = db.Column(db.DateTime, default=datetime.now, index=True)
 
     customer = db.relationship("Customer")
+    from_dept = db.relationship("Dept", foreign_keys=[from_dept_id])
+    to_dept = db.relationship("Dept", foreign_keys=[to_dept_id])
+
+
+class CustomerRelation(db.Model):
+    """客户关联：有序客户对只存一条，双向查询同一记录。"""
+    __tablename__ = "customer_relations"
+    __table_args__ = (
+        db.CheckConstraint(
+            "customer_a_id < customer_b_id", name="ck_customer_relations_order"
+        ),
+        db.Index(
+            "ux_customer_relations_active_pair",
+            "customer_a_id", "customer_b_id",
+            unique=True,
+            postgresql_where=db.text("status = 'active'"),
+        ),
+        db.Index("ix_customer_relations_a_status", "customer_a_id", "status"),
+        db.Index("ix_customer_relations_b_status", "customer_b_id", "status"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_a_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False
+    )
+    customer_b_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False
+    )
+    relation_desc = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="active", index=True)
+    created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    removed_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    removed_at = db.Column(db.DateTime)
+
+    customer_a = db.relationship("Customer", foreign_keys=[customer_a_id])
+    customer_b = db.relationship("Customer", foreign_keys=[customer_b_id])
+    creator = db.relationship("User", foreign_keys=[created_by])
+    remover = db.relationship("User", foreign_keys=[removed_by])
 
 
 class CustomerClaim(db.Model):

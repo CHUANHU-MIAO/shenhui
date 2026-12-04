@@ -49,21 +49,19 @@ def register_commands(app):
                 raise click.exceptions.Exit(1)
 
     @app.cli.command("dump-schema")
-    @click.option("--dialect", default=None, help="sqlite / postgresql；缺省用当前连接")
-    def dump_schema_command(dialect):
-        """导出建表脚本到 sql/schema.<dialect>.sql（可离线生成 PG 版本）。"""
+    def dump_schema_command():
+        """导出 PostgreSQL 建表脚本。"""
         from cli.db_init import export_schema_sql
-        click.echo(f"已导出 {export_schema_sql(dialect)}")
+        click.echo(f"已导出 {export_schema_sql('postgresql')}")
 
     @app.cli.command("db-info")
     def db_info_command():
         """打印当前数据库后端与连通性，部署排错用。"""
-        from config import Config, is_postgres
+        from config import Config
         from extensions import db
 
         uri = Config.SQLALCHEMY_DATABASE_URI
-        backend = "PostgreSQL" if is_postgres(uri) else "SQLite"
-        click.echo(f"后端：{backend}")
+        click.echo("后端：PostgreSQL")
         click.echo(f"连接串：{uri.split('@')[-1] if '@' in uri else uri}")
         try:
             with db.engine.connect() as conn:

@@ -1,6 +1,6 @@
 """CRM 客户资产流转专项测试：四级可见性、查重、公共池脱敏、移交、认领、进展预警、智能体工具隔离。
 
-使用独立 PG 库 runtime_crm_test（切 PG 后每个测试文件一个库，等价过去的 SQLite 文件隔离）。
+使用独立 PostgreSQL 库 runtime_crm_test，每个测试文件一个库。
 """
 import os
 import sys

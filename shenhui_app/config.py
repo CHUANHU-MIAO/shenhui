@@ -9,7 +9,6 @@ INSTANCE_DIR = DATA_DIR / "instance"
 UPLOAD_DIR = DATA_DIR / "uploads"
 RECYCLE_DIR = DATA_DIR / "recycle"
 BACKUP_DIR = DATA_DIR / "backup"
-DB_PATH = INSTANCE_DIR / "system.db"
 
 # 角色只有四个：身份决定「能看谁的数据」，模块权限仍由部门矩阵决定。
 SUPER_ADMIN = "超级管理员"
@@ -230,12 +229,11 @@ def ensure_dirs():
 
 
 # ---------------------------------------------------------------- 数据库连接
-# 全环境统一 PostgreSQL（2026-12-03 起本地也不再用 SQLite）：
+# 全环境统一 PostgreSQL：
 #   显式配置：SHENHUI_DATABASE_URL=postgresql://用户:密码@127.0.0.1:5432/shenhui
 #   未配置时：默认连本机 127.0.0.1:5432 的 shenhui 库（免安装 zip 版同机部署）。
 # 单元测试靠 SHENHUI_DATA_DIR 目录名派生独立的 *_test 库，避免污染开发库。
-# 不再提供 SQLite 回落：本系统的金额/Numeric、ILIKE、视图、并发都以 PG 为准，
-# 两套方言长期维护成本高于收益，本地也已随项目附带 PG 实例。
+# 数据库方言、金额类型、ILIKE、视图与并发均以 PostgreSQL 为准。
 POSTGRES_PREFIXES = ("postgres://", "postgresql://", "postgresql+psycopg://",
                      "postgresql+psycopg2://")
 DEFAULT_PG_HOST = "127.0.0.1"
@@ -258,15 +256,10 @@ def normalize_database_url(url):
     return url
 
 
-def sqlite_uri():
-    """仅供历史引用兼容；正常启动路径不再使用。"""
-    return "sqlite:///" + str(DB_PATH).replace("\\", "/")
-
-
 def _test_database_name():
     """测试库隔离：DATA_DIR 目录名以 runtime_ 开头时，库名 = 该目录名。
 
-    这样每个测试文件用独立 PG 库，等价于过去"每个测试一个 SQLite 文件"的隔离。
+    这样每个测试文件使用独立 PostgreSQL 库。
     默认 D:\\shenhui 等非测试目录仍连正式库名 shenhui。
     """
     name = DATA_DIR.name
@@ -290,11 +283,6 @@ def is_postgres(uri=None):
     return (uri or database_uri()).startswith("postgresql")
 
 
-def app_env():
-    """运行环境标记：prod 时强制要求 PostgreSQL。"""
-    return (os.environ.get("SHENHUI_ENV") or "dev").strip().lower()
-
-
 class Config:
     SECRET_KEY = os.environ.get("SHENHUI_SECRET_KEY", "shenhui-internal-platform-2026")
     SQLALCHEMY_DATABASE_URI = database_uri()
@@ -314,13 +302,12 @@ class Config:
     SEND_FILE_MAX_AGE_DEFAULT = 7 * 24 * 3600
 
 
-if is_postgres(Config.SQLALCHEMY_DATABASE_URI):
-    # PostgreSQL 连接池：预检断线、限制连接数，避免 waitress 8 线程打满数据库
-    Config.SQLALCHEMY_ENGINE_OPTIONS = {
-        "pool_pre_ping": True,
-        "pool_size": 10,
-        "max_overflow": 20,
-        "pool_recycle": 1800,
-    }
+# PostgreSQL 连接池：预检断线、限制连接数，避免 waitress 8 线程打满数据库
+Config.SQLALCHEMY_ENGINE_OPTIONS = {
+    "pool_pre_ping": True,
+    "pool_size": 10,
+    "max_overflow": 20,
+    "pool_recycle": 1800,
+}
 
 

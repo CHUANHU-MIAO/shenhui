@@ -1,4 +1,4 @@
-"""数据库后端切换（PostgreSQL 为主、SQLite 兜底）的单元测试。
+"""PostgreSQL 数据库约束与方言行为单元测试。
 
 不需要真实数据库：只校验连接串归一、生产模式守卫、以及 PG 方言下的建表 DDL。
 """
@@ -30,7 +30,7 @@ class TestDatabaseUrl(unittest.TestCase):
         url = "postgresql+psycopg://u:p@127.0.0.1:5432/shenhui"
         self.assertEqual(normalize_database_url(url), url)
 
-    def test_empty_falls_back_to_sqlite(self):
+    def test_empty_returns_empty(self):
         self.assertEqual(normalize_database_url(""), "")
         self.assertEqual(normalize_database_url(None), "")
 
@@ -43,7 +43,7 @@ class TestDatabaseUrl(unittest.TestCase):
             self.assertTrue(config.database_uri().startswith("postgresql+psycopg://"))
             self.assertTrue(config.is_postgres(config.database_uri()))
             del os.environ["SHENHUI_DATABASE_URL"]
-            # 2026-12-03 起本地也统一 PostgreSQL，不再回落 SQLite。
+            # 未显式配置时也必须使用本机 PostgreSQL。
             self.assertTrue(config.database_uri().startswith("postgresql+psycopg://"))
             self.assertTrue(config.is_postgres(config.database_uri()))
         finally:
@@ -54,7 +54,7 @@ class TestDatabaseUrl(unittest.TestCase):
 
 
 class TestPostgresDdl(unittest.TestCase):
-    """PG 方言下的建表语句：id 自增、金额精确十进制、无 SQLite 专有类型。"""
+    """PG 方言下的建表语句：id 自增、金额精确十进制、无旧式数据库专有类型。"""
 
     @classmethod
     def setUpClass(cls):
@@ -75,7 +75,7 @@ class TestPostgresDdl(unittest.TestCase):
         self.assertIn("amount NUMERIC(14, 2)", self.payment_ddl)
         self.assertNotIn("FLOAT", self.contract_ddl.upper())
 
-    def test_no_sqlite_types(self):
+    def test_no_legacy_sql_types(self):
         for token in ("DATETIME", "AUTOINCREMENT", "BLOB"):
             self.assertNotIn(token, self.contract_ddl.upper())
 
@@ -141,26 +141,18 @@ class TestPostgresStatements(unittest.TestCase):
         self.assertIn("NOT IN", sql.upper())
 
 
-class TestProdGuard(unittest.TestCase):
-    """生产模式缺 PG 连接串时必须启动失败，避免静默落到本地文件库。"""
+class TestDatabaseGuard(unittest.TestCase):
+    """所有环境只允许 PostgreSQL，非 PG 连接串必须启动失败。"""
 
-    def test_prod_without_postgres_raises(self):
+    def test_non_postgres_raises(self):
         from app import create_app
         from config import Config
 
-        class SqliteConfig(Config):
-            SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
+        class NonPgConfig(Config):
+            SQLALCHEMY_DATABASE_URI = "mysql+pymysql://u:p@127.0.0.1/shenhui"
 
-        old = os.environ.get("SHENHUI_ENV")
-        os.environ["SHENHUI_ENV"] = "prod"
-        try:
-            with self.assertRaises(RuntimeError):
-                create_app(SqliteConfig)
-        finally:
-            if old is None:
-                os.environ.pop("SHENHUI_ENV", None)
-            else:
-                os.environ["SHENHUI_ENV"] = old
+        with self.assertRaises(RuntimeError):
+            create_app(NonPgConfig)
 
 
 if __name__ == "__main__":

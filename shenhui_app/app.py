@@ -19,7 +19,7 @@ import sys
 import click
 from flask import Flask, render_template
 
-from config import Config, app_env, ensure_dirs, is_postgres, database_uri
+from config import Config, ensure_dirs, is_postgres, database_uri
 from extensions import db, login_manager, csrf
 from models import User
 
@@ -34,11 +34,10 @@ def create_app(config_class=Config):
     raw = os.environ.get("SHENHUI_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
     if not raw.strip() and config_class is Config:
         Config.SQLALCHEMY_DATABASE_URI = database_uri()
-    # 生产模式必须接 PostgreSQL：防止部署时漏配 SHENHUI_DATABASE_URL，
-    # 结果把正式数据写进本地 SQLite 文件（备份/并发/迁移全都对不上）。
-    if app_env() == "prod" and not is_postgres(config_class.SQLALCHEMY_DATABASE_URI):
+    # 所有环境只允许 PostgreSQL，避免非目标方言悄悄进入运行路径。
+    if not is_postgres(config_class.SQLALCHEMY_DATABASE_URI):
         raise RuntimeError(
-            "生产模式（SHENHUI_ENV=prod）必须配置 PostgreSQL 连接串：\n"
+            "本系统仅支持 PostgreSQL，请配置 PostgreSQL 连接串：\n"
             "  SHENHUI_DATABASE_URL=postgresql://用户:密码@127.0.0.1:5432/shenhui"
         )
     app = Flask(__name__)

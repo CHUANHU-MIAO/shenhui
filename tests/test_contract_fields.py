@@ -89,7 +89,7 @@ class ContractCustomFieldTest(unittest.TestCase):
                     synchronize_session=False)
             Contract.query.filter(Contract.id.in_(contract_ids)).delete(
                 synchronize_session=False)
-        # PG 强制外键：删客户前先断开可能的合同引用（SQLite 单测时不强制，切 PG 后暴露）。
+        # PostgreSQL 强制外键：删客户前先断开可能的合同引用。
         stale_customer_ids = [c.id for c in Customer.query.filter(
             Customer.name.like("合同字段测试%")).all()]
         if stale_customer_ids:
