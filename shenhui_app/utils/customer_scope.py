@@ -1,176 +1,253 @@
-"""CRM 客户可见范围：四级分层 + 公共池脱敏。
+"""CRM 客户数据范围：基于 PermissionContext 统一过滤。
 
-四级权限（业务身份在 User 上，与模块角色解耦）：
-- 超级管理员：全部客户（含公共池、总经理锁定）
-- 总经理：全部销售部门客户
-- 部门经理：本部门客户
-- 普通员工：仅自己绑定的私有客户 + 公共池脱敏字段
+规则（V1.3）：
+- 超管：不参与业务操作（业务接口提前拦截）。
+- 总经理：全部销售部门客户。
+- 部门经理：本部门客户。
+- 员工：自己主负责 或 自己协办。
+- 公共池：销售条线可见，但详情脱敏。
+- 锁定客户：仅总经理/超管可见。
 
-所有客户相关接口（列表/详情/编辑/导出/移交/进展）统一走这里，
-杜绝「列表看不到、改 URL 能打开」。
+PermissionGrant 可作为角色之外的补充授权：
+- customer.view.dept  / customer.view.all
+- customer.edit.dept  / customer.edit.all
+- customer.transfer / customer.transfer.cross_dept
+- customer.release / customer.lock / customer.approve_claim
 """
+from __future__ import annotations
+
 from flask import abort
-from flask_login import current_user
+from sqlalchemy import or_
 
-from config import (
-    DEPT_MANAGER, GENERAL_MANAGER, SUPER_ADMIN, crm_enabled, crm_sales_dept_ids,
-)
+from domain.context import GM, MANAGER, STAFF, SUPER, PermissionCode, PermissionContext, role_of
 from extensions import db
-from models import Customer, User
+from models import Customer, CustomerCoOwner, User
+from utils.context_factory import build_permission_context
 
 
-def crm_mode():
-    """CRM 分级模式是否生效。关闭时所有入口沿用旧口径，保护存量部署。"""
-    return crm_enabled()
+# 公共池返回字段白名单
+PUBLIC_FIELDS = (
+    "id", "customer_no", "name", "std_name", "region", "region_code", "stage", "pool_status"
+)
 
 
-def role_of(user):
-    """返回 CRM 业务身份：super / gm / manager / staff。身份来自服务端会话。
-
-    优先看角色名（四个角色里三个决定身份）；旧库里没同步角色的账号，
-    回落到 is_general_manager / is_dept_manager 布尔列。
-    """
-    if not getattr(user, "is_authenticated", False):
-        return "anon"
-    role = getattr(getattr(user, "role", None), "name", None)
-    if role == SUPER_ADMIN:
-        return "super"
-    if role == GENERAL_MANAGER or getattr(user, "is_general_manager", False):
-        return "gm"
-    if role == DEPT_MANAGER or getattr(user, "is_dept_manager", False):
-        return "manager"
-    return "staff"
-
-
-def in_sales_scope(user):
-    """用户是否在 CRM 销售条线范围内。
-
-    超管与总经理恒真（总经理看全部销售部门，不因本人挂在综合部而被挡住）；
-    其余按部门白名单判定。白名单为空表示不限制（未配置部门时的过渡期）。
-    """
-    role = role_of(user)
-    if role in ("super", "gm"):
-        return True
-    if not crm_mode():
-        return True
-    allowed = crm_sales_dept_ids()
-    if not allowed:
-        return True
-    return bool(getattr(user, "dept_id", None) and user.dept_id in allowed)
-
-
-def visible_customer_query(user=None, *, include_public=True):
-    """返回当前用户可见客户的查询对象（只含私有客户；公共池另走 public_query）。
-
-    超管/总经理看全部；经理看本部门；员工只看 owner_id = 自己。
-    """
-    user = user or current_user
-    from sqlalchemy import or_
-
-    # 开关关闭：完全沿用旧的部门∪本人范围，且不过滤 pool（存量客户 pool 默认 private，
-    # 但若历史数据被改过也不该在过渡期突然消失）。
-    if not crm_mode():
-        from utils.scope import apply_scope
-        return apply_scope(Customer.query, Customer)
-
-    query = Customer.query.filter(Customer.pool == "private")
-    role = role_of(user)
-
-    if role in ("super", "gm"):
-        pass  # 不加部门/ owner 条件
-    elif role == "manager":
-        query = query.filter(Customer.dept_id == user.dept_id)
-    else:  # staff / anon
-        uid = getattr(user, "id", None)
-        query = query.filter(Customer.owner_id == uid if uid else False)
-
-    # 销售部门白名单：非销售部门的用户（除超管）在客户模块内什么都看不到
-    allowed = crm_sales_dept_ids()
-    if allowed and role != "super":
-        query = query.filter(
-            or_(Customer.dept_id.in_(allowed), Customer.owner_id == getattr(user, "id", -1))
+def _active_coowner_subquery(user_id: int):
+    """当前用户作为有效协办人的客户 ID 子查询。"""
+    return (
+        db.session.query(CustomerCoOwner.customer_id)
+        .filter(
+            CustomerCoOwner.user_id == user_id,
+            CustomerCoOwner.status == "active",
         )
-    return query
+    )
 
 
-def customer_visible_or_404(cid, user=None):
-    """取单条客户并校验可见性；越权 403，不存在 404。"""
-    user = user or current_user
+def _is_active_coowner(customer_id: int, user_id: int) -> bool:
+    return (
+        db.session.query(CustomerCoOwner)
+        .filter(
+            CustomerCoOwner.customer_id == customer_id,
+            CustomerCoOwner.user_id == user_id,
+            CustomerCoOwner.status == "active",
+        )
+        .first()
+        is not None
+    )
+
+
+def customer_query(ctx: PermissionContext, *, include_public: bool = False, include_locked: bool = False):
+    """返回当前用户可见客户的 SQLAlchemy 查询对象。"""
+    query = Customer.query.filter(Customer.is_deleted.is_(False))
+
+    # 1. 池状态过滤
+    allowed_pools = ["private"]
+    if include_public and ctx.in_sales_scope():
+        allowed_pools.append("public")
+    if include_locked and ctx.role in (SUPER, GM):
+        allowed_pools.append("locked")
+    query = query.filter(Customer.pool_status.in_(allowed_pools))
+
+    # 2. 数据范围
+    if ctx.role == SUPER:
+        return query
+    if ctx.role == GM:
+        return query
+
+    # 动态授权：可查看全部
+    if ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
+        return query
+    # 动态授权 / 角色：可查看本部门
+    if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_DEPT):
+        if ctx.dept_id is None:
+            return query.filter(False)
+        return query.filter(Customer.dept_id == ctx.dept_id)
+
+    if ctx.role == STAFF:
+        return query.filter(
+            or_(
+                Customer.owner_id == ctx.user_id,
+                Customer.id.in_(_active_coowner_subquery(ctx.user_id))
+            )
+        )
+    # anon / 未匹配
+    return query.filter(False)
+
+
+def customer_visible(customer: Customer, ctx: PermissionContext) -> bool:
+    """单条客户可见性判断。"""
+    if customer.is_deleted:
+        return False
+    if not ctx.in_sales_scope() and ctx.role != SUPER:
+        return False
+
+    if ctx.role == SUPER:
+        return True
+    if ctx.role == GM:
+        return True
+    if ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
+        return True
+
+    # 锁定
+    if customer.pool_status == "locked":
+        return ctx.role in (SUPER, GM)
+    # 公共池
+    if customer.pool_status == "public":
+        return ctx.in_sales_scope()
+
+    # private
+    if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_DEPT):
+        return customer.dept_id == ctx.dept_id
+    if ctx.role == STAFF:
+        if customer.owner_id == ctx.user_id:
+            return True
+        return _is_active_coowner(customer.id, ctx.user_id)
+    return False
+
+
+def customer_get_or_403(cid: int, ctx: PermissionContext) -> Customer:
+    """取单条并校验可见性；不存在 404，越权 403。"""
     customer = db.session.get(Customer, cid)
-    if customer is None:
+    if customer is None or customer.is_deleted:
         abort(404)
-    if customer.pool == "public":
-        # 公共池客户用脱敏详情，不进入私有详情校验
-        if not in_sales_scope(user):
-            abort(403)
-        return customer
-    if not in_scope(customer, user):
+    if not customer_visible(customer, ctx):
         abort(403)
     return customer
 
 
-def in_scope(customer, user=None):
-    """判断单条私有客户是否对当前用户可见（含角色与部门白名单）。"""
-    user = user or current_user
-    role = role_of(user)
-    if role == "super":
+# ---------------------------------------------------------------------------
+# 业务动作权限
+# ---------------------------------------------------------------------------
+
+def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
+    """编辑客户主数据权限：主负责、本部门经理、总经理。
+    协办人禁止编辑主数据。系统管理员不参与业务操作。
+    """
+    if not customer_visible(customer, ctx):
+        return False
+    if ctx.role == SUPER:
+        return False  # 管理员不参与业务操作
+    if ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_EDIT_ALL):
         return True
-    if not crm_mode():
-        # 过渡期沿用旧口径：本部门即可见（apply_scope 的语义）
-        return (getattr(customer, "dept_id", None) == getattr(user, "dept_id", None)
-                or getattr(customer, "owner_id", None) == getattr(user, "id", None))
-    if not in_sales_scope(user):
+    if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_EDIT_DEPT):
+        return customer.dept_id == ctx.dept_id
+    if ctx.role == STAFF:
+        # 仅主负责可编辑；协办人不可编辑主数据
+        return customer.owner_id == ctx.user_id
+    return False
+
+
+def can_write_followup(customer: Customer, ctx: PermissionContext) -> bool:
+    """写跟进权限：主负责、协办人、部门经理、总经理。
+    系统管理员不参与业务操作。
+    """
+    if ctx.role == SUPER:
         return False
-    if role == "gm":
+    if can_edit_customer(customer, ctx):
         return True
-    if role == "manager":
-        return customer.dept_id == user.dept_id
-    return customer.owner_id == getattr(user, "id", None)
-
-
-def can_transfer(user, customer, target=None, *, cross_dept=False):
-    """移交权限：员工无；经理仅本部门内；总经理/超管可跨部门。"""
-    role = role_of(user)
-    if role in ("gm", "super"):
+    if ctx.has_grant(PermissionCode.CUSTOMER_FOLLOWUP):
+        return customer_visible(customer, ctx)
+    if ctx.role == STAFF and _is_active_coowner(customer.id, ctx.user_id):
         return True
-    if role != "manager":
-        return False
-    if not in_sales_scope(user):
-        return False
-    if customer.dept_id != user.dept_id:
-        return False
-    if target is not None and getattr(target, "dept_id", None) != user.dept_id:
-        return False
-    return not cross_dept
+    return False
 
 
-def can_release_or_lock(user):
-    """释放到公共池 / 锁定公共客户：仅总经理与超管。"""
-    return role_of(user) in ("gm", "super")
+def can_transfer(customer: Customer, ctx: PermissionContext, target: User | None = None, *, cross_dept: bool = False) -> bool:
+    """移交、释放、锁定等流转操作权限。系统管理员不参与业务操作。"""
+    if ctx.role == SUPER:
+        return False
+    if not customer_visible(customer, ctx):
+        return False
 
-
-def can_approve_claim(user, claimant):
-    """认领审批：认领人的上级部门经理、总经理、超管可批。"""
-    role = role_of(user)
-    if role in ("gm", "super"):
+    # 总经理 / 跨部门授权
+    if ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_TRANSFER_CROSS_DEPT):
         return True
-    return (
-        role == "manager"
-        and getattr(user, "dept_id", None)
-        and getattr(claimant, "dept_id", None) == user.dept_id
-    )
+
+    # 部门经理或 transfer 授权：本部门内
+    if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_TRANSFER):
+        if cross_dept:
+            return False
+        if customer.dept_id != ctx.dept_id:
+            return False
+        if target is not None and target.dept_id != ctx.dept_id:
+            return False
+        return True
+
+    return False
 
 
-# ------------------------------------------------------------------ 公共客户池
+def can_release_or_lock(ctx_or_user: PermissionContext | User) -> bool:
+    """释放到公共池 / 锁定公共客户 / 解锁。系统管理员不参与业务操作。
 
-PUBLIC_FIELDS = ("id", "customer_no", "name", "region")  # 服务端白名单：仅名称+地区(+编号用于认领)
+    兼容旧接口：参数可以是 PermissionContext，也可以是 User。
+    """
+    ctx = ctx_or_user if isinstance(ctx_or_user, PermissionContext) else build_permission_context(ctx_or_user)
+    if ctx.role == SUPER:
+        return False
+    return ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_LOCK) or ctx.has_grant(PermissionCode.CUSTOMER_RELEASE)
 
 
-def public_query(q="", region=""):
-    """公共池查询：排除总经理锁定，只返回未绑定客户。"""
+def can_approve_claim(ctx_or_user: PermissionContext | User, claimant: User | None = None) -> bool:
+    """认领审批：上级部门经理、总经理。系统管理员不参与业务操作。
+
+    兼容旧接口：第一个参数可以是 PermissionContext，也可以是 User。
+    """
+    ctx = ctx_or_user if isinstance(ctx_or_user, PermissionContext) else build_permission_context(ctx_or_user)
+    if ctx.role == SUPER:
+        return False
+    if ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_APPROVE_CLAIM):
+        return True
+    if ctx.role == MANAGER and claimant is not None:
+        return claimant.dept_id == ctx.dept_id
+    return False
+
+
+def can_delete_customer(ctx: PermissionContext) -> bool:
+    """客户删除仅限管理员，但系统管理员不参与业务操作，
+    因此业务蓝图中实际上由总经理承担删除权限（或 future 授权）。
+    """
+    if ctx.role == SUPER:
+        return False
+    return ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_DELETE)
+
+
+# ---------------------------------------------------------------------------
+# 公共池序列化
+# ---------------------------------------------------------------------------
+
+def public_masked(customer: Customer) -> dict:
+    """公共池脱敏：仅返回白名单字段，杜绝前端 F12 绕过。"""
+    return {key: getattr(customer, key, None) for key in PUBLIC_FIELDS}
+
+
+# ---------------------------------------------------------------------------
+# 旧接口兼容包装（后续逐步迁移到 PermissionContext）
+# ---------------------------------------------------------------------------
+
+def public_query(q: str = "", region: str = ""):
+    """兼容旧接口：返回公共池查询对象（仅名称/地区筛选，排除锁定）。"""
     query = Customer.query.filter(
-        Customer.pool == "public",
-        Customer.claim_status != "总经理锁定",
+        Customer.is_deleted.is_(False),
+        Customer.pool_status == "public",
     )
     if q:
         query = query.filter(Customer.name.ilike(f"%{q}%"))
@@ -178,7 +255,31 @@ def public_query(q="", region=""):
         query = query.filter(Customer.region == region)
     return query
 
+def crm_mode() -> bool:
+    """兼容旧接口：返回 CRM 分级模式是否开启。"""
+    from config import crm_enabled
+    return crm_enabled()
 
-def public_masked(customer):
-    """公共池脱敏序列化：字段白名单，杜绝前端 F12 绕过。"""
-    return {key: getattr(customer, key, None) for key in PUBLIC_FIELDS}
+
+def in_sales_scope(user: User | None) -> bool:
+    """兼容旧接口：判定用户是否在 CRM 销售条线范围内。"""
+    ctx = build_permission_context(user)
+    return ctx.in_sales_scope()
+
+
+def visible_customer_query(user: User | None = None, *, include_public: bool = True, include_locked: bool = False):
+    """兼容旧接口：返回当前用户可见客户的查询对象。"""
+    ctx = build_permission_context(user)
+    return customer_query(ctx, include_public=include_public, include_locked=include_locked)
+
+
+def in_scope(customer: Customer, user: User | None = None) -> bool:
+    """兼容旧接口：单条客户可见性判断。"""
+    ctx = build_permission_context(user)
+    return customer_visible(customer, ctx)
+
+
+def customer_visible_or_404(cid: int, user: User | None = None) -> Customer:
+    """兼容旧接口：取单条并校验可见性；不存在 404，越权 403。"""
+    ctx = build_permission_context(user)
+    return customer_get_or_403(cid, ctx)
