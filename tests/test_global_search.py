@@ -8,7 +8,6 @@
 5. 数据范围：别的部门的客户/合同不出现（与列表页同一套过滤）
 6. LIKE 通配符（% _）被转义，不会把整表拽出来
 """
-import os
 import sys
 import unittest
 from datetime import date
@@ -16,7 +15,10 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_search_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_search_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
@@ -187,3 +189,7 @@ class GlobalSearchTest(unittest.TestCase):
         for keyword in ("%", "_", "%%"):
             self.assertEqual(self._search(keyword), [],
                              f"{keyword} 应被转义为普通字符，不能整表匹配")
+
+
+if __name__ == "__main__":
+    unittest.main()

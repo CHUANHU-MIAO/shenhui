@@ -9,7 +9,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_crm_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_crm_test")
 # CRM 测试全程开启分级模式，并锁定为独立库，不受外部环境变量干扰。
 os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
@@ -21,6 +24,7 @@ from models import (Customer, CustomerClaim, CustomerTransfer, Dept, Permission,
 from config import SUPER_ADMIN  # noqa: E402
 from utils import customer_duplicate as dup  # noqa: E402
 from utils import customer_scope as scope  # noqa: E402
+from utils.context_factory import build_permission_context  # noqa: E402
 from services import customer_transfer_service as flow  # noqa: E402
 from services import customer_health_service as health  # noqa: E402
 
@@ -49,16 +53,18 @@ class CrmBase(unittest.TestCase):
         set_setting("crm_sales_depts", "")
         set_setting("crm_stale_days", "180")
         db.session.commit()
-        role = Role.query.filter_by(name="CRM测试角色").first()
-        if not role:
-            role = Role(name="CRM测试角色")
-            db.session.add(role)
-            db.session.commit()
-        super_role = Role.query.filter_by(name=SUPER_ADMIN).first()
-        if not super_role:
-            super_role = Role(name=SUPER_ADMIN)
-            db.session.add(super_role)
-            db.session.commit()
+        def ensure_role(name):
+            row = Role.query.filter_by(name=name).first()
+            if not row:
+                row = Role(name=name)
+                db.session.add(row)
+                db.session.commit()
+            return row
+
+        role = ensure_role("CRM测试角色")
+        manager_role = ensure_role("部门经理")
+        gm_role = ensure_role("总经理")
+        super_role = ensure_role(SUPER_ADMIN)
 
         def dept(name):
             d = Dept.query.filter_by(name=name).first()
@@ -82,13 +88,17 @@ class CrmBase(unittest.TestCase):
 
         def user(username, name, d, mgr=False, gm=False, is_super=False):
             u = User.query.filter_by(username=username).first()
+            # role_of() 只看 role.name，不再看 is_dept_manager/is_general_manager
+            # 布尔列；夹具必须给 manager/gm 真实角色，否则会被当成普通员工。
+            role_id = super_role.id if is_super else (
+                gm_role.id if gm else (manager_role.id if mgr else role.id))
             if not u:
                 u = User(username=username, real_name=name, dept_id=d.id,
-                         role_id=super_role.id if is_super else role.id,
+                         role_id=role_id,
                          password_hash="x", status="启用", must_change_password=False)
                 db.session.add(u)
             u.dept_id = d.id
-            u.role_id = super_role.id if is_super else role.id
+            u.role_id = role_id
             u.is_dept_manager = mgr
             u.is_general_manager = gm
             u.status = "启用"
@@ -164,9 +174,12 @@ class TestVisibility(CrmBase):
         with self.app.app_context():
             u = self.users()
             c = self.customer("CRM-V003", "甲客户", u["staff_a"].id)
-            self.assertFalse(scope.can_transfer(u["staff_a"], c, u["staff_b"]))
-            self.assertTrue(scope.can_transfer(u["manager"], c, u["staff_b"]))
-            self.assertTrue(scope.can_transfer(u["gm"], c, None))
+            self.assertFalse(scope.can_transfer(
+                c, build_permission_context(u["staff_a"]), u["staff_b"]))
+            self.assertTrue(scope.can_transfer(
+                c, build_permission_context(u["manager"]), u["staff_b"]))
+            self.assertTrue(scope.can_transfer(
+                c, build_permission_context(u["gm"]), None))
 
 
 class TestDuplicate(CrmBase):
@@ -243,7 +256,9 @@ class TestTransfer(CrmBase):
         with self.app.app_context():
             u = self.users()
             c = self.customer("CRM-T001", "移交客户", u["staff_a"])
-            flow.transfer(c, u["staff_b"], actor=u["manager"])
+            # R3-6：移交必须选择原因（字典编码）并填写备注
+            flow.transfer(c, u["staff_b"], actor=u["manager"],
+                          reason="DEPT_ADJUST", note="部门内调整")
             self.assertEqual(c.owner_id, u["staff_b"].id)
             self.assertFalse(scope.in_scope(c, u["staff_a"]))
             self.assertTrue(scope.in_scope(c, u["staff_b"]))
@@ -253,10 +268,15 @@ class TestTransfer(CrmBase):
             u = self.users()
             self.customer("CRM-T002", "离职客户1", u["staff_a"])
             self.customer("CRM-T003", "离职客户2", u["staff_a"])
-            n = flow.batch_release(u["staff_a"], actor=u["manager"])
+            # R2-8 / 清单 #10：批量释放的原因必填且必须是表 5-4 字典编码
+            n = flow.batch_release(u["staff_a"], actor=u["manager"],
+                                   reason="CAPACITY", note="离职批量释放")
             self.assertEqual(n, 2)
             self.assertEqual(Customer.query.filter_by(owner_id=u["staff_a"].id,
                                                       pool="private").count(), 0)
+            for no in ("CRM-T002", "CRM-T003"):
+                self.assertEqual(Customer.query.filter_by(
+                    customer_no=no).one().release_reason, "CAPACITY")
 
 
 class TestHealth(CrmBase):
@@ -406,9 +426,32 @@ class TestCrmHttp(CrmBase):
         with self.app.app_context():
             self.assertEqual(db.session.get(Customer, cid).owner_id, self.ids["staff_a"])
         client.post(f"/crm/customers/{cid}/transfer",
-                    data={"to_user_id": self.ids["staff_b"], "confirm": "1"})
+                    data={"to_user_id": self.ids["staff_b"], "confirm": "1",
+                          "reason": "DEPT_ADJUST", "note": "部门内调整"})
         with self.app.app_context():
             self.assertEqual(db.session.get(Customer, cid).owner_id, self.ids["staff_b"])
+
+    def test_transfer_without_reason_is_rejected(self):
+        """W4a 新增负例：R3-6 不带原因/备注发起移交 → 拒绝、归属不变、无流水。"""
+        with self.app.app_context():
+            u = self.users()
+            c = self.customer("CRM-H006", "甲的客户", u["staff_a"])
+            cid = c.id
+        client = self._login("manager")
+        client.post(f"/crm/customers/{cid}/transfer",
+                    data={"to_user_id": self.ids["staff_b"], "confirm": "1"})
+        with self.app.app_context():
+            c = db.session.get(Customer, cid)
+            self.assertEqual(c.owner_id, self.ids["staff_a"])
+            self.assertEqual(CustomerTransfer.query.filter_by(
+                customer_id=cid, action="transfer").count(), 0)
+            # 非法编码同样拒绝
+            client.post(f"/crm/customers/{cid}/transfer",
+                        data={"to_user_id": self.ids["staff_b"], "confirm": "1",
+                              "reason": "随便写的文本", "note": "备注"})
+            self.assertEqual(db.session.get(Customer, cid).owner_id, self.ids["staff_a"])
+            self.assertEqual(CustomerTransfer.query.filter_by(
+                customer_id=cid, action="transfer").count(), 0)
 
 
 if __name__ == "__main__":

@@ -9,14 +9,16 @@
 6. 跟进软删除：状态置 deleted，记录仍在库里
 7. 地区字典：region 分类存在，表单渲染出全局 datalist
 """
-import os
 import sys
 import unittest
 from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_party_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_party_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

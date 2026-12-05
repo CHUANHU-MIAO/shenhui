@@ -6,7 +6,6 @@
 3. 登记收款后余额实时变化
 4. 三个页面可正常渲染（不改既有模块核心代码）
 """
-import os
 import shutil
 import sys
 import unittest
@@ -14,8 +13,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "runtime_m1_test"
-os.environ["SHENHUI_DATA_DIR"] = str(DATA)
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_m1_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

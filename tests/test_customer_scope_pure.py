@@ -57,6 +57,16 @@ class PermissionContextPureTest(unittest.TestCase):
         )
         self.assertTrue(ctx3.in_sales_scope())
 
+        # 匿名上下文 fail-closed：白名单为空也不能放行。
+        self.assertFalse(PermissionContext().in_sales_scope())
+
+        # 已登录用户仍沿用「白名单为空 = 不限制」的过渡口径。
+        ctx4 = PermissionContext.build(
+            user_id=1, dept_id=3, role=STAFF,
+            sales_dept_ids=set(), crm_enabled=True
+        )
+        self.assertTrue(ctx4.in_sales_scope())
+
     def test_has_grant(self):
         ctx = PermissionContext.build(
             user_id=1, dept_id=1, role=STAFF,
@@ -82,6 +92,42 @@ class PermissionContextPureTest(unittest.TestCase):
     def test_can_participate_business(self):
         self.assertTrue(PermissionContext.build(user_id=1, dept_id=1, role=STAFF).can_participate_business())
         self.assertFalse(PermissionContext.build(user_id=1, dept_id=1, role=SUPER).can_participate_business())
+
+    def test_can_transfer_new_signature(self):
+        """D3 回归：can_transfer(customer, ctx, ...) 第一个参数必须是客户。"""
+        from types import SimpleNamespace
+
+        from utils import customer_scope as scope
+
+        def make_customer(dept_id):
+            return SimpleNamespace(
+                id=1, is_deleted=False, pool_status="private",
+                dept_id=dept_id, owner_id=2,
+            )
+
+        ctx = PermissionContext.build(
+            user_id=1, dept_id=1, role=MANAGER,
+            sales_dept_ids={1}, crm_enabled=True,
+        )
+        self.assertTrue(scope.can_transfer(make_customer(1), ctx))
+        self.assertFalse(scope.can_transfer(make_customer(2), ctx))
+
+    def test_crm_transfer_call_uses_new_signature(self):
+        """D3 回归：移交蓝图不能把 current_user 当成 customer 传进去。"""
+        import ast
+
+        source = (Path(__file__).resolve().parent.parent
+                  / "shenhui_app" / "blueprints" / "crm.py").read_text(encoding="utf-8")
+        calls = [
+            node for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "can_transfer"
+        ]
+        self.assertTrue(calls, "crm.py 中应存在 can_transfer 调用")
+        for call in calls:
+            self.assertGreaterEqual(len(call.args), 2, "需同时传 customer 与 PermissionContext")
+            self.assertEqual(ast.unparse(call.args[0]), "customer")
 
 
 if __name__ == "__main__":

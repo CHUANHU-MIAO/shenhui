@@ -10,13 +10,15 @@
 7. 钉钉同步：部门改名跟着改、钉钉删掉只置停用不删除、层级用 parent_id 保留
 8. 钉钉同步：全量同步时通讯录里没有的账号置停用（不删账号）
 """
-import os
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_deptperm_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_deptperm_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

@@ -7,14 +7,16 @@
 4. 矩阵渲染：查看关闭的模块，编辑开关呈锁定态（disabled、不勾选）
 5. init-db 清洗：历史脏行被拉回一致口径
 """
-import os
 import re
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_perm_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_perm_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

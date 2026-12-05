@@ -8,7 +8,6 @@
 4. 详情页与表单页的公共骨架（页头、吸底保存栏、分节）确实渲染出来
 5. 权限不足时列表页仍是 403，不会被骨架改动带成 200
 """
-import os
 import sys
 import unittest
 from datetime import date, timedelta
@@ -16,7 +15,10 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_ui_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_ui_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

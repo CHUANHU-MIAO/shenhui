@@ -15,7 +15,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_scope_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+# setup_env 会先清掉外部继承的 SHENHUI_CRM_ENABLED，随后由本文件显式打开。
+setup_env("runtime_scope_test")
 os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
@@ -23,7 +27,8 @@ from app import create_app, init_db  # noqa: E402
 from config import SUPER_ADMIN  # noqa: E402
 from domain.context import GM, MANAGER, STAFF, SUPER, PermissionCode, PermissionContext, role_of  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Customer, CustomerCoOwner, Dept, PermissionGrant, Role, User  # noqa: E402
+from models import (Customer, CustomerCoOwner, Dept, PermissionGrant, Role, User,
+                    set_setting)  # noqa: E402
 from utils import customer_scope as scope  # noqa: E402
 from utils.context_factory import build_permission_context  # noqa: E402
 
@@ -34,9 +39,37 @@ class CustomerScopeTest(unittest.TestCase):
         cls.app = create_app()
         cls.app.config["WTF_CSRF_ENABLED"] = False
         cls.app.config["TESTING"] = True
-        with cls.app.app_context():
+        # 夹具对象跨用例复用，必须让应用上下文（以及 SQLAlchemy session）
+        # 活到 tearDownClass，否则 setUpClass 一退出 ORM 对象就全部脱管。
+        cls._ctx = cls.app.app_context()
+        cls._ctx.push()
+        try:
             init_db()
             cls._seed()
+        except Exception:
+            db.session.remove()
+            cls._ctx.pop()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        db.session.remove()
+        cls._ctx.pop()
+
+    def setUp(self):
+        # 每个用例从干净授权状态开始：否则上一个用例的 view.all 授权会
+        # 泄漏到后续用例，重复插入还会撞 uq_permission_grant_subject。
+        # 只清本夹具涉及的用户授权，不做全表删除。
+        db.session.rollback()
+        uids = [
+            self.u_staff.id, self.u_coowner.id, self.u_manager.id,
+            self.u_gm.id, self.u_super.id, self.u_outsider.id,
+        ]
+        PermissionGrant.query.filter(
+            PermissionGrant.subject_type == "user",
+            PermissionGrant.subject_id.in_(uids),
+        ).delete(synchronize_session=False)
+        db.session.commit()
 
     @classmethod
     def _seed(cls):
@@ -75,6 +108,8 @@ class CustomerScopeTest(unittest.TestCase):
         cls.u_manager = cls._ensure_user("scope_manager", "经理A", cls.dept_sales.id, cls.r_manager.id)
         cls.u_gm = cls._ensure_user("scope_gm", "总经理", cls.dept_finance.id, cls.r_gm.id)
         cls.u_super = cls._ensure_user("scope_super", "超管", cls.dept_finance.id, cls.r_super.id)
+        cls.u_outsider = cls._ensure_user(
+            "scope_outsider", "财务员工", cls.dept_finance.id, cls.r_staff.id)
 
         # 客户
         cls.c_private = Customer(
@@ -188,6 +223,56 @@ class CustomerScopeTest(unittest.TestCase):
         ids = {c.id for c in query.all()}
         self.assertIn(self.c_public.id, ids)
 
+    def test_public_pool_hidden_by_default(self):
+        """include_public=False（默认）时，私有客户列表不混入公共池。"""
+        ctx = build_permission_context(self.u_staff)
+        ids = {c.id for c in scope.customer_query(ctx).all()}
+        self.assertIn(self.c_private.id, ids)
+        self.assertNotIn(self.c_public.id, ids)
+
+    def test_manager_sees_public_when_enabled(self):
+        """公共池不看归属：部门经理在 include_public=True 时也能看到。"""
+        ctx = build_permission_context(self.u_manager)
+        ids = {c.id for c in scope.customer_query(ctx, include_public=True).all()}
+        self.assertIn(self.c_public.id, ids)
+        self.assertNotIn(self.c_locked.id, ids)
+
+    def test_locked_pool_query_only_for_gm_and_super(self):
+        """locked 在查询层也只对 GM/SUPER 开放，且必须显式 include_locked。"""
+        for ctx in (build_permission_context(self.u_staff),
+                    build_permission_context(self.u_manager)):
+            ids = {c.id for c in scope.customer_query(
+                ctx, include_public=True, include_locked=True).all()}
+            self.assertNotIn(self.c_locked.id, ids)
+
+        for ctx in (build_permission_context(self.u_gm),
+                    build_permission_context(self.u_super)):
+            ids = {c.id for c in scope.customer_query(
+                ctx, include_public=True, include_locked=True).all()}
+            self.assertIn(self.c_locked.id, ids)
+
+    def test_public_pool_hidden_from_non_sales(self):
+        """公共池只对销售条线开放；非销售部门用户看不到。"""
+        set_setting("crm_sales_depts", str(self.dept_sales.id))
+        db.session.commit()
+        try:
+            ctx = build_permission_context(self.u_outsider)
+            self.assertFalse(ctx.in_sales_scope())
+            ids = {c.id for c in scope.customer_query(ctx, include_public=True).all()}
+            self.assertNotIn(self.c_public.id, ids)
+        finally:
+            set_setting("crm_sales_depts", "")
+            db.session.commit()
+
+    def test_anon_sees_no_customer(self):
+        """匿名上下文 fail-closed：公共池也不能对未登录请求开放。"""
+        ctx = PermissionContext()
+        self.assertFalse(ctx.in_sales_scope())
+        self.assertEqual(
+            scope.customer_query(ctx, include_public=True, include_locked=True).count(), 0)
+        self.assertFalse(scope.customer_visible(self.c_public, ctx))
+        self.assertFalse(scope.customer_visible(self.c_private, ctx))
+
     def test_locked_pool_only_for_gm_and_super(self):
         ctx_staff = build_permission_context(self.u_staff)
         ctx_gm = build_permission_context(self.u_gm)
@@ -195,6 +280,16 @@ class CustomerScopeTest(unittest.TestCase):
         self.assertFalse(scope.customer_visible(self.c_locked, ctx_staff))
         self.assertTrue(scope.customer_visible(self.c_locked, ctx_gm))
         self.assertTrue(scope.customer_visible(self.c_locked, ctx_super))
+
+        # 动态授权 customer.view.all 也不能绕过总经理锁定。
+        db.session.add(PermissionGrant(
+            subject_type="user", subject_id=self.u_staff.id,
+            permission_code=PermissionCode.CUSTOMER_VIEW_ALL, enabled=True,
+        ))
+        db.session.commit()
+        ctx_grant = build_permission_context(self.u_staff)
+        self.assertTrue(ctx_grant.has_grant(PermissionCode.CUSTOMER_VIEW_ALL))
+        self.assertFalse(scope.customer_visible(self.c_locked, ctx_grant))
 
     # ------------------------------------------------------------------ 业务动作
     def test_staff_cannot_transfer(self):

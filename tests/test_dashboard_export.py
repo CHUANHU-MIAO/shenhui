@@ -10,7 +10,6 @@
 6. 不带 ids 时仍按筛选导出（原有行为不回归）
 """
 import io
-import os
 import sys
 import unittest
 from datetime import date
@@ -20,7 +19,10 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_dash_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_dash_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from flask_login import login_user  # noqa: E402

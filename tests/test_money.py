@@ -3,7 +3,6 @@
 红线：不算错账。金额必须走 Decimal 精确到分，
 任何把金额退回 float 的改动都应该被这组用例挡住。
 """
-import os
 import sys
 import unittest
 from decimal import Decimal
@@ -11,6 +10,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+
+from _env import setup_env  # noqa: E402
+
+# D25：原来这行藏在 TestMoneyColumn.setUpClass 里且用的是 setdefault，
+# 外层 shell 一旦有 SHENHUI_DATA_DIR/SHENHUI_DATABASE_URL 就会跑错库。
+setup_env("runtime_money_test")
 
 from utils import money  # noqa: E402
 
@@ -84,7 +90,6 @@ class TestMoneyColumn(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_money_test"))
         from app import create_app, init_db
         from extensions import db
         from models import User

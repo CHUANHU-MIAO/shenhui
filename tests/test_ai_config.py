@@ -1,5 +1,4 @@
 """AI 配置分离单测：OCR Key 与对话 Key 互不干扰（纯函数，不碰数据库）。"""
-import os
 import sys
 import unittest
 from pathlib import Path
@@ -8,7 +7,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 # discover 按字母序先导入本模块：固定数据目录为 m1_e2e 期望的目录，
 # 保证 config 首次 import 时就锁定它，m1_e2e 的 rmtree 才能正确清理。
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_m1_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_m1_test")
 
 from utils import ai_ocr  # noqa: E402
 

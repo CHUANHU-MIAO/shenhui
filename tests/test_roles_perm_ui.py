@@ -6,7 +6,6 @@
 3. 身份由角色决定：总经理→gm、部门经理→manager、员工→staff，布尔列同步回写
 4. 权限矩阵默认只读：fieldset 带 disabled，编辑按钮与保存条按需出现
 """
-import os
 import re
 import sys
 import unittest
@@ -14,7 +13,10 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_roles_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_roles_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

@@ -1,5 +1,4 @@
 """M9 AI 助手：工具注册与只读约束单测（不调用外部 API）。"""
-import os
 import re
 import sys
 import unittest
@@ -8,7 +7,10 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_m1_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_m1_test")
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402

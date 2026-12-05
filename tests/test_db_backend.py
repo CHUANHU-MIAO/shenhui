@@ -9,6 +9,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+
+from _env import setup_env  # noqa: E402
+
+# D25 例外：本文件要自己控制 SHENHUI_DATABASE_URL（用例内部硬赋值，验证 PG 后端），
+# 所以模块级只需要清掉外部继承来的连接串，保证用例的前提不被外层 shell 改写。
+setup_env("runtime_db_backend", keep_database_url=False)
 
 from config import normalize_database_url  # noqa: E402
 
@@ -39,6 +46,7 @@ class TestDatabaseUrl(unittest.TestCase):
 
         old = os.environ.get("SHENHUI_DATABASE_URL")
         try:
+            # 硬赋值（不用 setdefault）：外部 shell 已有的同名变量不能改变本用例前提。
             os.environ["SHENHUI_DATABASE_URL"] = "postgres://u:p@db:5432/shenhui"
             self.assertTrue(config.database_uri().startswith("postgresql+psycopg://"))
             self.assertTrue(config.is_postgres(config.database_uri()))

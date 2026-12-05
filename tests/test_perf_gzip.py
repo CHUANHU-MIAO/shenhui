@@ -12,7 +12,6 @@
 """
 import gzip
 import json
-import os
 import sys
 import threading
 import unittest
@@ -21,7 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_perf_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_perf_test")
 
 from waitress.buffers import ReadOnlyFileBasedBuffer  # noqa: E402
 

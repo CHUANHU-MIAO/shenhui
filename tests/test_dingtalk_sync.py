@@ -2,14 +2,16 @@
 
 不实际调用钉钉 API：用 monkeypatch 替换 client 的取数函数。
 """
-import os
 import sys
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_dingtalk_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_dingtalk_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

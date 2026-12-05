@@ -1,12 +1,14 @@
 """M4 统一文件库 / M5 导出单测：分享链接校验、报告结构（不依赖真实文件）。"""
-import os
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "shenhui_app"))
-os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_m1_test")
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_m1_test")
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402

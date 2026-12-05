@@ -9,14 +9,16 @@
 6. 导出按当前筛选走，且只导出本部门可见范围，包含自定义字段列
 """
 import io
-import os
 import re
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_import_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_import_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from openpyxl import Workbook, load_workbook  # noqa: E402

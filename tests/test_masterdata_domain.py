@@ -35,9 +35,12 @@ class PartyRoleTest(unittest.TestCase):
 
 class NameMatchTest(unittest.TestCase):
     def test_name_key_normalizes_width_and_space(self):
+        # 原断言编码的是 D29 **之前**的旧口径（只去空白/标点、保留括号与后缀）。
+        # V1.3 表7-1 要求「去除括号、空格、后缀（有限公司、集团）后精确比对」，
+        # 故新预期为「河北鑫奥」：去空白 → 去括号字符 → 去后缀「有限公司」。
         self.assertEqual(
             masterdata.name_key(" 河北鑫奥（集团） 有限公司 "),
-            "河北鑫奥(集团)有限公司",
+            "河北鑫奥",
         )
 
     def test_same_name_with_different_width(self):

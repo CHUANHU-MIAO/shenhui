@@ -17,13 +17,16 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-os.environ.setdefault("SHENHUI_DATA_DIR", str(ROOT / "runtime_api_test"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_api_test")
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from config import MODULE_OFF_ENV  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Contract, User, set_setting  # noqa: E402
+from models import Contract, Customer, User, set_setting  # noqa: E402
 
 TOKEN = "shk_test_token_1234567890"
 
@@ -130,6 +133,43 @@ class ApiAndModulesTest(unittest.TestCase):
             r = self._get(path, TOKEN)
             self.assertEqual(r.status_code, 200, path)
             self.assertIn("data", r.get_json())
+
+    def test_customers_excludes_soft_deleted(self):
+        """D4：/api/v1/customers 必须过滤软删客户，不能裸查 Customer.query。
+
+        用没有登录会话的独立 client，覆盖真实的「只带令牌」调用路径。
+        """
+        self._enable_api()
+        with self.app.app_context():
+            Customer.query.filter(Customer.customer_no.in_(
+                ("API-D4-LIVE", "API-D4-DEL"))).delete(synchronize_session=False)
+            db.session.add_all([
+                Customer(
+                    customer_no="API-D4-LIVE", name="接口在用客户",
+                    std_name="接口在用客户", status="D4LIVE",
+                    pool_status="private", owner_id=self.admin_id,
+                    dept_id=self.dept_id,
+                ),
+                Customer(
+                    customer_no="API-D4-DEL", name="接口已删客户",
+                    std_name="接口已删客户", status="D4DEL",
+                    pool_status="private", owner_id=self.admin_id,
+                    dept_id=self.dept_id, is_deleted=True,
+                    deleted_at=datetime.now(),
+                ),
+            ])
+            db.session.commit()
+
+        token_client = self.app.test_client()  # 无 Flask-Login 会话
+        headers = {"Authorization": "Bearer " + TOKEN}
+        live = token_client.get(
+            "/api/v1/customers?status=D4LIVE&size=200", headers=headers).get_json()
+        self.assertIn("API-D4-LIVE", {row["customer_no"] for row in live["data"]})
+
+        deleted = token_client.get(
+            "/api/v1/customers?status=D4DEL&size=200", headers=headers).get_json()
+        self.assertEqual(deleted["data"], [])
+        self.assertEqual(deleted["total"], 0)
 
     # ------------------------------------------------------------ 交付开关
     def test_disabled_module_hides_everything(self):

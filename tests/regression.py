@@ -5,7 +5,6 @@
 说明：使用独立的临时数据目录（runtime_regression），不影响正式库。
 """
 import io
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -15,7 +14,10 @@ DATA = ROOT / "runtime_regression"
 APP_DIR = ROOT / "shenhui_app"
 
 # 必须在 import app 之前设置：Config 在导入时读取这些环境变量
-os.environ["SHENHUI_DATA_DIR"] = str(DATA)
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_regression")
 sys.path.insert(0, str(APP_DIR))
 
 from app import create_app, init_db  # noqa: E402
