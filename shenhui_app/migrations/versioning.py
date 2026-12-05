@@ -1,0 +1,318 @@
+"""数据库版本探测与迁移编排（启动 / init-db / 部署脚本共用）。
+
+背景（D12）：仓库里存在两种"旧库"，结构完全不同，不能用同一个 stamp 动作：
+
+======================  ==========================  ==========================
+库的来源                真实结构                    正确动作
+======================  ==========================  ==========================
+真实 pre-V1.3 发布版    = 0001（无 std_name 列）    stamp 0001 → upgrade head
+旧 init_db（create_all） = head（已含 V1.3 全部列）  stamp head，不做任何 DDL
+======================  ==========================  ==========================
+
+因此本模块先探测 ``customers.std_name`` 是否存在，再决定走哪条分支；
+探测不出唯一结论时抛 :class:`SchemaStateError`，由调用方拒绝启动，
+绝不静默 ``create_all`` 建表（AGENTS §6.1）。
+
+所有函数都是幂等的：已经是 head 的库再跑一次只会执行 ``upgrade head``
+（无操作），不会改数据、不会重复加列。
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sqlalchemy import inspect, text
+
+BASELINE_REVISION = "0001_baseline_current_schema"
+CUSTOMER_CORE_REVISION = "0002_customer_core_v13"
+CUSTOMER_INTEGRITY_REVISION = "0003_customer_integrity"
+CUSTOMER_POOL_REVISION = "0004_customer_pool_semantics"
+HEAD_REVISION = "0005_customer_name_key"
+
+# head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
+# "真实结构"并没有到 head，不能把版本号直接标成 head。
+# 0005 只重算 std_name 并重建同名索引，索引清单不变。
+HEAD_INDEXES = (
+    "ux_customers_std_name_active",
+    "ux_customers_tax_no_active",
+    "ux_customer_co_owners_active",
+    "ux_customer_relations_active_pair",
+    "ux_customer_claims_pending",
+)
+
+MIGRATIONS_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = MIGRATIONS_DIR.parent.parent
+APP_DIR = PROJECT_ROOT / "shenhui_app"
+
+
+class SchemaStateError(RuntimeError):
+    """数据库结构无法唯一判定，必须人工处理后才能继续。"""
+
+
+@dataclass
+class SchemaProbe:
+    """一次只读探测的结果，用于向用户解释"为什么走这个分支"。"""
+
+    revision: str | None
+    app_tables: set[str] = field(default_factory=set)
+    metadata_tables: set[str] = field(default_factory=set)
+    has_customers: bool = False
+    has_std_name: bool = False
+    indexes: set[str] = field(default_factory=set)
+
+    @property
+    def missing_metadata_tables(self) -> list[str]:
+        return sorted(self.metadata_tables - self.app_tables)
+
+    @property
+    def missing_head_indexes(self) -> list[str]:
+        return [name for name in HEAD_INDEXES if name not in self.indexes]
+
+
+@dataclass
+class MigrationReport:
+    """迁移执行结果：给 CLI / 启动日志用一句话说明。"""
+
+    action: str
+    previous_revision: str | None
+    current_revision: str | None
+    message: str
+
+    @property
+    def changed(self) -> bool:
+        return self.previous_revision != self.current_revision
+
+
+def _alembic_config():
+    """不依赖 alembic.ini 的程序化配置（部署目录只复制 shenhui_app/）。"""
+    from alembic.config import Config as AlembicConfig
+
+    config = AlembicConfig()
+    config.set_main_option("script_location", str(MIGRATIONS_DIR))
+    # Windows 路径含冒号；不加 path_separator=os 时 Alembic 会按冒号/空格
+    # 旧规则切分 prepend_sys_path（并抛 DeprecationWarning）。
+    config.set_main_option("path_separator", "os")
+    config.set_main_option(
+        "prepend_sys_path",
+        os.pathsep.join((str(PROJECT_ROOT), str(APP_DIR))),
+    )
+    return config
+
+
+def _known_revisions(script) -> set[str]:
+    return {revision.revision for revision in script.walk_revisions()}
+
+
+def _read_revision(connection) -> str | None:
+    """读取 alembic_version；表不存在或为空都视为"未版本化"。"""
+    if not inspect(connection).has_table("alembic_version"):
+        return None
+    rows = connection.execute(
+        text("SELECT version_num FROM alembic_version")
+    ).scalars().all()
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise SchemaStateError(
+            "alembic_version 表出现多行（多分支版本），无法判定当前版本："
+            + ", ".join(sorted(rows))
+        )
+    return rows[0]
+
+
+def probe_database(connection) -> SchemaProbe:
+    """只读探测：版本号、customers 结构、索引与应用表清单。"""
+    import models  # noqa: F401  —— 确保 db.metadata 已加载全部业务表
+    from extensions import db
+
+    metadata_tables = set(db.metadata.tables)
+    existing = set(inspect(connection).get_table_names())
+    app_tables = existing & metadata_tables
+    inspectors = inspect(connection)
+    has_customers = inspectors.has_table("customers")
+    columns = (
+        {column["name"] for column in inspectors.get_columns("customers")}
+        if has_customers
+        else set()
+    )
+    indexes = set(
+        connection.execute(
+            text(
+                "SELECT indexname FROM pg_indexes WHERE schemaname = 'public'"
+            )
+        ).scalars().all()
+    )
+    return SchemaProbe(
+        revision=_read_revision(connection),
+        app_tables=app_tables,
+        metadata_tables=metadata_tables,
+        has_customers=has_customers,
+        has_std_name="std_name" in columns,
+        indexes=indexes,
+    )
+
+
+def _require_known_revision(probe: SchemaProbe, script) -> None:
+    if probe.revision is None:
+        return
+    if probe.revision not in _known_revisions(script):
+        raise SchemaStateError(
+            f"alembic_version 记录的版本 {probe.revision!r} 不在本仓库迁移链中，"
+            "拒绝自动迁移。请人工确认该库来源。"
+        )
+
+
+def _require_full_metadata(probe: SchemaProbe) -> None:
+    missing = probe.missing_metadata_tables
+    if missing:
+        raise SchemaStateError(
+            "customers 已是 V1.3 结构，但缺少以下业务表，无法直接 stamp head："
+            + ", ".join(missing)
+            + "。请确认是否只执行了部分建表，或改用空库 upgrade head。"
+        )
+    missing_indexes = probe.missing_head_indexes
+    if missing_indexes:
+        raise SchemaStateError(
+            "customers 已有 std_name，但缺少 head（0003/0004）的唯一索引："
+            + ", ".join(missing_indexes)
+            + "。结构并未真正到达 head，拒绝 stamp head。"
+        )
+
+
+def _baseline_tables(script) -> set[str]:
+    """从 0001 revision 读取 baseline 表清单（避免在版本探测里复制一份）。"""
+    revision = script.get_revision(BASELINE_REVISION)
+    if revision is None or revision.module is None:
+        return set()
+    return set(getattr(revision.module, "BASELINE_TABLES", ()))
+
+
+def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
+    """返回 (action, reason)。action 见 prepare_database 的分支说明。"""
+    _require_known_revision(probe, script)
+
+    if probe.has_customers:
+        if probe.has_std_name:
+            if probe.revision in (None, BASELINE_REVISION):
+                # create_all 建的当前结构，或被文档误导 stamp 成 0001 的库。
+                _require_full_metadata(probe)
+                return (
+                    "stamp_head",
+                    "customers 已含 std_name/V1.3 结构，直接 stamp 到 head，不做 DDL",
+                )
+            if probe.revision == CUSTOMER_CORE_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0002，执行 0003/0004 的完整性审计、唯一索引与池状态清理",
+                )
+            if probe.revision == CUSTOMER_INTEGRITY_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0003，执行 0004 的池状态语义清理与认领并发唯一索引",
+                )
+            if probe.revision == CUSTOMER_POOL_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0004，执行 0005 的名称归一（表7-1 去括号/去后缀）重算与审计",
+                )
+            if probe.revision == HEAD_REVISION:
+                _require_full_metadata(probe)
+                return (
+                    "upgrade",
+                    "库已在 head，仅做幂等校验（upgrade head 无操作）",
+                )
+            raise SchemaStateError(
+                f"customers 已有 std_name，但版本号是 {probe.revision!r}，"
+                "版本与结构不一致，拒绝自动处理。"
+            )
+
+        # 没有 std_name：真实 pre-V1.3 结构。
+        if probe.revision is None:
+            missing = _baseline_tables(script) - probe.app_tables
+            if missing:
+                raise SchemaStateError(
+                    "customers 无 std_name，但缺少 baseline 表："
+                    + ", ".join(sorted(missing))
+                    + "。无法判定这是完整旧库还是残缺库，拒绝自动迁移。"
+                )
+            return (
+                "stamp_baseline_then_upgrade",
+                "真实旧库（无 std_name）：先 stamp 0001，再 upgrade head",
+            )
+        if probe.revision == BASELINE_REVISION:
+            return (
+                "upgrade",
+                "真实旧库已 stamp 0001：upgrade head 执行 0002/0003",
+            )
+        raise SchemaStateError(
+            f"customers 没有 std_name，但版本号是 {probe.revision!r}，"
+            "结构落后于版本号，拒绝自动处理（不能反向 DDL）。"
+        )
+
+    # customers 不存在：只接受"完全空库"或"版本表残留的空库"。
+    if probe.app_tables:
+        raise SchemaStateError(
+            "customers 表不存在，但库中已有其它业务表："
+            + ", ".join(sorted(probe.app_tables))
+            + "。无法判定结构，拒绝启动。"
+        )
+    if probe.revision is None:
+        return ("upgrade", "空库：upgrade head 建全部表与视图")
+    return (
+        "reset_and_upgrade",
+        f"空库但残留 alembic_version={probe.revision!r}（表已被清空）："
+        "stamp base 后重新 upgrade head",
+    )
+
+
+def _run_action(config, action: str) -> None:
+    from alembic import command
+
+    if action == "stamp_head":
+        command.stamp(config, HEAD_REVISION)
+    elif action == "stamp_baseline_then_upgrade":
+        command.stamp(config, BASELINE_REVISION)
+        command.upgrade(config, "head")
+    elif action == "reset_and_upgrade":
+        command.stamp(config, "base")
+        command.upgrade(config, "head")
+    elif action == "upgrade":
+        command.upgrade(config, "head")
+    else:  # pragma: no cover - 防御式
+        raise SchemaStateError(f"未知迁移动作：{action}")
+
+
+def prepare_database() -> MigrationReport:
+    """探测并迁移到 head；调用方必须处于 Flask 应用上下文中。
+
+    幂等：重复调用不会重复建表/加列。结构无法判定时抛 SchemaStateError，
+    调用方应拒绝启动（server.py）或返回非零退出码（CLI）。
+    """
+    from alembic.script import ScriptDirectory
+    from extensions import db
+
+    config = _alembic_config()
+    script = ScriptDirectory.from_config(config)
+
+    with db.engine.connect() as connection:
+        probe = probe_database(connection)
+
+    action, reason = plan_migration(probe, script)
+    _run_action(config, action)
+
+    with db.engine.connect() as connection:
+        current = _read_revision(connection)
+
+    if current != HEAD_REVISION:
+        raise SchemaStateError(
+            f"迁移执行后版本仍为 {current!r}，预期 {HEAD_REVISION!r}；"
+            "请检查 alembic 迁移链。"
+        )
+
+    return MigrationReport(
+        action=action,
+        previous_revision=probe.revision,
+        current_revision=current,
+        message=reason,
+    )

@@ -77,9 +77,19 @@ def main():
         print("数据库初始化完成")
         return
 
-    # 老库升级：补缺表/缺列/视图后再接请求，避免出现 no such table 的 500。
+    # 表结构只由 Alembic 负责：校验版本并 upgrade head；绝不再 create_all。
+    # 结构无法判定时拒绝启动，避免带着不确定的库接请求。
+    from migrations.versioning import SchemaStateError
+
     with application.app_context():
-        ensure_schema()
+        try:
+            report = ensure_schema()
+        except SchemaStateError as exc:
+            print("[数据库结构无法判定] 已拒绝启动：", file=sys.stderr)
+            print(f"  {exc}", file=sys.stderr)
+            print("  请先备份，再按 docs/PostgreSQL部署.md §五 处理。", file=sys.stderr)
+            sys.exit(1)
+    print(f"数据库结构：{report.current_revision}（{report.message}）", flush=True)
 
     host = os.environ.get("SHENHUI_HOST", "0.0.0.0")
     port = int(os.environ.get("SHENHUI_PORT", "8000"))

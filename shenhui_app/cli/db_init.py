@@ -1,7 +1,13 @@
-"""数据库初始化、轻量迁移与权限播种。
+"""数据库初始化与权限播种。
 
 从 app.py 拆出（阶段 1）：这些是启动/维护期的一次性任务，与请求处理无关。
 对外保留 app.py 的兼容导出：init_db / migrate_columns / seed_department_permissions / app_context。
+
+V1.3 起职责收口（D2/D12/D14）：
+- 表结构只由 Alembic 负责；本模块不再调用 ``db.create_all()``。
+- ``init_db()`` 先调用共享的 ``migrations.versioning.prepare_database()``
+  完成版本探测/迁移，然后只做幂等播种。
+- ``init_db()`` 不再把建表脚本写回仓库（旧 D14）。
 """
 import os
 
@@ -30,84 +36,25 @@ def _table_names():
     return set(inspect(db.engine).get_table_names())
 
 
-def ensure_columns():
-    """只补缺列，不做数据回填；启动时自检用。"""
-    from sqlalchemy import text
-
-    wanted = {
-        "users": {
-            "must_change_password": "BOOLEAN DEFAULT FALSE",
-            # CRM 业务身份：与角色解耦，决定客户可见范围
-            "is_dept_manager": "BOOLEAN DEFAULT FALSE",
-            "is_general_manager": "BOOLEAN DEFAULT FALSE",
-        },
-        "attachments": {"uploader_name": "VARCHAR(64)"},
-        "depts": {
-            "dingtalk_dept_id": "VARCHAR(64)",
-            # 部门类型：决定默认套哪套权限模板，不参与运行时判定。
-            # 故意不带 DEFAULT：老库补列后留空，由 backfill_dept_types() 按部门名猜一次，
-            # 之后用户手工选的「其他」不会被 init-db 反复改回去。
-            "dept_type": "VARCHAR(16)",
-        },
-        "customers": {
-            "owner_name": "VARCHAR(64)", "credit_code": "VARCHAR(32)",
-            # CRM：私有/公共池、认领状态、最近进展日期
-            "pool": "VARCHAR(16) DEFAULT 'private'",
-            "customer_type": "VARCHAR(16)",
-            "claim_status": "VARCHAR(16) DEFAULT ''",
-            "last_followup_date": "DATE",
-        },
-        "customer_followups": {
-            "owner_name": "VARCHAR(64)",
-            # 软删除：老库补列时默认 active，历史记录全部视为有效
-            "status": "VARCHAR(16) DEFAULT 'active'",
-            "deleted_at": "TIMESTAMP", "deleted_name": "VARCHAR(64)",
-        },
-        "contracts": {
-            "owner_name": "VARCHAR(64)", "extra_info": "TEXT",
-            "supplier_id": "INTEGER", "party_snapshot": "TEXT",
-            "snapshot_at": "TIMESTAMP", "snapshot_stale": "BOOLEAN DEFAULT FALSE",
-        },
-        "contract_status_logs": {"operator_name": "VARCHAR(64)"},
-        "expiry_items": {"owner_name": "VARCHAR(64)", "apply_note": "TEXT",
-                         "cert_no": "VARCHAR(64)", "holder": "VARCHAR(255)"},
-        "suppliers": {
-            "region": "VARCHAR(64)", "category": "VARCHAR(64)",
-            "owner_id": "INTEGER", "owner_name": "VARCHAR(64)",
-            "dept_id": "INTEGER", "remark": "TEXT", "data_source": "VARCHAR(16)",
-        },
-    }
-    changed = False
-    for table, cols_wanted in wanted.items():
-        existing = _columns(table)
-        if not existing:      # 表还不存在（老库缺表），交给 create_all 处理
-            continue
-        for col, ddl in cols_wanted.items():
-            if col not in existing:
-                db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
-                changed = True
-    if changed:
-        db.session.commit()
-    return changed
-
-
 def ensure_schema():
-    """启动自检：补齐缺表、缺列与视图，不动业务数据。
+    """启动自检：把数据库迁移到 head，不做 ``create_all``。
 
-    一键启动只在库文件不存在时跑 init-db；老库换新版本后会缺新表
-    （如 custom_fields），请求直接 500。这里每次启动做一次幂等自检。
+    有 ``alembic_version`` 就校验并 ``upgrade head``；没有则按
+    ``migrations.versioning`` 的 D12 二分支探测。结构无法判定时抛
+    ``SchemaStateError``，由调用方拒绝启动（server.py）。
     """
-    db.create_all()
-    ensure_columns()
-    create_views()
-    db.session.commit()
+    from migrations.versioning import prepare_database
+
+    return prepare_database()
 
 
 def migrate_columns():
-    """完整轻量迁移：补列 + 历史数据回填 + 权限口径清洗。"""
-    from sqlalchemy import text
+    """历史数据回填（兼容旧调用点，不再承担建表/补列）。
 
-    ensure_columns()
+    DDL 已全部交给 Alembic；这里只做旧字段的数据搬运与权限口径清洗，
+    仅用于人工维护旧库，``init-db`` 不再调用。
+    """
+    from sqlalchemy import text
 
     # 跨部门授权功能已移除：删除历史 grants 表（确认无业务数据）
     if "grants" in _table_names():
@@ -327,20 +274,18 @@ def _dialect_for(name="postgresql"):
     return postgresql.dialect()
 
 
-def export_schema_sql(dialect_name="postgresql"):
-    """导出 PostgreSQL 建表脚本（与 ORM 一致，含视图）。"""
+def render_schema_sql(dialect_name="postgresql"):
+    """渲染 PostgreSQL 建表脚本（与 ORM 一致，含视图），只返回文本不落盘。"""
     from sqlalchemy.schema import CreateIndex, CreateTable
 
     from views.finance import VIEW_SQL
 
     dialect = _dialect_for(dialect_name)
-    sql_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "sql")
-    os.makedirs(sql_dir, exist_ok=True)
-    sql_path = os.path.join(sql_dir, f"schema.{dialect.name}.sql")
 
     lines = [
-        f"-- 金方砖综合业务管理平台 · {dialect.name} 建表脚本（由 models.py 自动生成）",
-        "-- 初始化时执行：python app.py init-db（会自动建表并写入本文件）",
+        f"-- 金方砖综合业务管理平台 · {dialect.name} 建表脚本（由 models.py 渲染）",
+        "-- 生成命令：flask --app shenhui_app/app.py dump-schema [--output 路径]",
+        "-- 表结构以 Alembic 迁移为准；本文件仅用于人工比对。",
         "",
     ]
     for table in db.metadata.sorted_tables:
@@ -360,21 +305,30 @@ def export_schema_sql(dialect_name="postgresql"):
         lines.append(ddl.strip() + ";")
         lines.append("")
 
-    with open(sql_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+    return "\n".join(lines)
+
+
+def export_schema_sql(path, dialect_name="postgresql"):
+    """把建表脚本显式写到指定路径（只由 ``flask dump-schema --output`` 调用）。
+
+    刻意不提供默认路径：旧实现默认写回被 git 跟踪的
+    ``shenhui_app/sql/schema.postgresql.sql``，每跑一次测试就弄脏工作区（D14）。
+    """
+    sql_path = os.fspath(path)
+    parent = os.path.dirname(os.path.abspath(sql_path))
+    os.makedirs(parent, exist_ok=True)
+    with open(sql_path, "w", encoding="utf-8") as handle:
+        handle.write(render_schema_sql(dialect_name))
     return sql_path
 
 
-def _export_schema_sql():
-    """init-db 收尾调用：按当前连接方言导出。"""
-    return export_schema_sql()
-
-
 def init_db():
-    """建表 + 初始化部门/角色/账号/权限/设置，并导出当前方言的建表脚本。"""
+    """迁移到 head + 幂等播种（部门/角色/账号/权限/字典/设置）。
+
+    不再建表、不再写仓库文件；结构变更全部由 Alembic 负责。
+    """
     ensure_dirs()
-    db.create_all()
-    migrate_columns()
+    report = ensure_schema()
 
     from domain import dept_perms
 
@@ -477,13 +431,11 @@ def init_db():
             set_setting(key, value)
 
     db.session.commit()
-    create_views()
-    db.session.commit()
-    _export_schema_sql()
+    return report
 
 
 def create_views():
-    """阶段 5：重建实时汇总视图（缺依赖表时自动跳过）。"""
+    """兼容旧调用点：重建实时汇总视图（视图定义已随 0001 迁移创建）。"""
     from views import create_views as _create
     return _create()
 

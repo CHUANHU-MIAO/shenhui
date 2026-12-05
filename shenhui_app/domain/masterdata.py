@@ -13,6 +13,144 @@ from datetime import datetime
 PARTY_CUSTOMER = "customer"
 PARTY_SUPPLIER = "supplier"
 
+# ---------------------------------------------------------------- 名称归一规则
+#
+# V1.3 表7-1：企业名称「**去除括号、空格、后缀（有限公司、集团）**后精确比对」；
+# §7.3：名称标准化在入库前完成、写入标准名称字段并建索引，查重直接命中索引。
+# 所以 std_name 的口径就是查重口径，两处只能有这一个函数。
+#
+# 规则参数不写死在函数体里（AGENTS §2.7 配置优先）：
+#   * 模块级默认值如下；
+#   * 运行期读系统设置 NAME_SUFFIXES_SETTING / NAME_STRIP_BRACKETS_SETTING；
+#   * 迁移（0005）用同一个 resolve_name_rules 从 settings 表解析规则后按
+#     name_key_with 重算，保证"同一份规则 + 同一份 Python 实现"（D15 的教训）。
+DEFAULT_NAME_SUFFIXES = (
+    "股份有限公司",
+    "有限责任公司",
+    "集团有限公司",
+    "有限公司",
+    "集团",
+    "公司",
+)
+DEFAULT_STRIP_BRACKETS = True
+
+# 后缀只从**末尾**剥，且剥完必须还剩字符（否则「集团有限公司」会被剥成空串，
+# 让所有纯后缀名互相判重）。清单按长度降序匹配，避免「有限公司」先把
+# 「有限责任公司」截成「责任」。
+NAME_SUFFIXES_SETTING = "crm_dup_name_suffixes"
+NAME_STRIP_BRACKETS_SETTING = "crm_dup_strip_brackets"
+
+# 括号：只去括号**字符**，保留括号内文字。这是刻意的取舍——
+# 把「中建八局（北京）分公司」与「中建八局（上海）分公司」压成同一个键会把
+# 两个不同法人主体误判为同一家（过度收窄）；而表7-1 要的
+#「申辉（集团）有限公司」≡「申辉集团」靠去后缀已经等价，不需要吃掉括号内容。
+BRACKET_CHARS = "（）()【】[]〔〕〈〉《》「」『』｛｝{}"
+# 与旧口径一致的边缘标点集（中间标点保留）
+EDGE_PUNCT = "，,。.;；、"
+
+# 规则解析缓存：按「设置原文」缓存，改设置即换键，不需要重启进程
+_NAME_RULES_CACHE = {}
+
+
+def _as_bool(value, default=False):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on", "是")
+
+
+def _normalize_rules(suffixes, strip_brackets):
+    """规则参数归一：后缀去重并按长度降序；None/空串表示取模块默认值。
+
+    "空串 = 默认"是刻意的 fail-safe：设置页里把后缀清单清空应当恢复默认清单，
+    而不是静默取消后缀归一（那会让「申辉有限公司」与「申辉集团」不再判重）。
+    """
+    if suffixes is None:
+        items = DEFAULT_NAME_SUFFIXES
+    elif isinstance(suffixes, str):
+        items = tuple(
+            token for token in re.split(r"[,，;；\s]+", suffixes) if token
+        )
+        if not items:
+            items = DEFAULT_NAME_SUFFIXES
+    else:
+        items = tuple(str(token).strip() for token in suffixes if str(token).strip())
+        if not items:
+            items = DEFAULT_NAME_SUFFIXES
+    items = tuple(sorted(set(items), key=len, reverse=True))
+    strip = DEFAULT_STRIP_BRACKETS if strip_brackets is None \
+        else _as_bool(strip_brackets)
+    return {"suffixes": items, "strip_brackets": strip}
+
+
+def resolve_name_rules(suffixes=None, strip_brackets=None):
+    """把「后缀清单 / 是否去括号」的原始配置解析成规则字典（迁移与运行期共用）。"""
+    return _normalize_rules(suffixes, strip_brackets)
+
+
+def _setting(key, default=None):
+    """读系统设置；无应用上下文 / 尚未装配 models 时回退默认值。
+
+    领域层不把「读配置」当成必答项：纯函数调用（单测、脚本、迁移探测）必须在
+    没有 Flask 上下文时也给出确定结果，所以这里对取配置失败一律回退默认值。
+    """
+    try:
+        from models import get_setting
+
+        return get_setting(key, default)
+    except Exception:  # noqa: BLE001 —— 配置不可用不是错误，回退默认
+        return default
+
+
+def effective_name_rules():
+    """当前生效的名称归一规则（后缀清单 + 是否去括号）。
+
+    0005 的回填/回滚不复用本函数（迁移进程里没有请求上下文），而是在同一个
+    ``resolve_name_rules`` 上算规则，保证"同一份规则、同一份 Python 实现"。
+    """
+    raw_suffixes = _setting(NAME_SUFFIXES_SETTING, None)
+    raw_strip = _setting(NAME_STRIP_BRACKETS_SETTING, None)
+    cache_key = (raw_suffixes, raw_strip)
+    cached = _NAME_RULES_CACHE.get(cache_key)
+    if cached is None:
+        cached = _normalize_rules(
+            raw_suffixes, None if raw_strip is None else raw_strip)
+        _NAME_RULES_CACHE[cache_key] = cached
+    return cached
+
+
+def strip_name_brackets(text):
+    """去括号字符（保留括号内文字）。"""
+    return "".join(ch for ch in text if ch not in BRACKET_CHARS)
+
+
+def strip_name_suffixes(text, suffixes):
+    """从末尾反复剥后缀，直到没有可剥或剥完为空。"""
+    if not suffixes:
+        return text
+    result = text
+    changed = True
+    while changed and result:
+        changed = False
+        for suffix in suffixes:  # 已按长度降序
+            if result.endswith(suffix) and len(result) > len(suffix):
+                result = result[:-len(suffix)]
+                changed = True
+                break
+    return result
+
+
+def name_key_with(name, suffixes=(), strip_brackets=False):
+    """按显式规则归一名称（0005 回滚要用 pre-0005 口径：两个默认参数即旧口径）。"""
+    text = unicodedata.normalize("NFKC", str(name or ""))
+    text = re.sub(r"[\s\u3000]+", "", text).strip(EDGE_PUNCT)
+    if strip_brackets:
+        cleaned = strip_name_brackets(text)
+        if cleaned:
+            text = cleaned
+    return strip_name_suffixes(text, suffixes).strip(EDGE_PUNCT)
+
 ROLE_LABELS = {PARTY_CUSTOMER: "客户", PARTY_SUPPLIER: "供应商"}
 
 # 合同类型 → 对方主体角色。类型来自字典 contract_type（销售合同 / 采购合同）
@@ -70,10 +208,33 @@ def party_display_name(contract):
 
 
 def name_key(name):
-    """名称归一：全角转半角、去掉所有空白与常见标点，用于匹配而非判等。"""
-    text = unicodedata.normalize("NFKC", str(name or ""))
-    text = re.sub(r"[\s\u3000]+", "", text)
-    return text.strip("，,。.;；、")
+    """名称归一（V1.3 表7-1）：NFKC → 去空白 → 去边缘标点 → 去括号字符 → 去后缀。
+
+    举例（默认规则）：
+    ``申辉有限公司`` / ``申辉集团`` / ``申辉（集团）有限公司`` → ``申辉``（判重）；
+    ``河北申辉`` / ``河北申辉有限公司`` → ``河北申辉``（判重）；
+    ``申辉`` / ``申辉科技`` → ``申辉`` / ``申辉科技``（**不**判重，防过度收窄）；
+    ``上海（集团）公司`` → ``上海``（括号字符去掉后按后缀剥离，不产生怪异结果）。
+
+    这是 std_name 的唯一口径：模型（before_insert/before_update）、0002/0005
+    回填、查重都调用本函数。注意 Python 的 ``\\s`` 覆盖 Unicode 空白
+    （U+001C–U+001F、U+0085、U+1680、U+2028、U+2029、U+00A0、U+3000 等），
+    而 PostgreSQL 在 C locale 下的 ``[[:space:]]`` 只认 ASCII；因此迁移里
+    禁止再用 SQL 复刻（0005 的回填同样走 Python）。
+    """
+    rules = effective_name_rules()
+    return name_key_with(name, rules["suffixes"], rules["strip_brackets"])
+
+
+def tax_no_key(value):
+    """税号归一：去首尾空白后转大写，空值统一为 None。
+
+    这是 tax_no 的唯一口径：模型双写钩子与 Alembic 回填都调用本函数。
+    Python 的 ``str.strip()``/``str.upper()`` 是 Unicode 语义（例如 ``ß`` →
+    ``SS``），而 PostgreSQL 在 C locale 下 ``upper('ß')`` 保持不变，二者
+    不等价，所以迁移里禁止再用 SQL 复刻。
+    """
+    return (value or "").strip().upper() or None
 
 
 def split_party_names(text):

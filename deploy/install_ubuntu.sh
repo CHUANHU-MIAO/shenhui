@@ -15,7 +15,9 @@
 # 不占用 80 端口。
 #
 # 数据库用 PostgreSQL（本机安装）：脚本自动建角色/库、把连接串写进
-# /etc/shenhui/db.env（640 root:www-data），并执行一次 init-db 建表。
+# /etc/shenhui/db.env（640 root:www-data），再按 D12 规则执行 Alembic
+# 迁移（db-upgrade，空库/真实旧库/旧 create_all 库三态自动判别），
+# 最后执行 init-db 只做幂等播种。表结构不再由 create_all 生成。
 # 重跑脚本会复用已有密码与数据；PG_DB / PG_USER 可用环境变量覆盖。
 #
 # 端口冲突时可覆盖（三个都能改）：
@@ -116,6 +118,9 @@ echo "== 2. 释放程序文件（仓库 -> 运行目录）=="
 mkdir -p "$DEST/shenhui_app" "$DEST/runtime"
 cp -a "$PKG_ROOT/shenhui_app/."     "$DEST/shenhui_app/"
 cp -a "$PKG_ROOT/requirements.txt"  "$DEST/"
+# 复制 alembic.ini：日常升级走 db-upgrade（不依赖本文件），
+# 但回滚需要用标准 alembic 命令，/opt/shenhui 里得有它。
+cp -a "$PKG_ROOT/alembic.ini"       "$DEST/"
 if [[ "$WEBSITE" == "1" ]]; then
   mkdir -p "$WEBROOT/assets"
   cp -a "$PKG_ROOT/website/." "$WEBROOT/"
@@ -178,18 +183,24 @@ chmod 640 "$DB_ENV"
 echo "连接串已写入 $DB_ENV（root:www-data 640，密码不落日志）"
 echo
 
-echo "== 5. 初始化数据库结构（建表 + 权限播种 + 视图）=="
+echo "== 5. 数据库结构迁移 + 初始化数据（先 Alembic 迁移，再播种）=="
 chown -R www-data:www-data "$DEST"
-sudo -u www-data env \
-  SHENHUI_ENV=prod \
-  SHENHUI_DATA_DIR="$DEST/runtime" \
-  SHENHUI_DATABASE_URL="postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB}" \
-  "$DEST/.venv/bin/python3" "$DEST/shenhui_app/app.py" init-db 2>&1 | tail -5
-sudo -u www-data env \
-  SHENHUI_ENV=prod \
-  SHENHUI_DATA_DIR="$DEST/runtime" \
-  SHENHUI_DATABASE_URL="postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB}" \
-  "$DEST/.venv/bin/python3" -m flask --app "$DEST/shenhui_app/app.py" db-info 2>&1 | tail -5 || true
+
+# 统一入口：db-upgrade 与 init-db 共用 migrations/versioning 的 D12 探测逻辑。
+# PYTHONPATH 显式指向 shenhui_app，避免 flask --app 绝对路径导入不到 config/models。
+run_app_cli() {
+  sudo -u www-data env \
+    SHENHUI_ENV=prod \
+    SHENHUI_DATA_DIR="$DEST/runtime" \
+    SHENHUI_DATABASE_URL="postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_DB}" \
+    PYTHONPATH="$DEST/shenhui_app" \
+    "$DEST/.venv/bin/python3" -m flask --app "$DEST/shenhui_app/app.py" "$@"
+}
+
+# 结构无法判定时 db-upgrade 返回非零，set -e 会让脚本停在这里而不是带病启动。
+run_app_cli db-upgrade 2>&1 | tail -20
+run_app_cli init-db 2>&1 | tail -5
+run_app_cli db-info 2>&1 | tail -5 || true
 echo
 
 echo "== 6. 官网上业务系统入口按钮的地址 =="

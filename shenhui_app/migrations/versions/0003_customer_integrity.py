@@ -3,6 +3,13 @@
 PostgreSQL-only revision. Duplicate customer names or tax numbers are never
 merged or deleted automatically; the migration stops with a diagnostic and
 requires a deliberate data cleanup before retrying.
+
+The audit must use exactly the same row predicate as the index it guards,
+otherwise a "clean" audit can still fail index creation (or let dirty rows
+through).  For tax_no the predicate is ``tax_no IS NOT NULL``: after 0002's
+Python backfill an empty tax number is stored as NULL, and a stored ``''``
+would still be a value the unique index has to police.  Do not reintroduce a
+``btrim(tax_no) <> ''`` filter here — that was a second, divergent rule.
 """
 from typing import Sequence, Union
 
@@ -51,7 +58,6 @@ BEGIN
             FROM customers
            WHERE is_deleted = false
              AND tax_no IS NOT NULL
-             AND btrim(tax_no) <> ''
            GROUP BY tax_no
           HAVING count(*) > 1
       ) AS duplicates;
@@ -68,7 +74,10 @@ $$;
 
 def upgrade() -> None:
     # Fail closed on legacy duplicate master data before enforcing uniqueness.
-    op.get_bind().exec_driver_sql(DUPLICATE_AUDIT_SQL)
+    # Use sa.text() rather than exec_driver_sql(): psycopg3 rewrites "%s" into
+    # "$1" on driver-level execution even without parameters, which would
+    # garble the format() placeholders in the diagnostic message.
+    op.get_bind().execute(sa.text(DUPLICATE_AUDIT_SQL))
 
     op.create_index(
         "ux_customers_std_name_active",

@@ -3,17 +3,73 @@
 This revision is PostgreSQL-only. Existing duplicate customer names or tax
 numbers are deliberately left intact; 0003 audits them before adding partial
 unique indexes.
+
+D15: ``std_name`` / ``tax_no`` are backfilled in Python by calling the same
+``domain.masterdata.name_key`` / ``tax_no_key`` helpers the ORM write path
+uses.  SQL cannot reproduce those rules on PostgreSQL 15 in the C locale:
+``[[:space:]]`` only matches ASCII whitespace (U+001C–U+001F, U+0085,
+U+1680, U+2028, U+2029 survive), ``btrim`` only strips U+0020, and
+``upper('ß')`` stays ``ß`` instead of ``SS``.  Keeping the backfill and the
+session hook on one code path is what makes 0003's duplicate audit
+equivalent to what ``before_update`` will recompute later.
 """
 from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
 
+from domain.masterdata import name_key, tax_no_key
+
 # revision identifiers, used by Alembic.
 revision: str = "0002_customer_core_v13"
 down_revision: Union[str, None] = "0001_baseline_current_schema"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
+
+# One round-trip per batch; keeps memory bounded on large legacy databases.
+BACKFILL_BATCH_SIZE = 500
+
+
+def _backfill_customer_keys(bind) -> None:
+    """Recompute std_name / tax_no with the ORM's own normalization rules.
+
+    Keyset pagination + executemany keeps memory flat on large legacy
+    databases; the whole backfill still runs inside the revision transaction.
+    """
+    last_id = 0
+    while True:
+        rows = bind.execute(
+            sa.text(
+                "SELECT id, name, credit_code FROM customers"
+                " WHERE id > :last_id ORDER BY id LIMIT :limit"
+            ),
+            {"last_id": last_id, "limit": BACKFILL_BATCH_SIZE},
+        ).all()
+        if not rows:
+            break
+        _flush_key_batch(
+            bind,
+            [
+                {
+                    "id": row.id,
+                    "std_name": name_key(row.name),
+                    "tax_no": tax_no_key(row.credit_code),
+                }
+                for row in rows
+            ],
+        )
+        last_id = rows[-1].id
+
+
+def _flush_key_batch(bind, batch) -> None:
+    bind.execute(
+        sa.text(
+            "UPDATE customers"
+            " SET std_name = :std_name, tax_no = :tax_no"
+            " WHERE id = :id"
+        ),
+        batch,
+    )
 
 
 def upgrade() -> None:
@@ -219,21 +275,15 @@ def upgrade() -> None:
     )
 
     # ------------------------------------------------------------------
-    # Backfill. The std_name expression mirrors domain.masterdata.name_key:
-    # NFKC normalization, whitespace removal, then common punctuation trim.
+    # Backfill. std_name/tax_no go through Python (see _backfill_customer_keys
+    # and the D15 note in the module docstring); the remaining legacy columns
+    # are plain SQL because they carry no normalization semantics.
     # ------------------------------------------------------------------
+    _backfill_customer_keys(op.get_bind())
     op.get_bind().exec_driver_sql(
-        r"""
+        """
         UPDATE customers
-        SET std_name = btrim(
-                regexp_replace(
-                    normalize(COALESCE(name, ''), NFKC),
-                    '[[:space:]　]+', '', 'g'
-                ),
-                '，,。.;；、'
-            ),
-            tax_no = NULLIF(upper(btrim(COALESCE(credit_code, ''))), ''),
-            stage = '线索',
+        SET stage = '线索',
             pool_status = CASE
                 WHEN claim_status = '总经理锁定' THEN 'locked'
                 WHEN pool = 'public' THEN 'public'

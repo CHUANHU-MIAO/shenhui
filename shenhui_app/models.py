@@ -362,14 +362,23 @@ class Customer(db.Model):
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
     address = db.Column(db.String(255))
     remark = db.Column(db.Text)
-    # 旧字段保留一期兼容；新代码以 pool_status 为准。
+    # 池状态（V1.3 §5.4/§5.5）：pool_status 是唯一权威，三值 private/public/locked。
+    # 旧 pool 只保留 private/public 二值语义，由 before_insert/before_update
+    # 从 pool_status 单向双写（locked → public），供仍在读 customer.pool 的老调用方
+    # 兼容（AGENTS §6.4：新增字段 + 回填 + 双写/兼容读取，不删旧列）。
     pool = db.Column(db.String(16), default="private", index=True)
     pool_status = db.Column(
         db.String(16), nullable=False,
         server_default=db.text("'private'"), index=True,
     )
     customer_type = db.Column(db.String(16))
+    # 认领审批状态：只存 domain.customer_pool 的固定枚举
+    # （"" / 待审批 / 已通过 / 已驳回），权威枚举在 CustomerClaim.status；
+    # 绝不再承载「总经理锁定」（历史字面量由 normalize_claim_status 转写为
+    # pool_status='locked'）。
     claim_status = db.Column(db.String(16), default="")
+    # 释放原因：表 5-4 的字典编码（domain.customer_pool.RELEASE_REASONS），
+    # 不允许自由文本；分区由该编码归类映射，不落物理表（§5.6）。
     release_reason = db.Column(db.String(32))
     last_followup_date = db.Column(db.Date)
     last_followup_at = db.Column(db.DateTime)
@@ -405,42 +414,113 @@ class Customer(db.Model):
 
 
 def _canonical_tax_no(value):
-    return (value or "").strip().upper() or None
+    """兼容旧调用点：税号口径统一由 domain.masterdata.tax_no_key 提供。"""
+    from domain.masterdata import tax_no_key
+
+    return tax_no_key(value)
 
 
-def _legacy_pool_status(customer):
-    if customer.claim_status == "总经理锁定":
-        return "locked"
-    if customer.pool == "public":
-        return "public"
-    return "private"
+@event.listens_for(Customer.pool_status, "set")
+def _mark_pool_status_explicit(target, value, oldvalue, initiator):
+    """记录"调用方显式赋过 pool_status"（**同值赋值也算**）。
+
+    ``attrs.pool_status.history`` 分辨不出"显式写回原值"和"根本没写"——同值赋值
+    不产生 history。而 A2 的兼容路径必须在同一次写入里给出优先级：显式
+    ``pool_status`` 永远压过旧 ``pool``。这里用 ``InstanceState.info`` 记一个
+    一次性标记，两个 flush 钩子消费后立即 pop。
+
+    钩子内部的赋值（``_assign_pool_status``）带 ``pool_status_internal`` 标记，
+    不会被误记成调用方显式写入。
+    """
+    state = inspect(target)
+    if state.info.get("pool_status_internal"):
+        return
+    state.info["pool_status_explicit"] = True
+
+
+def _assign_pool_status(target, status):
+    """钩子内部写 pool_status：不标记为"调用方显式写入"。"""
+    state = inspect(target)
+    state.info["pool_status_internal"] = True
+    try:
+        target.pool_status = status
+    finally:
+        state.info.pop("pool_status_internal", None)
 
 
 @event.listens_for(Customer, "before_insert")
 def _fill_customer_v13_fields(mapper, connection, target):
-    """旧调用方只写 credit_code/pool 时，同步写入 V1.3 字段。"""
+    """V1.3 字段双写：新库写入只认 pool_status，旧 pool 单向跟随。
+
+    旧调用方（脚本 / 老夹具）只给 ``credit_code`` / ``pool`` 时在这里换算一次：
+    ``pool_status`` 为空（或非法）**且本次没有显式赋值**才回落到旧 ``pool`` 口径；
+    显式给了 ``pool_status``（哪怕与旧 ``pool`` 冲突）一律以它为准，绝不反向覆盖
+    （D5 的共同根因）。
+    """
+    from domain.customer_pool import (legacy_pool_value, normalize_claim_status,
+                                      normalize_pool_status,
+                                      pool_status_from_legacy_pool)
     from domain.masterdata import name_key
 
     target.std_name = name_key(target.name)
     target.tax_no = _canonical_tax_no(target.tax_no or target.credit_code)
     target.stage = target.stage or "线索"
-    if not target.pool_status:
-        target.pool_status = _legacy_pool_status(target)
+    state = inspect(target)
+    explicit = state.info.pop("pool_status_explicit", False)
+    status = normalize_pool_status(target.pool_status)
+    if status is None or not explicit:
+        # 未显式给 pool_status（或给了非法值）：按旧 pool 口径换算
+        status = pool_status_from_legacy_pool(target.pool)
+    clean_claim, forced_status = normalize_claim_status(target.claim_status)
+    target.claim_status = clean_claim
+    if forced_status and not explicit:
+        # 历史「总经理锁定」字面量：声明了 pool_status 时以显式值为准，绝不覆盖；
+        # 字面量本身仍被上面的清理动作抹掉（永远落不了库）
+        status = forced_status
+    _assign_pool_status(target, status)
+    target.pool = legacy_pool_value(status)
     if target.is_deleted is None:
         target.is_deleted = False
 
 
 @event.listens_for(Customer, "before_update")
 def _sync_customer_v13_fields(mapper, connection, target):
-    """名称、税号和旧池字段变更时，保持 V1.3 字段一致。"""
+    """名称/税号归一 + pool_status 权威的双写兼容。
+
+    方向是单向的（§5.4/§5.5）：
+
+    * 本次 flush 显式赋过 ``pool_status`` → 它是权威，旧 ``pool`` 跟随它，
+      即使旧 ``pool`` 同批写了别的值（显式权威压过旧字段）；
+    * 只改了旧 ``pool``（老代码 / 老夹具唯一的写法）→ 接受这一次旧口径输入，
+      换算进 ``pool_status``（过渡性兼容路径，不是反向覆盖）；
+    * 读到 ``claim_status='总经理锁定'`` 历史字面量 → 一律抹成 ``''``（库里旧行在
+      改任何其它字段时也清），并且**只有在本批没有显式 ``pool_status`` 时**才把这次
+      写入判为 locked；显式 ``pool_status`` 优先，绝不被字面量覆盖。
+    """
+    from domain.customer_pool import (legacy_pool_value, normalize_claim_status,
+                                      normalize_pool_status,
+                                      pool_status_from_legacy_pool)
     from domain.masterdata import name_key
 
     target.std_name = name_key(target.name)
     target.tax_no = _canonical_tax_no(target.tax_no or target.credit_code)
     state = inspect(target)
-    if (state.attrs.pool.history.has_changes()
-            or state.attrs.claim_status.history.has_changes()):
-        target.pool_status = _legacy_pool_status(target)
+    explicit = state.info.pop("pool_status_explicit", False)
+    status = normalize_pool_status(target.pool_status)
+    if explicit and status is not None:
+        pass  # 显式权威值：原样采纳
+    elif status is None or state.attrs.pool.history.has_changes():
+        # 旧调用方只写 pool（或 pool_status 空/非法）：接受旧口径输入
+        status = pool_status_from_legacy_pool(target.pool)
+    clean_claim, forced_status = normalize_claim_status(target.claim_status)
+    if forced_status:
+        # 只要读到历史字面量就必须抹掉（库里的旧行在改任何其它字段时也要清），
+        # 但显式给了 pool_status 时，字面量不再改 pool_status。
+        target.claim_status = clean_claim
+        if not explicit:
+            status = forced_status
+    _assign_pool_status(target, status)
+    target.pool = legacy_pool_value(status)
 
 
 class CustomerContact(db.Model):
@@ -1038,8 +1118,22 @@ class CustomerRelation(db.Model):
 
 
 class CustomerClaim(db.Model):
-    """公共池认领审批单：员工认领 → 上级部门经理审批 → 通过绑定/驳回回池。"""
+    """公共池认领审批单：员工认领 → 上级部门经理审批 → 通过绑定/驳回回池。
+
+    R2-2「同一条客户同一时间只允许一个有效认领申请」由部分唯一索引
+    ``ux_customer_claims_pending`` 在数据库层兜底（并发窗口靠它拦，服务层
+    负责给出业务提示）；索引口径必须与 0004 迁移逐字一致，否则
+    ``alembic check`` 会报 diff。
+    """
     __tablename__ = "customer_claims"
+    __table_args__ = (
+        db.Index(
+            "ux_customer_claims_pending",
+            "customer_id",
+            unique=True,
+            postgresql_where=db.text("status = 'pending'"),
+        ),
+    )
     id = db.Column(db.Integer, primary_key=True)
     customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), nullable=False, index=True)
     claimant_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)

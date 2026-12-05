@@ -57,7 +57,13 @@ with app.app_context():
             with context.begin_transaction():
                 context.run_migrations()
 
-    if context.is_offline_mode():
-        run_migrations_offline()
-    else:
-        run_migrations_online()
+    try:
+        if context.is_offline_mode():
+            run_migrations_offline()
+        else:
+            run_migrations_online()
+    finally:
+        # 程序化调用（versioning.prepare_database）会为每次迁移新建一个临时
+        # Flask app/Engine；用完立即释放，避免连接池与 ResourceWarning 泄漏。
+        if not context.is_offline_mode():
+            db.engine.dispose()
