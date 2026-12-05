@@ -44,6 +44,8 @@
       <th style="width:132px">地区</th>
       <th style="width:70px">等级</th>
       <th style="width:80px">状态</th>
+      <th style="width:72px">阶段</th>
+      <th style="width:88px">停滞天数</th>
       {% for f in cf_cols %}<th style="width:120px" title="{{ f.label }}">{{ f.label }}</th>{% endfor %}
       <th class="right" style="width:72px">合同</th>
       <th style="width:80px">责任人</th>
@@ -56,6 +58,7 @@
         <td>
           <b><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">{{ c.name }}</a></b>
           {% if c.id in linked_supplier_ids %}<span class="tag ac" style="margin-left:5px">兼供应商</span>{% endif %}
+          {% if c.id in coowner_ids %}<span class="tag" style="margin-left:5px">协办</span>{% endif %}
           {% if c.credit_code %}<div class="sub2 mono">{{ c.credit_code }}</div>{% endif %}
         </td>
         <td>
@@ -65,6 +68,8 @@
         <td class="nowrap">{{ c.region or '—' }}</td>
         <td class="nowrap">{% if c.level %}<span class="badge gold">{{ c.level }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
         <td><span class="badge {{ 'ok' if c.status=='合作中' else '' }}">{{ c.status }}</span></td>
+        <td class="nowrap">{% if c.stage %}<span class="badge">{{ c.stage }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+        <td class="nowrap num">{% set d = stale_days.get(c.id) %}{% if d is none %}<span class="muted small">—</span>{% else %}{{ d }} 天{% endif %}</td>
         {% set vals = cf_map.get(c.id, {}) %}
         {% for f in cf_cols %}
         <td class="cf-cell" title="{{ vals.get(f.field_key, '') }}">{{ vals.get(f.field_key, '') or '—' }}</td>
@@ -77,7 +82,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="{{ 9 + cf_cols|length }}">
+      <tr><td colspan="{{ 11 + cf_cols|length }}">
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16.5 8.5h4M18.5 6.5v4"/></svg>
           <p>没有符合条件的客户</p>

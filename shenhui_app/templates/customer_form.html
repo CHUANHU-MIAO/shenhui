@@ -11,7 +11,8 @@
   </div>
 </div>
 
-<form method="post" class="card form-sec" enctype="multipart/form-data">
+<form method="post" class="card form-sec" enctype="multipart/form-data"
+      action="{{ url_for('customers.edit_customer', cid=customer.id) if customer else url_for('customers.new_customer') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
 
@@ -21,6 +22,7 @@
       <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}"></div>
       <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" required></div>
       <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}" class="mono" placeholder="18 位，选填"></div>
+      <div class="field"><label>纳税人识别号（税号）</label><input name="tax_no" value="{{ get('tax_no') }}" class="mono" placeholder="留空时按信用代码派生"></div>
       <div class="field"><label>客户类型</label><select name="type"><option value="">请选择</option>
         {% set opts = dict_options('customer_type') %}
         {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
@@ -33,20 +35,35 @@
       </select></div>
       <div class="field"><label>状态</label><select name="status">
         {% for t in ['合作中','潜在客户','已终止'] %}<option value="{{ t }}" {{ 'selected' if get('status','合作中')==t }}>{{ t }}</option>{% endfor %}</select></div>
+      <div class="field"><label>客户阶段</label><select name="stage">
+        {% for s in stages %}<option value="{{ s }}" {{ 'selected' if get('stage','线索')==s }}>{{ s }}</option>{% endfor %}</select></div>
     </div>
   </div>
 
   <div class="fsec">
-    <div class="fsh"><span class="n">2</span>联系与归属<span class="hint">地区支持输入省/市/区县模糊搜索，也可手填</span></div>
+    <div class="fsh"><span class="n">2</span>联系与归属<span class="hint">地区支持输入省/市/区县模糊搜索，也可手填；归属变更请走「移交」</span></div>
     <div class="form-grid cols-3">
       <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
+      <div class="field"><label>地区编码</label><input name="region_code" value="{{ get('region_code') }}" class="mono" placeholder="行政区划代码，如 130400，选填"></div>
       <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
+      <div class="field"><label>联系人</label><input name="contact_name" value="{{ get('contact_name') }}" placeholder="选填，建档即写主联系人"></div>
+      <div class="field"><label>联系电话</label><input name="contact_phone" value="{{ get('contact_phone') }}" class="mono" placeholder="选填；查重会按标准化后精确比对"></div>
+      {% if customer %}
+      {# R1-8：归属只能经移交变更，编辑页只做只读展示，不下发可提交的归属控件 #}
+      <div class="field"><label>责任人</label>
+        <input value="{{ owner_label or '—' }}" disabled title="归属字段只能通过「移交」变更（V1.3 R1-8）">
+      </div>
+      <div class="field"><label>归属部门</label>
+        <input value="{{ dept_label or '—' }}" disabled title="归属部门随移交同事务更新（V1.3 R3-3）">
+      </div>
+      {% else %}
       <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
         {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
       <div class="field"><label>归属部门</label><select name="dept_id" data-searchable data-ss-placeholder="筛选部门"><option value="">—</option>
         {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
         {% if get('dept_id') and get('dept_id')|string not in depts|map(attribute='id')|map('string')|list %}<option value="{{ get('dept_id') }}" selected>原部门（已停用）</option>{% endif %}
       </select></div>
+      {% endif %}
       <div class="field"><label>双身份</label>
         <label class="check-line" style="height:34px">
           <input type="checkbox" name="also_supplier" value="1" {{ 'checked' if also_supplier_checked }}> 同时作为供应商
@@ -114,6 +131,44 @@
     </div>
   </div>
 
+  {% if form.get('duplicate_candidates') %}
+  <div class="fsec" style="border-color:var(--danger, #c0392b)">
+    <div class="fsh"><span class="n">!</span>疑似重复客户（已阻断保存）
+      <span class="hint">V1.3 表7-1：名称 / 税号 / 公共池与已删除档案命中即阻断，不能用关系说明放行</span></div>
+    <ul class="muted small">
+      {% for c in form.get('duplicate_candidates') %}
+      <li>{{ c.name }}（{{ c.customer_no }}）｜命中：{{ c.dimension_label }}｜{{ c.region }}{% if c.is_deleted %}｜档案已删除，可申请恢复{% elif c.pool_status in ('public', 'locked') %}｜在公共客户池，可申请认领{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if form.get('duplicate_warnings') %}
+  <div class="fsec" style="border-color:var(--warn)">
+    <div class="fsh"><span class="n">!</span>疑似重复提示（需填写主体关系说明）
+      <span class="hint">V1.3 R4-3：命中相似特征时，填写主体关系说明后方可保存；说明会写入备注，可在详情页查看</span></div>
+    <ul class="muted small">
+      {% for w in form.get('duplicate_warnings') %}
+      <li>{{ w.name }}（{{ w.customer_no }}）｜命中：{{ w.dimension_label }}{% if w.detail %}（{{ w.detail }}）{% endif %}｜{{ w.region }}</li>
+      {% endfor %}
+    </ul>
+    <div class="field full"><label>主体关系说明 <span class="req">*</span></label>
+      <textarea name="relation_note" placeholder="例如：同一集团下属不同法人主体，采购与开票主体不同">{{ form.get('relation_note') }}</textarea>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if confirm_key_change %}
+  <div class="fsec" style="border-color:var(--warn)">
+    <div class="fsh"><span class="n">!</span>关键字段变更需二次确认
+      <span class="hint">名称 / 税号 / 统一社会信用代码属于关键字段，确认后会写入操作日志（含操作人与前后值）。归属不在此列：归属变更只能走「移交」</span></div>
+    <label class="check-line">
+      <input type="checkbox" name="confirm" value="1" required>
+      我已确认修改上述关键字段，保存并留痕
+    </label>
+  </div>
+  {% endif %}
+
   <div class="fcatch">
     <button class="btn" type="submit">保存客户</button>
     <a class="btn ghost" href="{{ url_for('customers.list_customers') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
@@ -121,4 +176,212 @@
     <span class="muted small">保存后可在详情页补充跟进记录与联系人</span>
   </div>
 </form>
+
+{# ================= §13 客户关联关系（F7-1 / F7-2 / R7-1~R7-3 / R7-6） =================
+   入口只在已建档的编辑页出现；下拉框按名称/税号检索，数据源
+   /customers/<cid>/relations/search 只返回**当前操作人可见范围内**的客户。
+   保存前弹出预览（本客户 — 关系 — 关联客户），确认才提交 confirmed=1，
+   取消关闭弹窗、不落库；服务端仍会独立校验预览确认标记（R7-3：未确认不落库）。
+   独立表单放在主编辑表单之外（HTML 禁止表单嵌套）。 #}
+{% if customer and relation_entry %}
+<div class="card" id="relationSection">
+  <h2>关联客户 <span class="muted small">{{ relation_count }} / {{ relation_max }} 条</span></h2>
+  <p class="muted small" style="margin:-6px 0 12px">
+    V1.3 §13：一条记录双向生效，双方详情页右下角都能看到对方；关系描述必填、上限 50 字，
+    保存前需预览确认。关联不改变归属、不计业绩、不进回收与健康度统计。
+  </p>
+  {% if relation_error %}<div class="flash error" style="margin-bottom:12px">{{ relation_error }}</div>{% endif %}
+
+  {% if relation_preview %}
+  {# 服务端预览（无 JS 也能走完 F7-2）：确认才写入，取消即离开、不落库 #}
+  <div class="fsec" style="border-color:var(--warn);margin-bottom:14px">
+    <div class="fsh"><span class="n">!</span>关联预览
+      <span class="hint">确认后才写入；取消不落库（V1.3 F7-2）</span></div>
+    <div style="font-size:15px;line-height:2;padding:4px 0">
+      <b>{{ relation_preview.self_name }}</b>
+      <span class="muted">— 关系 —</span>
+      <b>{{ relation_preview.other_name }}</b>
+      <div class="muted small">关系描述：{{ relation_preview.desc }}</div>
+    </div>
+    <form method="post" action="{{ url_for('customers.relation_create', cid=customer.id) }}"
+          style="display:flex;gap:8px;align-items:center">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="other_id" value="{{ relation_preview.other_id }}">
+      <input type="hidden" name="relation_desc" value="{{ relation_preview.desc }}">
+      <input type="hidden" name="confirmed" value="1">
+      <button class="btn sm" type="submit">确认保存关联</button>
+      <a class="btn ghost sm" href="{{ url_for('customers.edit_customer', cid=customer.id) }}">取消</a>
+    </form>
+  </div>
+  {% endif %}
+
+  <form method="post" id="relationForm" action="{{ url_for('customers.relation_create', cid=customer.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="other_id" id="relationOtherId" value="">
+    <input type="hidden" name="confirmed" id="relationConfirmed" value="0">
+    <div class="form-grid cols-2">
+      <div class="field"><label>关联客户 <span class="req">*</span></label>
+        <div class="rp-wrap">
+          <input type="text" id="relationPicker" autocomplete="off"
+                 data-search-url="{{ url_for('customers.relation_search', cid=customer.id) }}"
+                 placeholder="输入名称 / 税号检索（只返回您可见范围内的客户）">
+          <div class="rp-panel" id="relationPanel" role="listbox" hidden></div>
+        </div>
+      </div>
+      <div class="field"><label>关系描述 <span class="req">*</span>
+        <span class="muted small">（≤ 50 字）</span></label>
+        <input name="relation_desc" id="relationDesc" maxlength="50"
+               placeholder="如：同一集团下的关联采购主体">
+      </div>
+    </div>
+    <button class="btn sm mt8" type="button" id="relationPreviewBtn">预览并保存</button>
+    <span class="muted small" style="margin-left:8px">
+      当前上限 {{ relation_max }} 条（V1.3 R7-6，可在系统设置里调整）；已有
+      {{ relation_count }} 条。
+    </span>
+
+    <div id="relationPreviewMask"
+         style="display:none;position:fixed;inset:0;background:rgba(20,18,14,.38);z-index:80;align-items:center;justify-content:center">
+      <div class="card" style="max-width:540px;width:92%;margin:0">
+        <h2 style="margin-top:0">关联预览</h2>
+        <div style="font-size:15px;line-height:1.9;padding:6px 0">
+          <b id="relPrevSelf">{{ customer.name }}</b>
+          <span class="muted">— 关系 —</span>
+          <b id="relPrevOther"></b>
+          <div class="muted small" id="relPrevDesc" style="margin-top:6px"></div>
+        </div>
+        <div class="muted small" style="margin-bottom:10px">
+          确认后写入一条双向记录，双方卡片互见；取消不落库。
+        </div>
+        <div style="display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn ghost sm" type="button" id="relationCancelBtn">取消</button>
+          <button class="btn sm" type="button" id="relationConfirmBtn">确认保存</button>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var form = document.getElementById('relationForm');
+  if (!form) return;
+  var picker = document.getElementById('relationPicker');
+  var panel = document.getElementById('relationPanel');
+  var hidden = document.getElementById('relationOtherId');
+  var desc = document.getElementById('relationDesc');
+  var confirmed = document.getElementById('relationConfirmed');
+  var mask = document.getElementById('relationPreviewMask');
+  var rows = [], active = -1, seq = 0, timer = null, pickedName = '';
+
+  function close() { panel.hidden = true; panel.innerHTML = ''; rows = []; active = -1; }
+
+  function pick(index) {
+    var row = rows[index];
+    if (!row) return;
+    hidden.value = row.id;
+    pickedName = row.name;
+    picker.value = row.name + '（' + row.customer_no + '）';
+    close();
+    picker.focus();
+  }
+
+  function render(list, keyword) {
+    panel.innerHTML = '';
+    rows = list || [];
+    active = -1;
+    if (!rows.length) {
+      var empty = document.createElement('div');
+      empty.className = 'rp-empty';
+      empty.textContent = keyword ? '没有匹配的客户（只检索您可见范围内的客户）' : '';
+      panel.appendChild(empty);
+      panel.hidden = false;
+      return;
+    }
+    rows.forEach(function (row, index) {
+      var el = document.createElement('div');
+      el.className = 'rp-item';
+      el.setAttribute('role', 'option');
+      var name = document.createElement('span');
+      name.className = 'rp-name';
+      name.textContent = row.name + '（' + row.customer_no + '）';
+      var path = document.createElement('span');
+      path.className = 'rp-path';
+      path.textContent = [row.region, row.tax_no].filter(Boolean).join(' · ');
+      el.appendChild(name);
+      el.appendChild(path);
+      el.addEventListener('mousedown', function (e) { e.preventDefault(); pick(index); });
+      panel.appendChild(el);
+    });
+    panel.hidden = false;
+  }
+
+  function markActive(next) {
+    var nodes = panel.querySelectorAll('.rp-item');
+    if (!nodes.length) return;
+    active = (next + nodes.length) % nodes.length;
+    for (var i = 0; i < nodes.length; i += 1) nodes[i].classList.toggle('on', i === active);
+    if (nodes[active] && nodes[active].scrollIntoView) nodes[active].scrollIntoView({ block: 'nearest' });
+  }
+
+  function query(keyword) {
+    var mine = ++seq;
+    fetch(picker.dataset.searchUrl + '?q=' + encodeURIComponent(keyword) + '&limit=20', {
+      credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' }
+    }).then(function (resp) {
+      return resp.ok ? resp.json() : { data: [] };
+    }).then(function (body) {
+      if (mine !== seq) return;
+      render(body.data || [], keyword);
+    }).catch(function () { if (mine === seq) close(); });
+  }
+
+  picker.addEventListener('input', function () {
+    hidden.value = '';          // 手改了文字就作废上一次选择（R7-2：必须是系统内已有客户）
+    pickedName = '';
+    var keyword = picker.value.trim();
+    clearTimeout(timer);
+    if (!keyword) { close(); return; }
+    timer = setTimeout(function () { query(keyword); }, 140);
+  });
+  picker.addEventListener('keydown', function (e) {
+    if (panel.hidden) {
+      if (e.key === 'ArrowDown' && picker.value.trim()) { e.preventDefault(); query(picker.value.trim()); }
+      return;
+    }
+    if (e.key === 'ArrowDown') { e.preventDefault(); markActive(active + 1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); markActive(active - 1); }
+    else if (e.key === 'Enter') { if (active >= 0) { e.preventDefault(); pick(active); } }
+    else if (e.key === 'Escape') { close(); }
+  });
+  picker.addEventListener('blur', function () { setTimeout(close, 130); });
+
+  function openPreview() {
+    var text = desc.value.trim();
+    if (!hidden.value) { window.alert('请先在下拉候选中选择一个关联客户'); picker.focus(); return; }
+    if (!text) { window.alert('关系描述必填（V1.3 R7-3）'); desc.focus(); return; }
+    if (text.length > 50) { window.alert('关系描述最多 50 字（V1.3 R7-3）'); desc.focus(); return; }
+    document.getElementById('relPrevOther').textContent = pickedName || picker.value;
+    document.getElementById('relPrevDesc').textContent = '关系描述：' + text;
+    mask.style.display = 'flex';
+  }
+
+  document.getElementById('relationPreviewBtn').addEventListener('click', openPreview);
+  document.getElementById('relationCancelBtn').addEventListener('click', function () {
+    mask.style.display = 'none';
+    confirmed.value = '0';      // 取消不落库
+  });
+  document.getElementById('relationConfirmBtn').addEventListener('click', function () {
+    confirmed.value = '1';
+    mask.style.display = 'none';
+    form.submit();              // 原生 submit 不触发下面的 onsubmit，避免二次弹窗
+  });
+  // 直接回车 / 点其它提交按钮：先弹预览，不直接把未确认的请求发出去
+  form.addEventListener('submit', function (e) {
+    if (confirmed.value !== '1') { e.preventDefault(); openPreview(); }
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

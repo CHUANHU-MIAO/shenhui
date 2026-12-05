@@ -6,7 +6,8 @@
 <div class="page-head">
   <div>
     <h1>公共客户池</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家 · 认领前仅显示企业名称与地区 · 认领后需部门经理审批</div>
+    <div class="sub">共 <b>{{ total }}</b> 家 · 认领前仅显示企业名称与地区 · 认领后需部门经理审批 ·
+      分区按释放原因归类映射（无效客户仍可认领）</div>
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
@@ -17,6 +18,14 @@
 <form method="get" class="fbar" role="search" aria-label="公共池筛选">
   <div class="fb-i grow"><input name="q" value="{{ filters.get('q','') }}" placeholder="企业名称"></div>
   <div class="fb-i"><input name="region" value="{{ filters.get('region','') }}" placeholder="所在地区"></div>
+  <div class="fb-i">
+    <select name="zone">
+      <option value="">全部分区（不含归档）</option>
+      {% for z in zones %}
+      <option value="{{ z }}" {{ 'selected' if filters.get('zone') == z }}>{{ z }}</option>
+      {% endfor %}
+    </select>
+  </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('crm.public_pool') }}">重置</a>
 </form>
@@ -27,28 +36,44 @@
     <thead><tr>
       <th style="width:120px">客户编号</th>
       <th style="min-width:260px">企业名称</th>
-      <th style="width:160px">所在地区</th>
-      <th class="right" style="width:180px">操作</th>
+      <th style="width:130px">所在地区</th>
+      <th style="width:100px">分区</th>
+      <th style="width:110px">池状态</th>
+      <th class="right" style="width:220px">操作</th>
     </tr></thead>
     <tbody>
     {% for c in customers %}
       <tr>
         <td>{{ c.customer_no }}</td>
-        <td><b>{{ c.name }}</b></td>
+        <td>
+          <b>{{ c.name }}</b>
+          {% if c.invalid %}<span class="badge">无效</span>{% endif %}
+          {% if c.reason_name %}<span class="muted small">（{{ c.reason_name }}）</span>{% endif %}
+        </td>
         <td>{{ c.region or '—' }}</td>
+        <td>{{ c.zone }}</td>
+        <td>{{ c.pool_status }}</td>
         <td class="right">
+          {% if c.claimable %}
           <form method="post" action="{{ url_for('crm.claim', cid=c.id) }}" style="display:inline">
             <button class="btn sm" type="submit" onclick="return confirm('确认认领该客户？提交后需部门经理审批。')">认领</button>
           </form>
+          {% else %}
+          <span class="muted small">归档客户不参与认领</span>
+          {% endif %}
           {% if can_lock %}
           <form method="post" action="{{ url_for('crm.lock_public', cid=c.id) }}" style="display:inline">
+            <select name="reason" aria-label="锁定原因">
+              <option value="">锁定原因（选填）</option>
+              {% for item in reason_items %}<option value="{{ item.code }}">{{ item.name }}</option>{% endfor %}
+            </select>
             <button class="btn sm ghost" type="submit" onclick="return confirm('锁定后员工将无法看到该客户，确认？')">锁定</button>
           </form>
           {% endif %}
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="4" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>公共池暂无客户</p></td></tr>
+      <tr><td colspan="6" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>公共池暂无客户</p></td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -60,4 +85,41 @@
     {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('crm.public_pool', page=page_num+1, **filters) }}">下一页</a>{% endif %}
   </div>
 </div>
+
+{% if can_lock and locked_customers %}
+<div class="card flush" style="margin-top:16px">
+  <div class="fsec" style="padding:16px 16px 0">
+    <h3>已锁定客户（仅总经理可见）</h3>
+    <p class="muted small">锁定期间不参与认领与回收、对销售员工不可见；解锁后回公共池可认领区。</p>
+  </div>
+  <div class="tbl-wrap tbl-scroll">
+  <table class="has-act">
+    <thead><tr>
+      <th style="width:120px">客户编号</th>
+      <th style="min-width:260px">企业名称</th>
+      <th style="width:130px">所在地区</th>
+      <th class="right" style="width:240px">操作</th>
+    </tr></thead>
+    <tbody>
+    {% for c in locked_customers %}
+      <tr>
+        <td>{{ c.customer_no }}</td>
+        <td><b>{{ c.name }}</b></td>
+        <td>{{ c.region or '—' }}</td>
+        <td class="right">
+          <form method="post" action="{{ url_for('crm.unlock_public', cid=c.id) }}" style="display:inline">
+            <select name="reason" aria-label="解锁原因">
+              <option value="">解锁原因（选填）</option>
+              {% for item in reason_items %}<option value="{{ item.code }}">{{ item.name }}</option>{% endfor %}
+            </select>
+            <button class="btn sm" type="submit" onclick="return confirm('确认解锁该客户？')">解锁</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>移交客户</h1>
-    <div class="sub">移交后原持有人立即失去该客户查看权限 · 全程留痕</div>
+    <div class="sub">移交后原持有人立即失去该客户查看权限 · 协办关系默认保留 · 全程留痕</div>
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('customers.customer_detail', cid=customer.id) }}">返回详情</a></div>
 </div>
@@ -17,6 +17,7 @@
     <div class="frow"><label>客户名称</label><div>{{ customer.name }}</div></div>
     <div class="frow"><label>当前持有人</label><div>{{ customer.owner_name or '—' }}</div></div>
     <div class="frow"><label>所属部门</label><div>{{ customer.dept.name if customer.dept else '—' }}</div></div>
+    <div class="frow"><label>协办人</label><div>{{ coowner_count }} 人{% if coowner_count %}（R6-6：候选已优先展示其协办人）{% endif %}</div></div>
   </div>
 
   <form method="post" action="{{ url_for('crm.transfer', cid=customer.id) }}">
@@ -27,11 +28,26 @@
         <select id="to_user_id" name="to_user_id" required>
           <option value="">请选择</option>
           {% for u in candidates %}
-          <option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>
+          <option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）{% if u.id in coowner_ids %}· 协办{% endif %}</option>
           {% endfor %}
         </select>
       </div>
-      <div class="frow"><label for="reason">移交原因</label><input id="reason" name="reason" placeholder="选填"></div>
+      <div class="frow">
+        <label for="reason">移交原因<em>*</em></label>
+        <select id="reason" name="reason" required>
+          <option value="">请选择原因</option>
+          {% for item in reason_items %}
+          <option value="{{ item.code }}">{{ item.name }}（{{ item.code }}）</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="frow">
+        <label for="note">备注<em>*</em></label>
+        <textarea id="note" name="note" rows="2" required placeholder="交接复盘用：说明本次移交的背景与交接事项"></textarea>
+      </div>
+      <div class="frow"><label style="display:inline-flex;align-items:center;gap:6px">
+        <input type="checkbox" name="clear_coowners" value="1"> 同时清空协办人（R3-4，默认保留）
+      </label></div>
     </div>
     <div class="fcatch">
       <label style="display:inline-flex;align-items:center;gap:6px">

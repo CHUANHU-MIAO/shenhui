@@ -29,7 +29,7 @@
   <div class="stat {{ 'v-danger' if result.skipped else '' }}">
     <div class="top"><span class="label">跳过</span><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></span></div>
     <div class="num">{{ result.skipped }}<span class="unit">条</span></div>
-    <div class="sub">{% if result.skipped %}见下方原因，改完可重新上传{% else %}没有异常行{% endif %}</div>
+    <div class="sub">{% if result.skipped %}见下方原因（逐行含行号），改完可重新上传{% else %}没有异常行{% endif %}</div>
   </div>
 </div>
 
@@ -114,7 +114,7 @@
           <td>{% if it.data.get('level') %}<span class="badge gold">{{ it.data.get('level') }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
           <td class="nowrap">{{ it.data.get('owner_name') or '导入人' }}</td>
           <td>
-            {% for e in it.errors %}<div class="chk bad">{{ e }}</div>{% endfor %}
+            {% for e in it.errors %}<div class="chk bad">{% if '重复' in e %}<span class="badge danger">重复</span> {% endif %}{{ e }}</div>{% endfor %}
             {% for w in it.warnings %}<div class="chk warn">{{ w }}</div>{% endfor %}
             {% if not it.errors and not it.warnings %}<span class="badge ok">可导入</span>{% endif %}
           </td>

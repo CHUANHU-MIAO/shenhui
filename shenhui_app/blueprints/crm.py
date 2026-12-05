@@ -1,28 +1,37 @@
-"""CRM 客户资产流转表现层：公共池、认领审批、移交/释放、进展看板、离职交接。
+"""CRM 客户资产流转表现层：公共池、认领审批、移交/释放/锁定/解锁、进展看板、离职交接。
 
 业务规则在 services/customer_transfer_service.py、services/customer_health_service.py，
-可见性在 utils/customer_scope.py；本模块只接参数、鉴权、调服务、渲染/跳转。
+池状态/释放原因字典在 domain/customer_pool.py，可见性在 utils/customer_scope.py；
+本模块只接参数、鉴权、调服务、渲染/跳转（AGENTS §2.2）。
 
 全部入口受 crm_enabled() 开关保护：关闭时 404，避免存量部署出现半成品页面。
 """
 from flask import (Blueprint, abort, flash, redirect, render_template,
                    request, url_for)
 from flask_login import current_user, login_required
+from sqlalchemy import or_
 
 from config import crm_enabled
 from decorators import module_permission
+from domain import customer_pool as pool_rules
 from extensions import db
-from models import Customer, CustomerClaim, User
+from models import Customer, CustomerClaim, CustomerCoOwner, User
 from repositories import customer_repo as repo
+from services import customer_coowner_service as coowners
 from services import customer_transfer_service as flow
 from services import customer_health_service as health
 from utils.audit import write_log
+from utils.context_factory import build_permission_context
 from utils.customer_scope import (can_approve_claim, can_release_or_lock,
                                   can_transfer, crm_mode, in_sales_scope,
                                   public_masked, public_query, role_of,
                                   visible_customer_query)
 
 bp = Blueprint("crm", __name__)
+
+# 公共池列表每页条数、锁定区最多展示条数（避免无分页的长列表）
+PER_PAGE = 20
+LOCKED_PREVIEW = 50
 
 
 def _guard():
@@ -33,35 +42,102 @@ def _guard():
 
 def _customer(cid):
     customer = db.session.get(Customer, cid)
-    if customer is None:
+    if customer is None or customer.is_deleted:
         abort(404)
     return customer
 
 
+# 模板只读钩子：把服务层的「谁能管理协办」「上限几人」口径带进模板，避免在 Jinja 里
+# 复制一遍规则。模板显隐只影响观感，真正的权限判定在 customer_coowner_service 强制。
+@bp.app_template_global("can_manage_coowners")
+def _tpl_can_manage_coowners(customer, user=None):
+    return coowners.can_manage_coowners(customer, user or current_user)
+
+
+@bp.app_template_global("coowner_quota")
+def _tpl_coowner_quota():
+    return coowners.MAX_ACTIVE_COOWNERS
+
+
 # -------------------------------------------------------------- 公共客户池
+
+def _pool_row(customer):
+    """公共池行：脱敏白名单 + §5.5 分区标注（无效客户区/归档 + 原因名）。
+
+    只加"分区/原因"这类 V1.3 明确要求的展示口径，不扩白名单字段
+    （R2-1：联系人/电话/地址/进展一律不下发）。
+    """
+    row = public_masked(customer)
+    row["zone"] = pool_rules.release_zone(customer.release_reason)
+    row["invalid"] = pool_rules.is_invalid_reason(customer.release_reason)
+    row["claimable"] = pool_rules.is_claimable_reason(customer.release_reason)
+    row["reason_name"] = pool_rules.release_reason_label(customer.release_reason)
+    return row
+
+
+def _zone_query(query, zone):
+    """按释放原因归类映射生成视图筛选条件（§5.6：分区不落物理表）。
+
+    默认视图排除「归档」（客户停业或转产，不进公共池列表）；显式选归档才看。
+    """
+    if zone == pool_rules.ZONE_INVALID:
+        return query.filter(Customer.release_reason.in_(pool_rules.INVALID_ZONE_CODES))
+    if zone == pool_rules.ZONE_CLAIMABLE:
+        return query.filter(or_(
+            Customer.release_reason.is_(None),
+            Customer.release_reason.in_(pool_rules.CLAIMABLE_ZONE_CODES),
+        ))
+    if zone == pool_rules.ZONE_ARCHIVED:
+        return query.filter(Customer.release_reason.in_(pool_rules.ARCHIVED_ZONE_CODES))
+    # 未选分区：排除归档，NULL 原因（历史/未释放的公共客户）归入可认领区
+    return query.filter(or_(
+        Customer.release_reason.is_(None),
+        Customer.release_reason.notin_(pool_rules.ARCHIVED_ZONE_CODES),
+    ))
+
 
 @bp.route("/crm/public")
 @login_required
 @module_permission("customer", "view")
 def public_pool():
-    """公共池：未绑定前只显示企业名称+地区（服务端白名单脱敏）。"""
+    """公共池：认领前只显示企业名称+地区（服务端白名单脱敏）。
+
+    分区按释放原因归类映射（可认领区 / 无效客户区 / 归档），无效客户标注「无效」
+    且仍可被认领（§5.5）。总经理可在此看到已锁定客户并发起解锁。
+    """
     _guard()
     q = (request.args.get("q") or "").strip()
     region = (request.args.get("region") or "").strip()
-    query = public_query(q, region)
+    zone = (request.args.get("zone") or "").strip()
+    query = _zone_query(public_query(q, region), zone)
     total = query.count()
-    per_page = 20
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    pages = max(1, (total + per_page - 1) // per_page)
+    pages = max(1, (total + PER_PAGE - 1) // PER_PAGE)
     page = min(page, pages)
     rows = query.order_by(Customer.created_at.desc()).offset(
-        (page - 1) * per_page).limit(per_page).all()
+        (page - 1) * PER_PAGE).limit(PER_PAGE).all()
+    can_lock = can_release_or_lock(current_user)
+    locked = []
+    if can_lock:
+        locked = (
+            Customer.query.filter(
+                Customer.pool_status == pool_rules.LOCKED,
+                Customer.is_deleted.is_(False),
+            )
+            .order_by(Customer.created_at.desc())
+            .limit(LOCKED_PREVIEW)
+            .all()
+        )
     return render_template(
         "crm_public_pool.html",
-        customers=[public_masked(c) for c in rows],
+        customers=[_pool_row(c) for c in rows],
         total=total, page_num=page, pages=pages,
         filters=request.args.to_dict(),
-        can_lock=can_release_or_lock(current_user),
+        can_lock=can_lock,
+        locked_customers=[_pool_row(c) for c in locked],
+        zones=(pool_rules.ZONE_CLAIMABLE, pool_rules.ZONE_INVALID,
+               pool_rules.ZONE_ARCHIVED),
+        reason_items=pool_rules.lock_reason_items(),
     )
 
 
@@ -86,17 +162,49 @@ def claim(cid):
 @login_required
 @module_permission("customer", "edit")
 def lock_public(cid):
-    """总经理锁定公共客户：员工侧立即不可见。"""
+    """总经理锁定公共客户：员工侧立即不可见（pool_status=locked）。
+
+    原因选填，但给了就必须是锁定原因字典编码（#12：路由只做参数校验）。
+    """
     _guard()
     if not can_release_or_lock(current_user):
         abort(403)
+    reason = (request.form.get("reason") or "").strip()
+    if pool_rules.normalize_optional_reason(reason, pool_rules.LOCK_REASONS) is None:
+        flash(f"锁定原因「{reason}」不在字典范围", "error")
+        return redirect(url_for("crm.public_pool"))
     customer = _customer(cid)
     try:
-        flow.lock(customer, reason=request.form.get("reason", ""))
+        flow.lock(customer, actor=current_user, reason=reason)
     except flow.TransferError as exc:
         flash(str(exc), "error")
     else:
         flash("已锁定，该客户对员工不可见", "success")
+    return redirect(url_for("crm.public_pool"))
+
+
+@bp.route("/crm/public/<int:cid>/unlock", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def unlock_public(cid):
+    """解除总经理锁定，客户回公共池可认领区（locked → public）。
+
+    #22：服务层 flow.unlock 早已存在但无路由暴露，这里补上。
+    """
+    _guard()
+    if not can_release_or_lock(current_user):
+        abort(403)
+    reason = (request.form.get("reason") or "").strip()
+    if pool_rules.normalize_optional_reason(reason, pool_rules.LOCK_REASONS) is None:
+        flash(f"解锁原因「{reason}」不在字典范围", "error")
+        return redirect(url_for("crm.public_pool"))
+    customer = _customer(cid)
+    try:
+        flow.unlock(customer, actor=current_user, reason=reason)
+    except flow.TransferError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("已解锁，该客户重新出现在公共池", "success")
     return redirect(url_for("crm.public_pool"))
 
 
@@ -149,20 +257,39 @@ def decide_claim(cid, action):
 @login_required
 @module_permission("customer", "edit")
 def transfer(cid):
-    """客户移交：经理本部门内、总经理跨部门；接收人下拉按角色收敛。"""
+    """客户移交：经理本部门内、总经理跨部门；接收人下拉按角色收敛。
+
+    R3-6：原因（字典编码）与备注都必填；R3-4：可勾选同时清空协办人；
+    R3-7：协办人不能发起移交（也不能作为确认人）。
+    """
     _guard()
     customer = _customer(cid)
     role = role_of(current_user)
     # 可见性 + 移交权限双重校验
     from utils.customer_scope import in_scope
-    if not in_scope(customer, current_user) or not can_transfer(current_user, customer):
+    if not in_scope(customer, current_user) or not can_transfer(customer, build_permission_context(current_user)):
+        abort(403)
+    # R3-7：协办人不能发起移交（前端隐藏按钮不作为权限控制，服务端强制）
+    is_coowner = db.session.query(CustomerCoOwner).filter(
+        CustomerCoOwner.customer_id == customer.id,
+        CustomerCoOwner.user_id == current_user.id,
+        CustomerCoOwner.status == "active",
+    ).first() is not None
+    if is_coowner:
         abort(403)
     candidates = repo.active_users()
     if role == "manager":
         candidates = [u for u in candidates if u.dept_id == current_user.dept_id]
     candidates = [u for u in candidates if u.id != customer.owner_id]
+    # R6-6：接收人候选优先展示该客户的协办人，并在确认界面标注该客户协办人数。
+    coowner_ids = coowners.coowner_user_ids(customer)
+    candidates = coowners.order_handover_candidates(customer, candidates)
     if request.method == "GET":
-        return render_template("crm_transfer.html", customer=customer, candidates=candidates)
+        return render_template(
+            "crm_transfer.html", customer=customer, candidates=candidates,
+            reason_items=pool_rules.transfer_reason_items(),
+            coowner_ids=coowner_ids, coowner_count=len(coowner_ids),
+        )
     to_id = request.form.get("to_user_id", type=int)
     target = db.session.get(User, to_id) if to_id else None
     if target is None or target not in candidates:
@@ -172,8 +299,19 @@ def transfer(cid):
     if request.form.get("confirm") != "1":
         flash("未确认移交，未做任何变更", "error")
         return redirect(url_for("crm.transfer", cid=cid))
+    # R3-6：原因与备注必填，且原因必须是字典编码
+    reason = (request.form.get("reason") or "").strip()
+    note = (request.form.get("note") or "").strip()
+    if pool_rules.normalize_optional_reason(reason, pool_rules.TRANSFER_REASONS) is None:
+        flash(f"移交原因「{reason}」不在字典范围", "error")
+        return redirect(url_for("crm.transfer", cid=cid))
+    if not reason or not note:
+        flash("移交必须选择原因并填写备注（V1.3 R3-6）", "error")
+        return redirect(url_for("crm.transfer", cid=cid))
+    clear_coowners = request.form.get("clear_coowners") == "1"
     try:
-        flow.transfer(customer, target, reason=request.form.get("reason", ""))
+        flow.transfer(customer, target, actor=current_user, reason=reason,
+                      note=note, clear_coowners=clear_coowners)
     except flow.TransferError as exc:
         flash(str(exc), "error")
     else:
@@ -185,18 +323,73 @@ def transfer(cid):
 @login_required
 @module_permission("customer", "edit")
 def release(cid):
-    """总经理把私有客户释放回公共池。"""
+    """总经理把私有客户释放回公共池：原因必填且必须是表 5-4 编码（R2-8）。"""
     _guard()
     if not can_release_or_lock(current_user):
         abort(403)
     customer = _customer(cid)
+    reason = (request.form.get("reason") or "").strip()
+    if not pool_rules.is_release_reason(reason):
+        flash("释放必须选择原因（表 5-4 字典编码），未做任何变更", "error")
+        return redirect(url_for("customers.list_customers"))
     try:
-        flow.release(customer, reason=request.form.get("reason", ""))
+        flow.release(customer, actor=current_user, reason=reason,
+                     note=(request.form.get("note") or "").strip())
     except flow.TransferError as exc:
         flash(str(exc), "error")
     else:
         flash("已释放到公共客户池", "success")
     return redirect(url_for("customers.list_customers"))
+
+
+# -------------------------------------------------------------- 协办人（表 3-2）
+
+@bp.route("/crm/customers/<int:cid>/coowners/add", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def coowner_add(cid):
+    """添加协办人：参数校验 → 服务层（权限/上限/日志/通知都在这层强制）。
+
+    员工调用 → 服务层抛 :class:`CoownerPermissionError` → 403（不靠前端隐藏按钮）。
+    """
+    _guard()
+    customer = _customer(cid)
+    user_id = request.form.get("user_id", type=int)
+    user = db.session.get(User, user_id) if user_id else None
+    if user is None:
+        flash("请选择要添加的协办人", "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    try:
+        row = coowners.add_coowner(customer, user, actor=current_user)
+    except coowners.CoownerPermissionError:
+        abort(403)
+    except coowners.CoownerError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"已添加协办人 {row.user.real_name if row.user else user.real_name}", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/crm/customers/<int:cid>/coowners/<int:coowner_id>/remove",
+          methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def coowner_remove(cid, coowner_id):
+    """解除协办人：软失效 + 通知 + 操作日志；协办人自己调（解除自己）→ 403。"""
+    _guard()
+    customer = _customer(cid)
+    row = db.session.get(CustomerCoOwner, coowner_id)
+    if row is None or row.customer_id != customer.id:
+        abort(404)
+    try:
+        coowners.remove_coowner(customer, row.user, actor=current_user)
+    except coowners.CoownerPermissionError:
+        abort(403)
+    except coowners.CoownerError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"已解除协办人 {row.user.real_name if row.user else ''}", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
 
 
 # -------------------------------------------------------------- 进展看板
@@ -282,16 +475,26 @@ def handover(uid):
         abort(404)
     if role_of(current_user) == "manager" and leaving.dept_id != current_user.dept_id:
         abort(403)
-    owned = Customer.query.filter_by(owner_id=uid, pool="private").all()
+    owned = Customer.query.filter_by(
+        owner_id=uid, pool_status=pool_rules.PRIVATE,
+    ).filter(Customer.is_deleted.is_(False)).all()
     if request.method == "GET":
         return render_template(
             "crm_handover.html", leaving=leaving, owned=owned,
             candidates=[u for u in repo.active_users() if u.id != uid],
+            reason_items=pool_rules.reason_display_items(),
         )
     mode = request.form.get("mode")
     ids = [int(x) for x in request.form.getlist("customer_ids") if x.isdigit()]
     if mode == "release":
-        n = flow.batch_release(leaving, customer_ids=ids or None)
+        # R2-8：批量释放同样强制释放原因字典编码（#10 去掉硬编码默认值）
+        reason = (request.form.get("reason") or "").strip()
+        if not pool_rules.is_release_reason(reason):
+            flash("批量释放必须选择释放原因（表 5-4 字典编码），未做任何变更", "error")
+            return redirect(url_for("crm.handover", uid=uid))
+        n = flow.batch_release(leaving, actor=current_user, reason=reason,
+                               note=(request.form.get("note") or "").strip(),
+                               customer_ids=ids or None)
         flash(f"已释放 {n} 家客户到公共池", "success")
     elif mode == "transfer":
         to = db.session.get(User, request.form.get("to_user_id", type=int))

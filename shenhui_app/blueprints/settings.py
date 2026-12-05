@@ -47,7 +47,16 @@ SECTION_KEYS = {
         "unit_name", "system_name", "attachment_max_mb", "expiry_categories",
         "backup_at", "backup_mirror",
     ],
-    "crm": ["crm_enabled", "crm_sales_depts", "crm_stale_days"],
+    "crm": [
+        "crm_enabled", "crm_sales_depts", "crm_stale_days",
+        # V1.3 §7.3：查重规则参数（阈值、是否阻断、后缀清单）可在配置中调整
+        "crm_dup_name_suffixes", "crm_dup_strip_brackets",
+        "crm_dup_block_name", "crm_dup_block_tax_no",
+        "crm_dup_block_pool_deleted", "crm_dup_address_threshold",
+        "crm_dup_scan_limit", "crm_dup_relation_note_required",
+        # V1.3 R7-6：单个客户有效关联上限（默认 20 条，可配置）
+        "crm_relation_max",
+    ],
     "dingtalk": [
         "dingtalk_app_key", "dingtalk_app_secret", "dingtalk_corp_id",
         "dingtalk_root_dept", "dingtalk_sample_process_code",
@@ -118,10 +127,58 @@ def _dingtalk_stats():
     }
 
 
+def _crm_dup_values():
+    """查重规则参数的当前生效值（未配置时回填默认值）。
+
+    默认值一律从 ``domain.masterdata`` / ``utils.customer_duplicate`` 取，
+    模板里不复制规则常量（AGENTS §2.7：规则不得硬编码在页面）。
+    """
+    from domain.masterdata import (DEFAULT_NAME_SUFFIXES,
+                                   DEFAULT_STRIP_BRACKETS,
+                                   NAME_STRIP_BRACKETS_SETTING,
+                                   NAME_SUFFIXES_SETTING)
+    from utils import customer_duplicate as duplicate
+
+    return {
+        "name_suffixes": get_setting(
+            NAME_SUFFIXES_SETTING, ",".join(DEFAULT_NAME_SUFFIXES)),
+        "strip_brackets": get_setting(
+            NAME_STRIP_BRACKETS_SETTING, "1" if DEFAULT_STRIP_BRACKETS else "0"),
+        "block_name": get_setting(duplicate.SETTING_BLOCK_NAME, "1"),
+        "block_tax_no": get_setting(duplicate.SETTING_BLOCK_TAX_NO, "1"),
+        "block_pool_deleted": get_setting(
+            duplicate.SETTING_BLOCK_POOL_DELETED, "1"),
+        "address_threshold": get_setting(
+            duplicate.SETTING_ADDRESS_THRESHOLD,
+            f"{duplicate.DEFAULT_ADDRESS_THRESHOLD:.2f}"),
+        "scan_limit": get_setting(
+            duplicate.SETTING_SCAN_LIMIT, str(duplicate.DEFAULT_SCAN_LIMIT)),
+        "relation_note_required": get_setting(
+            duplicate.SETTING_RELATION_NOTE_REQUIRED, "1"),
+    }
+
+
+def _crm_relation_values():
+    """关联关系（V1.3 §13）参数的默认值。
+
+    默认值从服务层常量取，模板里不复制规则数字（AGENTS §2.7 / R7-6）。
+    """
+    from services.customer_relation_service import (DEFAULT_MAX_ACTIVE_RELATIONS,
+                                                    MAX_DESC_LEN)
+
+    return {
+        "max_default": DEFAULT_MAX_ACTIVE_RELATIONS,
+        "desc_max": MAX_DESC_LEN,
+    }
+
+
 def _render_settings(tab):
     from jobs.backup_job import list_backups
 
     extra = _dingtalk_stats() if tab == "dingtalk" else {}
+    if tab == "crm":
+        extra["dup"] = _crm_dup_values()
+        extra["relation"] = _crm_relation_values()
     return render_template(
         f"settings_{tab}.html",
         s=_settings_values(),

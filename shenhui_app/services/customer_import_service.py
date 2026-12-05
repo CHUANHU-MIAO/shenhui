@@ -11,9 +11,12 @@ import time
 from datetime import date
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
+
 from config import CUSTOMER_TYPES, DATA_DIR
 from domain import customer as customer_rules
 from domain.custom_field import FieldError, validate_value
+from domain.masterdata import name_key, tax_no_key
 from extensions import db
 from models import Customer, User
 from repositories import customer_repo as repo
@@ -38,6 +41,38 @@ def _user_map():
         if u.username:
             mapping[u.username] = u
     return mapping
+
+
+def _row_keys(data):
+    """一行的 V1.3 归一键：(std_name, tax_no)。
+
+    导入模板没有独立税号列，税号与信用代码同源（模型钩子也是
+    ``tax_no_key(tax_no or credit_code)``），所以这里用同一口径取键。
+    """
+    std = name_key(data.get("name"))
+    tax = tax_no_key(data.get("tax_no") or data.get("credit_code"))
+    return std, tax
+
+
+def _existing_key_maps():
+    """库内有效档案的归一键 → (customer_no, name, is_deleted)；一次查询，逐行比对。
+
+    R4-1「所有查重入口共用同一校验服务」：这里不自己拼键，直接复用
+    ``utils.customer_duplicate.existing_key_maps``（同一 ``name_key`` /
+    ``tax_no_key``，且默认包含已删除档案——表7-1 第五行要求已删除也参与阻断，D33）。
+    """
+    from utils import customer_duplicate as duplicate
+
+    return duplicate.existing_key_maps()
+
+
+def _hit_text(hit):
+    """命中对象文案；已删除档案要给「可申请恢复」的指引（表7-1 第五行）。"""
+    no, name = hit[0], hit[1]
+    deleted = bool(hit[2]) if len(hit) > 2 else False
+    if deleted:
+        return f"{name}（{no}，已删除，可申请恢复）"
+    return f"{name}（{no}）"
 
 
 def _header_map(headers, fields):
@@ -71,7 +106,7 @@ def build_preview(raw, filename):
         raise ValueError("表头里找不到「客户名称」列，请先下载模板对照")
 
     users = _user_map()
-    seen_no, seen_code = set(), set()
+    seen_no, seen_code, seen_name = set(), {}, {}
     items = []
     for idx, row in enumerate(rows, start=2):
         data, custom_raw = {}, {}
@@ -89,6 +124,13 @@ def build_preview(raw, filename):
         name = (data.get("name") or "").strip()
         if not name:
             errors.append("客户名称为空")
+        else:
+            # 文件内名称归一后重复（A5）：先在本文件里拦一道
+            std_key = name_key(name)
+            if std_key and std_key in seen_name:
+                errors.append(f"文件内客户名称与第 {seen_name[std_key]} 行归一后重复")
+            else:
+                seen_name[std_key] = idx
 
         no = (data.get("customer_no") or "").strip()
         if no:
@@ -100,11 +142,14 @@ def build_preview(raw, filename):
 
         code = (data.get("credit_code") or "").strip()
         if code:
-            if code in seen_code:
-                errors.append(f"文件内信用代码 {code} 重复")
+            # D35：文件内查重必须与「对库比对」同口径（tax_no_key 去空白转大写），
+            # 否则同一文件里仅大小写/全半角不同的两行会在预览双双显示"可导入"。
+            code_key = tax_no_key(code)
+            if code_key in seen_code:
+                errors.append(f"文件内信用代码 {code} 与第 {seen_code[code_key]} 行重复")
             elif repo.exists_by_credit_code(code):
                 errors.append(f"信用代码 {code} 已有档案，疑似重复建档")
-            seen_code.add(code)
+            seen_code[code_key] = idx
 
         ctype = (data.get("type") or "").strip()
         if ctype and ctype not in CUSTOMER_TYPES:
@@ -150,6 +195,21 @@ def build_preview(raw, filename):
             "errors": errors,
             "warnings": warnings,
         })
+
+    # 第二遍：统一口径（std_name / tax_no）比对库内已有档案（A3/A5）。
+    # 一次查询取回全库归一键，避免逐行打库；命中行把"与 KH-xx 重复"写进
+    # errors，预览页按红行展示行号与命中原因。
+    db_names, db_taxes = _existing_key_maps()
+    for it in items:
+        data = it["data"]
+        std_key, tax = _row_keys(data)
+        hit = db_names.get(std_key) if std_key else None
+        if hit is not None:
+            it["errors"].append(f"名称归一后与已有客户 {_hit_text(hit)} 重复")
+        if tax:
+            tax_hit = db_taxes.get(tax)
+            if tax_hit is not None:
+                it["errors"].append(f"税号归一后与已有客户 {_hit_text(tax_hit)} 重复")
 
     ok = sum(1 for it in items if not it["errors"])
     return {
@@ -203,19 +263,43 @@ def drop_preview(token):
         pass
 
 
+def _reload_conflict(std_key, tax):
+    """IntegrityError 后回读冲突对象（A5）：给「与 KH-xx 重复」而不是笼统报错。
+
+    不过滤 ``is_deleted``：已删除档案虽不占部分唯一索引，但可能正是这次冲突的
+    来源（同一事务内改名/并发写入），回读要能找到它。
+    """
+    from sqlalchemy import or_
+
+    conditions = []
+    if std_key:
+        conditions.append(Customer.std_name == std_key)
+    if tax:
+        conditions.append(Customer.tax_no == tax)
+    if not conditions:
+        return None
+    return Customer.query.filter(or_(*conditions)).first()
+
+
 def commit_preview(preview, actor):
     """把预览里没有错误的行写库。返回 (成功数, 跳过数, 错误清单)。
 
     每行一个 savepoint：某行撞唯一约束只回滚这一行，不影响本批其他行。
+    A5：跳过行一律带行号 + 原因；IntegrityError 回读冲突对象，给出
+    「与 KH-xx（名称）重复」明细，不再笼统写「写入失败(IntegrityError)」。
     """
     prefix = f"KH-{date.today().year}-"
     existing = set(repo.numbers_with_prefix(prefix))
+    db_names, db_taxes = _existing_key_maps()
     fields = custom_fields.form_fields()
     ok, skipped, errors = 0, 0, []
 
     for item in preview.get("items", []):
+        line = item["line"]
         if item["errors"]:
+            # 预览阶段已判定有问题的行：保留行号与原因，结果页逐行可见
             skipped += 1
+            errors.append(f"第 {line} 行：{'；'.join(item['errors'])}")
             continue
         data = item["data"]
         no = (data.get("customer_no") or "").strip()
@@ -223,7 +307,16 @@ def commit_preview(preview, actor):
             no = customer_rules.next_customer_no(existing)
         if repo.exists_by_no(no):
             skipped += 1
-            errors.append(f"第 {item['line']} 行：编号 {no} 已被占用，已跳过")
+            errors.append(f"第 {line} 行：编号 {no} 已被占用，已跳过")
+            continue
+        # 预览到确认之间可能有新档案写入，写库前再按统一口径查一次
+        std_key, tax = _row_keys(data)
+        hit = db_names.get(std_key) if std_key else None
+        if hit is None and tax:
+            hit = db_taxes.get(tax)
+        if hit is not None:
+            skipped += 1
+            errors.append(f"第 {line} 行：与 {_hit_text(hit)} 重复，已跳过")
             continue
         existing.add(no)
 
@@ -250,11 +343,31 @@ def commit_preview(preview, actor):
                     custom_fields.save_values(
                         custom_fields.BIZ_CUSTOMER, customer.id, {},
                         fields=fields, cleaned=item["custom"])
+        except IntegrityError:
+            # savepoint 已回滚到冲突之前；回读冲突对象给出具体重复对象
+            try:
+                db.session.expunge(customer)
+            except Exception:  # noqa: BLE001 —— 已被 savepoint 回滚逐出则忽略
+                pass
+            conflict = _reload_conflict(std_key, tax)
+            skipped += 1
+            if conflict is not None:
+                suffix = "（已删除，可申请恢复）" if conflict.is_deleted else ""
+                errors.append(
+                    f"第 {line} 行：与 {conflict.customer_no}（{conflict.name}{suffix}）重复，已跳过")
+            else:
+                errors.append(f"第 {line} 行：写入失败（唯一约束冲突），已跳过")
+            continue
         except Exception as exc:  # noqa: BLE001 —— 单行冲突不影响本批其他行
             skipped += 1
-            errors.append(f"第 {item['line']} 行：写入失败（{exc.__class__.__name__}）")
+            errors.append(f"第 {line} 行：写入失败（{exc.__class__.__name__}）")
             continue
         ok += 1
+        # 本批内后续行也要能命中刚写入的键
+        if std_key:
+            db_names.setdefault(std_key, (no, data.get("name")))
+        if tax:
+            db_taxes.setdefault(tax, (no, data.get("name")))
 
     write_log("导入", "客户", "Excel",
               f"{preview.get('filename', '')}：成功 {ok} 条 / 跳过 {skipped} 条")

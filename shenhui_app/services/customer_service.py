@@ -3,15 +3,99 @@
 规则在 domain/customer.py，存取在 repositories/customer_repo.py，
 本层负责把"校验 → 查重 → 补默认值 → 写库 → 记日志 → 附件"串成一步。
 """
-from datetime import date
+from datetime import date, datetime
 
+from sqlalchemy.exc import IntegrityError
+
+from config import SUPER_ADMIN
 from domain import customer as rules
+from domain import customer_pool as pool_rules
+from domain.masterdata import name_key, tax_no_key
 from extensions import db
-from models import Customer, CustomerContact, CustomerFollowup
+from models import (Customer, CustomerCoOwner, CustomerContact, CustomerFollowup,
+                    CustomerStageHistory)
 from repositories import customer_repo as repo
+from utils import customer_duplicate as duplicate
 from utils.audit import write_log
 from utils.dateutil_cn import parse_cn_date
 from utils.people import user_name
+
+# V1.3 §4.4 客户阶段六值：唯一集中定义点，模板下拉与导入/编辑校验都从这里取。
+CUSTOMER_STAGES = ("线索", "意向", "成交", "流失", "停业", "无效")
+STAGE_DEFAULT = "线索"
+
+# 关键字段（V1.3 §3.1.1）：修改必须二次确认并留痕。字段 → 留痕用中文标签。
+# D28：credit_code 纳入关键字段——tax_no 为空时改 credit_code 会被模型钩子
+# 派生改写 tax_no，必须同样走二次确认与留痕，不能静默改税号。
+# R1-8 后 owner_id 已不可能经本函数发生变更（见 _reject_ownership_change），
+# 此处保留该行作为纵深防御：一旦将来有人重新打开归属写入，二次确认与留痕仍在。
+KEY_FIELDS = (("name", "名称"), ("tax_no", "税号"),
+              ("credit_code", "统一社会信用代码"), ("owner_id", "归属"))
+
+# 触发查重的关键字段：改这些都可能命中 R4 的"名称/税号重复"。
+DUPLICATE_KEY_FIELDS = ("name", "tax_no", "credit_code")
+
+# R4-3（V1.3 §7 表7-2）：命中**提示级**相似客户时，必须填「主体关系说明」才允许保存，
+# 说明写入备注（详情页可见，customer_detail.html 已展示 remark）。
+RELATION_NOTE_FIELD = duplicate.RELATION_NOTE_FIELD
+RELATION_NOTE_PREFIX = "【主体关系说明】"
+
+# 表单里的联系人字段：客户表没有 phone 列（电话在主联系人上），所以这两个键
+# 不能进 Customer(**data)/setattr，由 _sync_primary_contact 单独落到
+# customer_contacts；建档时带上电话，查重（D30 电话维度）才有输入源。
+CONTACT_FIELDS = ("contact_name", "contact_phone")
+DEFAULT_CONTACT_NAME = "主要联系人"
+
+# 非 customers 表列的提交键：构造实体/写字段时必须摘掉（否则 Customer(**data) 报错）
+NON_COLUMN_FIELDS = CONTACT_FIELDS + (RELATION_NOTE_FIELD,)
+
+# V1.3 §3.1.2：一名客户 0～5 名协办人（合并时同样不得突破上限）。
+MAX_CO_OWNERS = 5
+
+# R4-4：合并仅管理员；从记录的进展/阶段流水/协办关系并入主记录并标注来源
+MERGE_ADMIN_ONLY = "客户合并仅系统管理员可执行（V1.3 R4-4）"
+MERGE_SOURCE_MARK = "合并来源"
+
+# R1-8：客户与主负责人的归属变更**只能**通过移交或释放完成，任何入口都不允许
+# 直接改写归属字段。owner_id 与 dept_id（归属部门，R3-3 与归属同事务更新）因此
+# 从通用编辑路径彻底摘除；归属变更走 services/customer_transfer_service.py，
+# 由它在单一事务内「更新主负责人与归属部门 + 写归属变更流水」（R3-3）。
+OWNERSHIP_FIELDS = (("owner_id", "主负责人"), ("dept_id", "归属部门"))
+OWNERSHIP_REJECT_MESSAGE = (
+    "归属变更请走移交：{label}属于客户归属字段，通用编辑不允许修改"
+    "（V1.3 R1-8：任何入口都不允许直接改写归属字段；R3-3：归属变更在单一事务内"
+    "更新主负责人与归属部门并写归属变更流水）。请在客户列表/详情页使用「移交」功能。"
+)
+
+# D26：这些字段的"缺失"与"显式置空"必须区分——
+#   * 键不在 data（或值是 None）→ 调用方没带这个字段 → 保留原值；
+#   * 显式传空串（""/" "）→ 用户显式清空 → 命中 _reject_ownership_change 被拒绝
+#     （R1-8：显式清空归属同样是"直接改写归属字段"，不得经通用编辑完成）。
+# 表单路径（blueprints/customers.py:form_data）恒定带这两个键，空选择会变成
+# None；若直接 setattr 会把归属/部门静默清空（客户变成"私有但无主负责人"，
+# 对所有人不可见），故 None 必须剔除。
+NULLABLE_ON_EMPTY_FIELDS = ("owner_id", "dept_id")
+
+# 表单路径恒定带上这个键（未勾选为空）；直接调用服务（脚本/测试/迁移）不带该键
+# 时视为已确认，避免破坏非表单调用方（见 update_customer 的说明）。
+CONFIRM_FIELD = "confirm"
+
+
+def normalize_stage(value, default=STAGE_DEFAULT):
+    """阶段收敛到 V1.3 六值：空值取默认；非法值返回 None，由调用方决定拒绝/留空。"""
+    text = (value or "").strip()
+    if not text:
+        return default
+    return text if text in CUSTOMER_STAGES else None
+
+
+def _key_value(field, value):
+    """关键字段的比较口径：名称/税号/信用代码用统一归一，避免只改空格也被判定为变更。"""
+    if field == "name":
+        return name_key(value)
+    if field in ("tax_no", "credit_code"):
+        return tax_no_key(value)
+    return value
 
 
 class ValidationError(Exception):
@@ -23,9 +107,85 @@ class ValidationError(Exception):
         self.data = data or {}
 
 
+class ConfirmRequired(Exception):
+    """关键字段变更需要二次确认：本次不落库，由路由提示后重新提交。"""
+
+    def __init__(self, message, changes, data=None):
+        super().__init__(message)
+        self.message = message
+        self.changes = changes      # [(field, label, 旧值, 新值), ...]
+        self.data = data or {}
+
+
+def _warnings_of(result):
+    """查重结果里的提示级命中；兼容非 DuplicateResult（测试里的桩返回 []）。"""
+    return list(getattr(result, "warnings", None) or [])
+
+
+def _relation_note_of(data):
+    return (data.get(RELATION_NOTE_FIELD) or "").strip()
+
+
+def _relation_note_error(warnings, data):
+    """R4-3：相似客户未填主体关系说明 → 拒绝保存，并把候选回填给表单。"""
+    names = "、".join(
+        f"{w['name']}（{w['customer_no']}｜{w['dimension_label']}）" for w in warnings[:5])
+    return ValidationError(
+        f"检测到相似客户：{names}。确需新增请填写「主体关系说明」后保存"
+        "（V1.3 R4-3：说明写入备注并可在详情查看）",
+        dict(data, duplicate_warnings=warnings),
+    )
+
+
+def _with_relation_note(remark, note):
+    """把主体关系说明追加进备注（保留原有备注，不覆盖）。"""
+    base = (remark or "").strip()
+    block = f"{RELATION_NOTE_PREFIX}{note}"
+    return f"{base}\n{block}" if base else block
+
+
+def _primary_contact(customer):
+    contacts = list(getattr(customer, "contacts", None) or [])
+    if not contacts:
+        return None
+    for contact in contacts:
+        if contact.is_primary:
+            return contact
+    return contacts[0]
+
+
+def _sync_primary_contact(customer, data):
+    """把表单里的联系人/联系电话落到主联系人（建档时补全 R1 的「联系人」待办）。
+
+    只在调用方确实带了值时才写：字段缺失或为空一律不动已有联系人，
+    避免通用编辑路径把用户维护好的联系人清掉。
+    """
+    name = (data.get("contact_name") or "").strip()
+    phone = (data.get("contact_phone") or "").strip()
+    if not name and not phone:
+        return None
+    contact = _primary_contact(customer)
+    if contact is None:
+        contact = CustomerContact(
+            customer_id=customer.id,
+            name=name or DEFAULT_CONTACT_NAME,
+            phone=phone,
+            is_primary=True,
+        )
+        db.session.add(contact)
+        return contact
+    if name:
+        contact.name = name
+    if phone:
+        contact.phone = phone
+    return contact
+
+
 def build_customer(data, actor):
     """把表单字典组装成 Customer 实体，补齐负责人/部门/姓名快照。"""
-    entity = Customer(**data)
+    entity = Customer(**{
+        key: value for key, value in data.items() if key not in NON_COLUMN_FIELDS
+    })
     entity.status = rules.default_status(data.get("status"))
     entity.level = rules.normalize_level(data.get("level"), default=(data.get("level") or "B"))
     if not entity.owner_id:
@@ -34,25 +194,53 @@ def build_customer(data, actor):
         entity.owner_name = user_name(entity.owner_id)
     if not entity.dept_id:
         entity.dept_id = actor.dept_id
-    # CRM 默认私有池；customer_type 未显式给出时按旧 type 字段推断
-    if not entity.pool:
-        entity.pool = "private"
+    # CRM 默认私有池：权威字段是 pool_status（旧 pool 由模型钩子单向双写，
+    # 清单 #5）；customer_type 未显式给出时按旧 type 字段派生（与查重同一份映射）
+    if not entity.pool_status:
+        entity.pool_status = pool_rules.PRIVATE
     if not entity.customer_type:
-        raw_type = (data.get("type") or "")
-        mapping = {"企业": "enterprise", "个人": "individual",
-                   "政府/事业单位": "government", "政府": "government"}
-        entity.customer_type = mapping.get(raw_type, "enterprise" if raw_type else "")
+        entity.customer_type = duplicate.resolve_customer_type(data)
     return entity
+
+
+def _duplicate_error(candidates, data):
+    """阻断级重复的业务提示（不暴露 23505/500，见 D20）。
+
+    表7-1 第五行：公共池与已删除档案命中时要给出「去公共池认领 / 申请恢复」的
+    指引，而不是笼统说"重复"。
+    """
+    first = candidates[0]
+    if first.get("is_deleted"):
+        hint = "该客户档案已（逻辑）删除，请先申请恢复，不允许重复建档"
+    elif first.get("pool_status") in ("public", "locked"):
+        hint = "该客户已在公共客户池，请先到公共池认领，不允许重复建档"
+    else:
+        hint = "不允许重复建档"
+    return ValidationError(
+        f"疑似重复客户：{first['name']}（{first['customer_no']}），{hint}"
+        f"（命中：{first.get('dimension_label', '')}）",
+        dict(data, duplicate_candidates=candidates),
+    )
 
 
 def create_customer(data, actor, save_files=None):
     """新增客户用例。返回 (customer, file_errors)。save_files 为可选附件回调。"""
+
     # 自定义字段：进库前先校验，避免主表写了才报错
     from services import custom_field_service as custom_fields
     raw_custom = data.pop("__custom__", None) or {}
+    data.pop(CONFIRM_FIELD, None)  # 二次确认标记只用于编辑链路
+    # std_name / pool_status 由服务端派生，不接受表单直接输入（TC-P0-03-007）
+    for derived in ("std_name", "pool_status"):
+        data.pop(derived, None)
 
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)
+    stage = normalize_stage(data.get("stage"))
+    if stage is None:
+        raise ValidationError(
+            f"客户阶段「{data.get('stage')}」不在允许范围（{'、'.join(CUSTOMER_STAGES)}）", data)
+    data["stage"] = stage
     cf_fields = custom_fields.form_fields() if raw_custom else []
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     if not data.get("customer_no"):
@@ -63,21 +251,39 @@ def create_customer(data, actor, save_files=None):
     code = (data.get("credit_code") or "").strip()
     if repo.exists_by_credit_code(code):
         raise ValidationError("统一社会信用代码已存在，疑似重复建档", data)
-    # CRM 三类查重（企业/个人/政府），全局唯一，命中即拦截
-    from utils import customer_duplicate as dup
-    dupes = dup.detect(data)
+    # CRM 三类查重（企业/个人/政府），全局唯一，命中即拦截。
+    # D20：detect 内部用 resolve_customer_type 从 type 派生 customer_type，
+    # 录入表单只给 type 也能真正生效。
+    dupes = duplicate.detect(data)
     if dupes:
-        first = dupes[0]
-        raise ValidationError(
-            f"疑似重复客户：{first['name']}（{first['customer_no']}），不允许重复建档",
-            dict(data, duplicate_candidates=dupes),
-        )
+        raise _duplicate_error(dupes, data)
+    # R4-3：提示级相似（电话 / 地址相似度）不阻断，但必须填主体关系说明；
+    # 说明追加进备注（详情页可见），不改写用户原有备注。
+    warnings = _warnings_of(dupes)
+    if warnings and duplicate.relation_note_required():
+        note = _relation_note_of(data)
+        if not note:
+            raise _relation_note_error(warnings, data)
+        data["remark"] = _with_relation_note(data.get("remark"), note)
 
     # 校验通过后再取开关：校验失败回填表单时仍能保住勾选状态
     also_supplier = bool(data.pop("also_supplier", False))
     customer = build_customer(data, actor)
-    repo.add(customer)
-    db.session.flush()
+    try:
+        repo.add(customer)
+        db.session.flush()
+    except IntegrityError:
+        # 兜底：并发窗口里仍可能撞 ux_customers_std_name_active / tax_no。
+        # 回滚后回读冲突对象，给业务提示而不是把 23505 抛成 500。
+        db.session.rollback()
+        dupes = duplicate.detect(data, limit=1)
+        if dupes:
+            raise _duplicate_error(dupes, data) from None
+        raise ValidationError("客户编号或名称与已有档案冲突，保存失败", data) from None
+    if warnings:
+        write_log("主体关系说明", "客户", customer.customer_no,
+                  f"{RELATION_NOTE_PREFIX}{_relation_note_of(data)}")
+    _sync_primary_contact(customer, data)
     if cf_cleaned:
         custom_fields.save_values(custom_fields.BIZ_CUSTOMER, customer.id,
                                   raw_custom, fields=cf_fields, cleaned=cf_cleaned)
@@ -98,25 +304,138 @@ def create_customer(data, actor, save_files=None):
     return customer, n_files, file_errors
 
 
+def _reject_ownership_change(customer, data):
+    """R1-8：通用编辑路径不得改写归属字段（owner_id / dept_id）。
+
+    字段缺失（或 None，已在上游剔除）视为「调用方没带这个字段」→ 保留原值；
+    只要带来的值与库内当前值不同（改成别人、改成别的部门、显式清空）一律拒绝，
+    并提示改走移交。归属变更的唯一合法入口是
+    ``customer_transfer_service.transfer``（R3-3 单事务 + 归属变更流水）。
+    """
+    for field, label in OWNERSHIP_FIELDS:
+        if field not in data:
+            continue
+        old_value = getattr(customer, field, None)
+        new_value = data.get(field)
+        if str(new_value if new_value is not None else "") == \
+                str(old_value if old_value is not None else ""):
+            continue
+        raise ValidationError(
+            OWNERSHIP_REJECT_MESSAGE.format(label=label), dict(data))
+
+
 def update_customer(customer, data, actor, save_files=None):
     """编辑客户用例（不做编号唯一校验：编号创建后不可变）。
 
     客户改名/改信用代码后，历史合同不自动改写，只把快照标记为待核对；
     若客户同时是供应商，身份字段会同步到关联的供应商档案（同源要求）。
+
+    A4：名称 / 税号 / 归属是 V1.3 §3.1.1 的关键字段，变更必须二次确认。
+    判定口径以「表单是否带了确认标记」为准：
+    - 表单路径：``form_data()`` 恒定带上 ``confirm`` 键（未勾选为空），
+      服务在这里拦截并抛 ``ConfirmRequired``，本次不落库；
+    - 直接调用服务（脚本 / 迁移 / 测试）不带该键时视为已确认，
+      保持旧调用方行为不变（``test_masterdata_flow`` / ``test_party_handover_followup``）。
+
+    R1-8（D41 配套）：本函数**不再接受**归属变更。``owner_id`` / ``dept_id`` 与库内
+    当前值不同时直接抛 ``ValidationError``（提示「归属变更请走移交」），连二次确认
+    机会都不给；归属只能由 ``customer_transfer_service`` 的移交/释放路径改写
+    （R3-3 单事务内更新归属并写归属变更流水）。超管的归属改写同样被这一步拦下。
     """
     # 区分"表单明确没勾"与"调用方没传这个开关"，避免非表单路径误解除关联
     explicit = "also_supplier" in data
     also_supplier = bool(data.pop("also_supplier", False))
+    # 二次确认标记：先记录"带没带"，再取"是不是 1"
+    _confirmation_supplied = CONFIRM_FIELD in data
+    _confirmed = str(data.pop(CONFIRM_FIELD, "") or "").strip() == "1"
     from services import custom_field_service as custom_fields
     raw_custom = data.pop("__custom__", None) or {}
+    # std_name / pool_status 由服务端派生，不接受表单直接输入（TC-P0-03-007）
+    for derived in ("std_name", "pool_status"):
+        data.pop(derived, None)
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)
+    # 编号创建后不可变：表单回填异常（空值）不允许把已有编号清空
+    if not (data.get("customer_no") or "").strip():
+        data.pop("customer_no", None)
+    # D26：字段缺失 ≠ 显式置空。None 视为"调用方没带这个字段"（表单空选择
+    # 会被 form_data 转成 None），先剔除，避免 setattr 把归属/部门静默清空；
+    # 显式空串保留在 data 里，走下面的清空 + 关键字段二次确认。
+    for field in NULLABLE_ON_EMPTY_FIELDS:
+        if field in data and data[field] is None:
+            data.pop(field)
+    # 阶段：表单没选（空）时不改阶段；非法值直接拒绝（TC-P0-06-001）
+    if "stage" in data:
+        text = (data.get("stage") or "").strip()
+        if text:
+            stage = normalize_stage(text)
+            if stage is None:
+                raise ValidationError(
+                    f"客户阶段「{text}」不在允许范围（{'、'.join(CUSTOMER_STAGES)}）", data)
+            data["stage"] = stage
+        else:
+            data.pop("stage")
+
+    # R1-8：归属（owner_id / dept_id）不得经通用编辑路径改写——必须在
+    # 「关键字段二次确认」之前直接拒绝，给出明确提示而不是让用户去确认一次
+    # 注定不合法的归属变更。移交/释放服务不走本函数，不受影响。
+    _reject_ownership_change(customer, data)
+
+    # 关键字段前后值（名称/税号按归一比较，只改空格不算变更）
+    changes = []
+    for field, label in KEY_FIELDS:
+        if field not in data:
+            continue
+        old_value = getattr(customer, field, None)
+        new_value = data.get(field)
+        if _key_value(field, old_value) != _key_value(field, new_value):
+            changes.append((field, label, old_value, new_value))
+
+    # 改了名称/税号/信用代码：先查重（排除自身），命中就给业务提示而不是撞唯一索引
+    dupes = duplicate.DuplicateResult()
+    warnings = []
+    if any(field in DUPLICATE_KEY_FIELDS for field, _l, _o, _n in changes):
+        dupes = duplicate.detect(dict(data), exclude_id=customer.id, limit=5)
+        if dupes:
+            raise _duplicate_error(dupes, dict(data))
+        warnings = _warnings_of(dupes)
+        if warnings and duplicate.relation_note_required() and not _relation_note_of(data):
+            raise _relation_note_error(warnings, dict(data))
+
+    # 关键字段变更 + 表单明确未确认 → 不落库，交给路由做二次确认
+    # （R1-8 后这里只剩 name / tax_no / credit_code；归属已在上面直接拒绝）
+    if changes and _confirmation_supplied and not _confirmed:
+        detail = _change_detail(changes)
+        raise ConfirmRequired(
+            f"关键字段（名称/税号）变更需二次确认：{detail}；确认后将写入操作日志。",
+            changes, dict(data),
+        )
+
     cf_fields = custom_fields.form_fields() if raw_custom else []
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     old_identity = (customer.name or "", customer.credit_code or "")
     for key, value in data.items():
+        # 表单里的联系人/关系说明不是 customers 表列，交给 _sync_primary_contact
+        # 与备注处理，不能 setattr。
+        if key in NON_COLUMN_FIELDS:
+            continue
+        # D26：显式空串 → 清空（None）；键缺失/值为 None 的已在前面剔除。
+        # R1-8 后 owner_id / dept_id 到不了这里（显式空串已被 _reject_ownership_change
+        # 拒绝），保留分支作为纵深防御。
+        if key in NULLABLE_ON_EMPTY_FIELDS and isinstance(value, str) and not value.strip():
+            setattr(customer, key, None)
+            continue
         setattr(customer, key, value)
+    # 旧 type 字典值变更时同步派生 customer_type（与查重同一份映射）
+    if "type" in data:
+        customer.customer_type = duplicate.customer_type_of(data.get("type"))
     customer.level = rules.normalize_level(customer.level, default="B")
+    # R4-3：相似命中且已提供主体关系说明 → 追加进备注（详情页可见）
+    if warnings:
+        customer.remark = _with_relation_note(customer.remark, _relation_note_of(data))
+        write_log("主体关系说明", "客户", customer.customer_no,
+                  f"{RELATION_NOTE_PREFIX}{_relation_note_of(data)}")
+    _sync_primary_contact(customer, data)
     if cf_cleaned:
         custom_fields.save_values(custom_fields.BIZ_CUSTOMER, customer.id,
                                   raw_custom, fields=cf_fields, cleaned=cf_cleaned)
@@ -142,9 +461,162 @@ def update_customer(customer, data, actor, save_files=None):
             party_service.unlink(link, actor)
     party_service.sync_to_supplier(customer)
 
-    write_log("编辑", "客户", customer.customer_no, "修改客户档案")
-    db.session.commit()
+    # A4 留痕：关键字段变更写一条含操作人与前后值的日志；一般编辑沿用旧日志
+    if changes:
+        write_log("关键字段变更", "客户", customer.customer_no,
+                  f"操作人 {_actor_name(actor)}：{_change_detail(changes)}")
+    else:
+        write_log("编辑", "客户", customer.customer_no, "修改客户档案")
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # 并发窗口里改名/改税号撞上唯一索引：回滚后回读冲突对象给业务提示
+        db.session.rollback()
+        dupes = duplicate.detect(dict(data), exclude_id=customer.id, limit=1)
+        if dupes:
+            raise _duplicate_error(dupes, dict(data)) from None
+        raise ValidationError("客户名称或税号与已有档案冲突，保存失败", data) from None
     return customer, n_files, file_errors
+
+
+# ---------------------------------------------------------------- R4-4 客户合并
+
+def _merge_source_text(text, source_customer, direction="from"):
+    """给被并入的数据标注来源（V1.3 R4-4：并入并标注来源）。"""
+    mark = f"{MERGE_SOURCE_MARK}：{source_customer.customer_no}（{source_customer.name}）"
+    base = (text or "").strip()
+    if direction == "to":
+        return f"{base}\n{mark}" if base else mark
+    return f"{base}｜{mark}" if base else mark
+
+
+def merge_customers(primary, secondary, actor):
+    """R4-4：合并客户。保留主记录，从记录的进展 / 阶段流水 / 协办关系并入主记录。
+
+    - **仅管理员**可执行（路由层 403，这里再判一次，服务端强制）；
+    - 并入的每条数据都标注来源（``合并来源：KH-xxx（名称）``）；
+    - 从记录逻辑删除（保留历史，可追溯），不物理删除（AGENTS §2.8）；
+    - 协办关系去重并守住 0～5 人上限；超限时拒绝合并，不做静默截断。
+
+    未并入的从属数据：合同（``contracts.customer_id``）与联系人**不**迁移，
+    合同改挂属于业务动作，需单独确认（见交付报告「需 Lead 决策」）。
+    """
+    role_name = getattr(getattr(actor, "role", None), "name", "")
+    if role_name != SUPER_ADMIN:
+        raise ValidationError(MERGE_ADMIN_ONLY)
+    if primary is None or secondary is None:
+        raise ValidationError("合并的主记录与从记录都必须存在")
+    if primary.id == secondary.id:
+        raise ValidationError("不能把客户与自身合并")
+    if primary.is_deleted or secondary.is_deleted:
+        raise ValidationError("已删除的客户不能参与合并，请先申请恢复")
+
+    now = datetime.now()
+    active_primary = {
+        row.user_id for row in CustomerCoOwner.query.filter_by(
+            customer_id=primary.id, status="active").all()
+    }
+    secondary_coowners = CustomerCoOwner.query.filter_by(
+        customer_id=secondary.id, status="active").all()
+    new_users = [row for row in secondary_coowners if row.user_id not in active_primary]
+    if len(active_primary) + len(new_users) > MAX_CO_OWNERS:
+        raise ValidationError(
+            f"合并后协办人将达 {len(active_primary) + len(new_users)} 名，超过 "
+            f"{MAX_CO_OWNERS} 名上限；请先移除部分协办关系再合并（V1.3 §3.1.2）")
+
+    moved_followups = 0
+    for followup in CustomerFollowup.query.filter_by(customer_id=secondary.id).all():
+        followup.customer_id = primary.id
+        followup.content = _merge_source_text(followup.content, secondary)
+        moved_followups += 1
+
+    moved_history = 0
+    for history in CustomerStageHistory.query.filter_by(customer_id=secondary.id).all():
+        history.customer_id = primary.id
+        history.source = "merge"
+        history.reason = _merge_source_text(history.reason, secondary)
+        moved_history += 1
+
+    moved_coowners, dropped_coowners = 0, 0
+    for row in secondary_coowners:
+        if row.user_id in active_primary:
+            # 主记录已有同一协办人：保留主记录那条，从记录这条软失效
+            row.status = "removed"
+            row.removed_by = getattr(actor, "id", None)
+            row.removed_at = now
+            dropped_coowners += 1
+            continue
+        row.customer_id = primary.id
+        active_primary.add(row.user_id)
+        moved_coowners += 1
+
+    primary.remark = _merge_source_text(
+        primary.remark, secondary, direction="to")
+    secondary.is_deleted = True
+    secondary.deleted_at = now
+    secondary.remark = _merge_source_text(
+        secondary.remark, primary, direction="to")
+    write_log(
+        "合并客户", "客户", primary.customer_no,
+        f"从记录 {secondary.customer_no}（{secondary.name}）并入：进展 {moved_followups} 条、"
+        f"阶段流水 {moved_history} 条、协办 {moved_coowners} 名"
+        + (f"（{dropped_coowners} 名重复协办已合并）" if dropped_coowners else "")
+        + f"；操作人 {_actor_name(actor)}")
+    db.session.commit()
+    return primary
+
+
+def _actor_name(actor):
+    return (getattr(actor, "real_name", "") or getattr(actor, "username", "") or "系统")
+
+
+def _change_detail(changes):
+    """关键字段前后值文案，如：名称「旧」→「新」；归属「1」→「2」。"""
+    parts = []
+    for _field, label, old_value, new_value in changes:
+        parts.append(f"{label}「{old_value or '—'}」→「{new_value or '—'}」")
+    return "；".join(parts)
+
+
+def stale_days_map(customers, today=None):
+    """列表页停滞天数：先批量取本页最近有效进展日，再复用 health 服务的算法。
+
+    逐行调用 ``customer_health_service.days_since_followup`` 会在
+    ``last_followup_date`` 为空时各打一次库（N+1），所以这里用一条聚合查询把
+    本页的 MAX(follow_date) 取回来，再交给服务层函数算天数与 None 口径。
+    """
+    from sqlalchemy import func, or_
+
+    from services import customer_health_service as health
+
+    ids = [c.id for c in customers]
+    if not ids:
+        return {}
+    rows = db.session.query(
+        CustomerFollowup.customer_id, func.max(CustomerFollowup.follow_date),
+    ).filter(
+        CustomerFollowup.customer_id.in_(ids),
+        or_(CustomerFollowup.status == "active", CustomerFollowup.status.is_(None)),
+    ).group_by(CustomerFollowup.customer_id).all()
+    latest = {cid: max_date for cid, max_date in rows}
+
+    class _FollowupView:
+        """只带最近进展日的轻量视图，避免给真实对象赋值（不脏 session）。"""
+
+        __slots__ = ("last_followup_date",)
+
+        def __init__(self, value):
+            self.last_followup_date = value
+
+    result = {}
+    for customer in customers:
+        value = latest.get(customer.id) or customer.last_followup_date
+        if value is None:
+            # 本页批量结果已证明没有有效进展，与 days_since_followup 的返回口径一致
+            result[customer.id] = None
+        else:
+            result[customer.id] = health.days_since_followup(_FollowupView(value), today)
+    return result
 
 
 def add_contact(customer, form, actor):

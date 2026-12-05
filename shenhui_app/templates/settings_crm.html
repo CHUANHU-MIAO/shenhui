@@ -52,6 +52,79 @@
   </div>
 
   <div class="card">
+    <h2>查重规则（V1.3 §7）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      名称标准化（去空格、去标点、去括号字符、去后缀）在入库前完成并写入标准名称字段，
+      查重直接命中该字段索引；「是否阻断」关闭后对应维度会降级为相似提示，
+      仍需填写主体关系说明，不会静默放行。留空表示使用系统默认值。
+    </p>
+    <div class="form-grid cols-3">
+      <div class="field full"><label>名称后缀清单（逗号分隔）</label>
+        <input name="crm_dup_name_suffixes" value="{{ s.crm_dup_name_suffixes or dup.name_suffixes }}"
+               placeholder="{{ dup.name_suffixes }}">
+        <div class="muted small" style="margin-top:4px">只从名称**末尾**反复剥离；留空恢复默认清单。</div>
+      </div>
+      <div class="field"><label>名称归一是否去括号</label>
+        <select name="crm_dup_strip_brackets">
+          <option value="1" {{ 'selected' if (s.crm_dup_strip_brackets or dup.strip_brackets) == '1' }}>去括号字符（保留括号内文字）</option>
+          <option value="0" {{ 'selected' if (s.crm_dup_strip_brackets or dup.strip_brackets) != '1' }}>保留括号</option>
+        </select>
+      </div>
+      <div class="field"><label>地址相似度阈值（0～1）</label>
+        <input name="crm_dup_address_threshold" type="number" step="0.05" min="0" max="1"
+               value="{{ s.crm_dup_address_threshold or dup.address_threshold }}">
+        <div class="muted small" style="margin-top:4px">三元组相似度（trigram）达到该值即列入候选提示。</div>
+      </div>
+      <div class="field"><label>相似度候选集上限（条）</label>
+        <input name="crm_dup_scan_limit" type="number" min="10" max="5000"
+               value="{{ s.crm_dup_scan_limit or dup.scan_limit }}">
+        <div class="muted small" style="margin-top:4px">先按地区与名称首字收窄，再在该上限内算相似度。</div>
+      </div>
+      <div class="field"><label>企业名称命中</label>
+        <select name="crm_dup_block_name">
+          <option value="1" {{ 'selected' if (s.crm_dup_block_name or dup.block_name) == '1' }}>阻断新增</option>
+          <option value="0" {{ 'selected' if (s.crm_dup_block_name or dup.block_name) != '1' }}>仅提示确认</option>
+        </select>
+      </div>
+      <div class="field"><label>企业税号命中</label>
+        <select name="crm_dup_block_tax_no">
+          <option value="1" {{ 'selected' if (s.crm_dup_block_tax_no or dup.block_tax_no) == '1' }}>阻断新增</option>
+          <option value="0" {{ 'selected' if (s.crm_dup_block_tax_no or dup.block_tax_no) != '1' }}>仅提示确认</option>
+        </select>
+      </div>
+      <div class="field"><label>公共池 / 已删除档案命中</label>
+        <select name="crm_dup_block_pool_deleted">
+          <option value="1" {{ 'selected' if (s.crm_dup_block_pool_deleted or dup.block_pool_deleted) == '1' }}>阻断新增（提示认领或申请恢复）</option>
+          <option value="0" {{ 'selected' if (s.crm_dup_block_pool_deleted or dup.block_pool_deleted) != '1' }}>仅提示确认</option>
+        </select>
+      </div>
+      <div class="field"><label>相似客户是否必须填主体关系说明</label>
+        <select name="crm_dup_relation_note_required">
+          <option value="1" {{ 'selected' if (s.crm_dup_relation_note_required or dup.relation_note_required) == '1' }}>必须填写（R4-3）</option>
+          <option value="0" {{ 'selected' if (s.crm_dup_relation_note_required or dup.relation_note_required) != '1' }}>不要求</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>关联关系规则（V1.3 §13）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      单个客户的**有效**关联上限（R7-6，默认 {{ relation.max_default }} 条）：达到上限后新的关联会被拒绝，
+      并提示先解除一条。关联为双向单条记录，不改变归属、不计业绩、不进回收与健康度统计（R7-5）。
+      关系描述必填、上限 {{ relation.desc_max }} 字（R7-3，基线未写该项可配置，按硬约束实现）。
+      留空表示使用系统默认值。
+    </p>
+    <div class="form-grid cols-3">
+      <div class="field"><label>单个客户有效关联上限（条）</label>
+        <input name="crm_relation_max" type="number" min="1" max="500"
+               value="{{ s.crm_relation_max or relation.max_default }}">
+        <div class="muted small" style="margin-top:4px">保存后立即生效，无需重启。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>规则说明（只读）</h2>
     <table class="tbl">
       <thead><tr><th style="width:150px">规则</th><th>当前口径</th></tr></thead>
@@ -60,7 +133,8 @@
         <tr><td>客户移交</td><td>部门经理限本部门内；总经理可跨部门；移交后原持有人立即失去查看权限</td></tr>
         <tr><td>公共客户池</td><td>认领前仅显示企业名称与所在地区，其他字段不下发到前端</td></tr>
         <tr><td>认领审批</td><td>员工认领后生成待办纸条给部门经理，经理同意才完成绑定</td></tr>
-        <tr><td>查重</td><td>企业=名称/统一社会信用代码；个人=姓名+电话+地区；政府=名称+所在地</td></tr>
+        <tr><td>查重</td><td>企业=名称（去括号/空格/后缀后归一）+ 税号 + 公共池与已删除档案 → 阻断；联系电话、地址相似度 → 提示并需填写主体关系说明；录入、批量导入、认领三个入口共用同一校验</td></tr>
+        <tr><td>关联关系</td><td>一条记录双向生效；建立/解除：同一主负责人的两客户→该主负责人，同部门不同主负责人→部门经理，跨部门→总经理，其余 403；详情另走一次对方客户的数据范围校验</td></tr>
         <tr><td>进展记录</td><td>不限条数自由填写；超阈值未更新进入停滞列表</td></tr>
       </tbody>
     </table>

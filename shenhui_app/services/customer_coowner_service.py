@@ -1,0 +1,360 @@
+"""客户协办关系服务：添加 / 解除 / 离职批量解除 / 协办人列表（V1.3 表 3-2、R1-9、R3-7、R6-5）。
+
+需求口径（V1.3 原文摘录）
+------------------------
+* 表 3-2：「**部门经理**可添加或解除**本部门客户**的协办人，被添加人收到**站内待办**并
+  同步邮件提醒；**协办人不可自行退出**；**协办关系的每次变更写操作日志**。」
+* 权限表：指定 / 解除协办人 —— 员工**禁止** / 部门经理**本部门** / 总经理**全部**。
+* R1-9：协办人 **0～5 人，由上级添加**，协办人不可自行退出。
+* R3-7：协办关系的增删**不影响归属变更流水**（本层绝不写 ``customer_transfers``）。
+* R6-5：离职员工若为协办人，**仅解除协作关系并通知主负责人**，客户归属不变。
+* R6-6：主负责人离职时接收人候选**优先展示其协办人**，并标注该客户的协办人数。
+
+分层约定
+--------
+* 权限**在本层强制**（``can_manage_coowners`` + 写入口的 ``_require_manage``），
+  前端隐藏按钮不构成权限控制（AGENTS §2.3）；路由只把
+  :class:`CoownerPermissionError` 转成 403。
+* 本层只碰 ``customer_co_owners``（软失效：``status='removed'``）、
+  ``notification_logs`` 与 ``op_logs``，**不写任何归属/阶段流水**。
+* 上限只统计 ``status='active'``：失效/历史协办不计入（口径见 README 报告）。
+"""
+from datetime import datetime
+
+from flask_login import current_user
+from sqlalchemy.exc import IntegrityError
+
+from domain import customer_pool as pool_rules
+from domain.context import GM, MANAGER, SUPER, role_of
+from extensions import db
+from models import Customer, CustomerCoOwner, NotificationLog, User
+from utils.audit import write_log
+from utils.people import user_name
+
+# 有效协办上限（V1.3 R1-9：0～5 人，由上级添加）。上限是基线硬约束，不做配置化。
+MAX_ACTIVE_COOWNERS = 5
+
+STATUS_ACTIVE = "active"
+STATUS_REMOVED = "removed"
+
+# 通知事件（notification_logs.event）与通道（notification_logs.channel）
+EVENT_COOWNER_ADDED = "coowner.added"
+EVENT_COOWNER_REMOVED = "coowner.removed"
+CHANNEL_INAPP = "inapp"
+CHANNEL_EMAIL = "email"
+# D38 只落了表、全仓零写入：本波先打通**站内待办**登记；邮件通道（实际发送/重试）
+# 属 W6，接入后把 CHANNEL_EMAIL 追加进本元组即可，其余代码不用动。
+NOTIFY_CHANNELS = (CHANNEL_INAPP,)
+
+# 通知登记状态：写入即「待投递」，实际投递/已读由 W6 通知中心置为 sent。
+# 这样不伪造 sent_at，也不丢投递依据。
+STATUS_PENDING = "pending"
+
+
+class CoownerError(Exception):
+    """协办用例失败：路由转成 flash，不暴露内部异常。"""
+
+
+class CoownerPermissionError(CoownerError):
+    """权限不足：路由必须转成 403（服务端强制，前端隐藏按钮不算数）。"""
+
+
+def _actor_id(actor=None):
+    actor = actor or current_user
+    return getattr(actor, "id", None)
+
+
+def _fail(message):
+    """失败退出：先回滚（释放行锁），再抛业务错误。"""
+    db.session.rollback()
+    raise CoownerError(message)
+
+
+def _deny(message):
+    """权限失败退出：回滚后抛权限错误，路由转 403。"""
+    db.session.rollback()
+    raise CoownerPermissionError(message)
+
+
+def _locked_customer(customer):
+    """行锁取客户：增删期间该客户行被本事务独占，上限判定不被并发绕过。"""
+    customer_id = getattr(customer, "id", None)
+    if customer_id is None:
+        return None
+    return (
+        db.session.query(Customer)
+        .filter(Customer.id == customer_id)
+        .with_for_update()
+        .one_or_none()
+    )
+
+
+# ---------------------------------------------------------------------------
+# 权限（表 3-2 / 权限表：员工禁止、部门经理本部门、总经理全部）
+# ---------------------------------------------------------------------------
+
+def can_manage_coowners(customer, actor=None) -> bool:
+    """当前操作人是否可以指定/解除该客户的协办人。
+
+    员工（含协办人本人）**禁止**；部门经理限**本部门客户**；总经理**全部**；
+    系统管理员不参与业务操作（AGENTS §3.1）。
+    """
+    actor = actor or current_user
+    if customer is None or actor is None:
+        return False
+    if not getattr(actor, "is_authenticated", False):
+        return False
+    role = role_of(actor)
+    if role == GM:
+        return True
+    if role == MANAGER:
+        dept_id = getattr(actor, "dept_id", None)
+        return dept_id is not None and getattr(customer, "dept_id", None) == dept_id
+    return False
+
+
+def _require_manage(customer, actor):
+    """权限不足直接抛 :class:`CoownerPermissionError`（含可读原因）。"""
+    if can_manage_coowners(customer, actor):
+        return
+    role = role_of(actor)
+    if role == SUPER:
+        _deny("系统管理员不参与业务操作，不能指定或解除协办人")
+    if role == MANAGER:
+        _deny("只能指定或解除本部门客户的协办人（V1.3 权限表）")
+    _deny("员工无权指定或解除协办人，请由部门经理或总经理操作（V1.3 权限表）")
+
+
+# ---------------------------------------------------------------------------
+# 查询
+# ---------------------------------------------------------------------------
+
+def coowner_count(customer) -> int:
+    """有效协办人数（只数 ``status='active'``；失效/历史协办不计入上限）。"""
+    return (
+        db.session.query(CustomerCoOwner)
+        .filter(
+            CustomerCoOwner.customer_id == customer.id,
+            CustomerCoOwner.status == STATUS_ACTIVE,
+        )
+        .count()
+    )
+
+
+def list_coowners(customer):
+    """有效协办关系列表（按添加时间正序，供详情页展示）。"""
+    return (
+        db.session.query(CustomerCoOwner)
+        .filter(
+            CustomerCoOwner.customer_id == customer.id,
+            CustomerCoOwner.status == STATUS_ACTIVE,
+        )
+        .order_by(CustomerCoOwner.added_at.asc(), CustomerCoOwner.id.asc())
+        .all()
+    )
+
+
+def coowner_user_ids(customer) -> set:
+    """有效协办人的 user_id 集合（移交候选标注协办身份用，R6-6）。"""
+    return {
+        row.user_id
+        for row in db.session.query(CustomerCoOwner.user_id).filter(
+            CustomerCoOwner.customer_id == customer.id,
+            CustomerCoOwner.status == STATUS_ACTIVE,
+        ).all()
+    }
+
+
+def order_handover_candidates(customer, candidates):
+    """R6-6：移交接收人候选**优先展示该客户的协办人**，其余保持传入顺序。
+
+    ``sorted`` 稳定排序：非协办候选的相对顺序不变。
+    """
+    ids = coowner_user_ids(customer)
+    return sorted(candidates, key=lambda user: 0 if user.id in ids else 1)
+
+
+# ---------------------------------------------------------------------------
+# 通知登记（D38：notification_logs 全仓零写入，本波打通站内待办）
+# ---------------------------------------------------------------------------
+
+def _notify(user, event, customer):
+    """登记一条通知记录：被添加/解除人收到站内待办（邮件通道留 W6）。
+
+    列映射（不新增列，AGENTS §7.3）：
+        user_id     被通知人（被添加人 / 被解除人 / 主负责人）
+        channel     ``inapp``（站内待办；``email`` 由 W6 追加）
+        event       ``coowner.added`` / ``coowner.removed``
+        object_type ``customer``；object_id 存**客户编号**（人可追溯、长度 ≤64）
+        status      ``pending``（待投递；投递端 W6 置 ``sent``）
+    ``error_message``/``retry_count``/``sent_at`` 由投递端填写，本波不伪造送达时间。
+    表里没有正文列：通知文案由投递端按 ``event`` + ``object_id``（客户编号）组装，
+    故离职原因等文本只落操作日志（TODO(W6)：通知正文/邮件模板）。
+    """
+    if user is None or getattr(user, "id", None) is None:
+        return []
+    rows = []
+    for channel in NOTIFY_CHANNELS:
+        row = NotificationLog(
+            user_id=user.id,
+            channel=channel,
+            event=event,
+            object_type="customer",
+            object_id=getattr(customer, "customer_no", None),
+            status=STATUS_PENDING,
+        )
+        db.session.add(row)
+        rows.append(row)
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# 增删用例
+# ---------------------------------------------------------------------------
+
+def add_coowner(customer, user, actor=None):
+    """添加协办人（表 3-2）：写协办关系 + 站内待办 + 操作日志，不写归属流水。
+
+    拒绝口径：非私有客户 / 主负责人本人 / 停用账号 / 已是有效协办 /
+    有效协办已达 5 人（第 6 个明确拒绝）。权限见 :func:`can_manage_coowners`。
+    """
+    actor = actor or current_user
+    customer = _locked_customer(customer)
+    if customer is None:
+        return _fail("客户不存在")
+    _require_manage(customer, actor)
+    if customer.pool_status != pool_rules.PRIVATE:
+        return _fail("只有私有客户可以设置协办人")
+    if user is None or getattr(user, "id", None) is None:
+        return _fail("协办人无效")
+    if user.id == customer.owner_id:
+        return _fail("主负责人不能同时作为该客户的协办人（主负责人任一时刻唯一）")
+    if (getattr(user, "status", "") or "") == "停用":
+        return _fail(f"{user.real_name or user.username} 账号已停用，不能作为协办人")
+
+    existing = (
+        db.session.query(CustomerCoOwner)
+        .filter(
+            CustomerCoOwner.customer_id == customer.id,
+            CustomerCoOwner.user_id == user.id,
+            CustomerCoOwner.status == STATUS_ACTIVE,
+        )
+        .first()
+    )
+    if existing is not None:
+        return _fail(f"{user.real_name or user.username} 已是该客户的有效协办人")
+
+    count = coowner_count(customer)
+    if count >= MAX_ACTIVE_COOWNERS:
+        return _fail(
+            f"协办人已达上限（最多 {MAX_ACTIVE_COOWNERS} 人，当前 {count} 人）；"
+            "请先解除一名协办人再添加"
+        )
+
+    row = CustomerCoOwner(
+        customer_id=customer.id,
+        user_id=user.id,
+        status=STATUS_ACTIVE,
+        added_by=_actor_id(actor),
+        added_at=datetime.now(),
+    )
+    db.session.add(row)
+    _notify(user, EVENT_COOWNER_ADDED, customer)
+    write_log(
+        "添加协办人", "客户", customer.customer_no,
+        f"协办人：{user.real_name or user.username}"
+        f"（第 {count + 1}/{MAX_ACTIVE_COOWNERS} 名）",
+        operator=user_name(_actor_id(actor)),
+    )
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # 并发兜底：部分唯一索引 ux_customer_co_owners_active 拦下重复有效协办
+        db.session.rollback()
+        raise CoownerError("该员工已是本客户的有效协办人") from None
+    return row
+
+
+def remove_coowner(customer, user, actor=None):
+    """解除协办人（表 3-2）：软失效（``status='removed'``）+ 通知 + 操作日志。
+
+    「协办人不可自行退出」在服务端强制：**解除自己**一律拒绝（即使操作人有管理角色）。
+    """
+    actor = actor or current_user
+    customer = _locked_customer(customer)
+    if customer is None:
+        return _fail("客户不存在")
+    if user is None or getattr(user, "id", None) is None:
+        return _fail("协办人无效")
+    if user.id == _actor_id(actor):
+        return _deny("协办人不可自行退出，请由部门经理或总经理解除（V1.3 表 3-2）")
+    _require_manage(customer, actor)
+
+    row = (
+        db.session.query(CustomerCoOwner)
+        .filter(
+            CustomerCoOwner.customer_id == customer.id,
+            CustomerCoOwner.user_id == user.id,
+            CustomerCoOwner.status == STATUS_ACTIVE,
+        )
+        .first()
+    )
+    if row is None:
+        return _fail(f"{user.real_name or user.username} 不是该客户的有效协办人")
+
+    row.status = STATUS_REMOVED
+    row.removed_by = _actor_id(actor)
+    row.removed_at = datetime.now()
+    _notify(user, EVENT_COOWNER_REMOVED, customer)
+    write_log(
+        "解除协办人", "客户", customer.customer_no,
+        f"协办人：{user.real_name or user.username}",
+        operator=user_name(_actor_id(actor)),
+    )
+    db.session.commit()
+    return row
+
+
+def remove_all_for_user(user, actor=None, reason=""):
+    """离职联动（R6-5，供 W6 离职处置调用）：解除该员工**全部**有效协办关系。
+
+    * 只软失效 ``customer_co_owners``，客户 **owner_id 不变、不写归属流水**；
+    * 每个受影响的客户**通知其主负责人**；
+    * 每次变更写操作日志（表 3-2）。
+    ``reason`` 是离职处置的归因文本（记进操作日志明细；V1.3 未定义编码表）。
+    """
+    actor = actor or current_user
+    if user is None or getattr(user, "id", None) is None:
+        raise CoownerError("离职员工无效")
+
+    rows = (
+        db.session.query(CustomerCoOwner)
+        .filter(
+            CustomerCoOwner.user_id == user.id,
+            CustomerCoOwner.status == STATUS_ACTIVE,
+        )
+        .with_for_update()
+        .all()
+    )
+    now = datetime.now()
+    removed = 0
+    for row in rows:
+        customer = db.session.get(Customer, row.customer_id)
+        row.status = STATUS_REMOVED
+        row.removed_by = _actor_id(actor)
+        row.removed_at = now
+        if customer is not None:
+            owner = db.session.get(User, customer.owner_id) if customer.owner_id else None
+            if owner is not None and owner.id != user.id:
+                _notify(owner, EVENT_COOWNER_REMOVED, customer)
+            write_log(
+                "解除协办人（离职联动）", "客户", customer.customer_no,
+                f"协办人 {user.real_name or user.username} 离职，解除协办关系"
+                + (f"（原因：{reason}）" if reason else "")
+                + f"；主负责人：{customer.owner_name or '—'}",
+                operator=user_name(_actor_id(actor)),
+            )
+        removed += 1
+    # 无有效协办也要提交：SELECT ... FOR UPDATE 已开启事务。
+    db.session.commit()
+    return removed

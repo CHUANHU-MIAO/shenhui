@@ -49,6 +49,16 @@
         <option value="release">全部释放到公共客户池</option>
       </select>
     </div>
+    <div class="frow">
+      <label for="reason">释放原因（选「全部释放」时必填）<em>*</em></label>
+      <select id="reason" name="reason">
+        <option value="">请选择释放原因</option>
+        {% for item in reason_items %}
+        <option value="{{ item.code }}">{{ item.name }}（{{ item.scenario }}）</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="frow"><label for="note">备注</label><input id="note" name="note" placeholder="交接说明（选填）"></div>
     <div class="frow"><label style="display:inline-flex;align-items:center;gap:6px">
       <input type="checkbox" name="freeze" value="1"> 同时冻结该员工账号
     </label></div>
