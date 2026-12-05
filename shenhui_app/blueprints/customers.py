@@ -29,6 +29,10 @@ FORM_FIELDS = [
     "customer_no", "name", "credit_code", "tax_no", "type", "stage",
     "industry", "region", "region_code",
     "level", "status", "owner_id", "dept_id", "address", "remark",
+    # R1-6：建档即判「成交」时必须同时提交成交日期与判定依据（服务端强制校验）。
+    # 当前 customer_form.html 还没有这两个控件（该模板不在本波允许修改的清单内），
+    # 先把提交键接进来，避免"表单能传但被 form_data 丢掉"的假缺口。
+    "deal_date", "basis",
     # 建档即录主联系人电话：D30 的「联系电话」查重维度需要有输入源
     # （电话存在主联系人上，customers 表没有 phone 列）。
     "contact_name", "contact_phone",
@@ -431,14 +435,29 @@ def new_customer():
 @login_required
 @module_permission("customer", "view")
 def customer_detail(cid):
-    from models import Customer, Attachment
-    from domain import masterdata
-    from services import party_service
-    from services import custom_field_service
     customer = customer_visible_or_404(cid)
     # V1.3 §5.1：公共池客户在认领形成归属前不提供完整档案（防止客户资源被无偿获取），
     # 引导回公共客户池列表 —— 那里是脱敏视图（名称/地区/原阶段/释放原因/释放时间）。
     if not can_view_full_archive(customer, build_permission_context(current_user)):
+        flash(PUBLIC_DETAIL_DENIED_MESSAGE, "error")
+        if crm_mode():
+            return redirect(url_for("crm.public_pool"))
+        abort(403)
+    return render_detail(customer)
+
+
+def render_detail(customer, **extra):
+    """客户详情页渲染（R5-4 升级确认面板等复用同一套上下文）。
+
+    ``extra`` 优先级高于默认上下文（例如 ``upgrade_prompt``）。
+    """
+    from models import Attachment
+    from domain import masterdata
+    from services import customer_stage_service as stage_svc
+    from services import party_service
+    from services import custom_field_service
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        # 复用入口的同一道 §5.1 禁令，避免任何渲染路径绕过脱敏
         flash(PUBLIC_DETAIL_DENIED_MESSAGE, "error")
         if crm_mode():
             return redirect(url_for("crm.public_pool"))
@@ -455,29 +474,39 @@ def customer_detail(cid):
         ).order_by(Attachment.created_at.desc()).all()
         for att in rows:
             followup_atts.setdefault(att.biz_id, []).append(att)
-    return render_template(
-        "customer_detail.html",
+    ctx = authz_context()
+    context = dict(
         customer=customer,
         contracts=customer.contracts,
         contacts=customer.contacts,
         followups=followups,
+        followup_map={f.id: f for f in followups},
         followup_atts=followup_atts,
         editable_followup_ids=svc.followup_editable_ids(customer, current_user, followups),
         # 写操作入口按范围级授权显隐（服务端仍会独立强制校验，前端只是配合）
         can_edit_scope=_scope_allowed(customer, can_edit_customer),
         can_followup_scope=_scope_allowed(customer, can_write_followup),
         can_attach_scope=can_attach_scope(customer),
-        attachments=attachments_for("customer", cid),
+        attachments=attachments_for("customer", customer.id),
         users=repo.active_users(),
         missing=masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer),
         linked_supplier=party_service.supplier_of(customer),
         cf_rows=custom_field_service.display_rows("customer", customer.id),
         cf_all_fields=custom_field_service.definitions("customer"),
         # §13 关联卡片（F7-3/F7-4、A-13.1~A-13.3）：每次请求按当前归属实时重算
-        relation_rows=relation_svc.card_rows(customer, authz_context()),
+        relation_rows=relation_svc.card_rows(customer, ctx),
         relation_max=relation_svc.max_active_relations(),
         relation_entry=relation_entry_allowed(customer),
+        # 阶段变更（R1-5/R1-6/R1-13）：阶段流水与入口显隐（服务端仍然强制）
+        stage_history=stage_svc.history_rows(customer),
+        can_stage_scope=stage_svc.can_change_stage(customer, ctx=ctx, actor=current_user),
+        stages=svc.CUSTOMER_STAGES,
+        invalid_reason_options=stage_svc.invalid_reason_options(),
+        today=date.today().isoformat(),
+        upgrade_prompt=None,
     )
+    context.update(extra)
+    return render_template("customer_detail.html", **context)
 
 
 @bp.route("/customers/<int:cid>/edit", methods=["GET", "POST"])
@@ -574,8 +603,68 @@ def add_followup(cid):
     from models import Customer
     customer = customer_visible_or_404(cid)
     require_followup_scope(customer)   # R5-2：协办人可填写进展
-    svc.add_followup(customer, request.form, current_user)
+    try:
+        svc.add_followup(customer, request.form, current_user)
+    except svc.FollowupUpgradePrompt as e:
+        # R5-4：命中升级信号 → 本次**不落库**，回显确认面板；
+        # 填写人确认后带着 upgrade_choice=yes/no 重新提交（提示与确认都走表单参数）。
+        flash(e.message, "info")
+        return render_detail(customer, upgrade_prompt=e.data, upgrade_message=e.message)
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
     flash("跟进记录已保存", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/customers/<int:cid>/followups/<int:fid>/correct", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def correct_followup(cid, fid):
+    """R5-5：更正进展（追加更正版本，保留原内容与更正原因，不物理删除）。"""
+    from models import Customer
+    customer = customer_visible_or_404(cid)
+    require_followup_scope(customer)
+    try:
+        svc.correct_followup(customer, fid, request.form, current_user)
+        flash("已保存更正：原内容与更正原因都保留，时间轴可查", "success")
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/customers/<int:cid>/stage", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def change_stage(cid):
+    """阶段变更入口（R1-5/R1-6/R1-13/§4.5）。
+
+    权限与全部必填/确认规则都在 ``customer_stage_service.change_stage`` 内服务端
+    强制；本路由只做 §5.1 公共池禁令、403 转换与响应组装（AGENTS §2.2）。
+    """
+    from services import customer_stage_service as stage_svc
+    customer = customer_visible_or_404(cid)
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        abort(403, description=PUBLIC_DETAIL_DENIED_MESSAGE)
+    try:
+        history = stage_svc.change_stage(
+            customer, request.form.get("stage"), current_user,
+            reason=request.form.get("reason") or "",
+            deal_date=request.form.get("deal_date"),
+            basis=request.form.get("basis") or "",
+            manager_confirmed=request.form.get("manager_confirmed") == "1",
+            release_reason=request.form.get("release_reason") or "",
+        )
+    except stage_svc.StagePermissionError as e:
+        abort(403, description=str(e) or AUTHZ_DENIED)
+    except stage_svc.StageError as e:
+        flash(str(e), "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    if history is None:
+        flash("阶段未变化，未写阶段流水", "info")
+    else:
+        flash(f"阶段已变更（{history.from_stage} → {history.to_stage}），已写阶段流水",
+              "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 

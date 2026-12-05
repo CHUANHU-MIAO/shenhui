@@ -537,13 +537,43 @@ class CustomerContact(db.Model):
 
 
 class CustomerFollowup(db.Model):
+    """客户进展记录（V1.3 §八 R5-1/R5-2/R5-5 与 §14 目标字段）。
+
+    §14 目标字段：``id、customer_id、user_id、way、content、next_at、created_at、
+    corrected_from``，并建 ``(customer_id, created_at)`` 联合索引（B-8.1）。
+
+    AGENTS §6.4「新增字段 + 回填 + 双写/兼容读取」：旧字段
+    （``follow_date`` / ``next_date`` / ``owner_id`` / ``owner_name`` / ``status``）
+    **保留不删**，新写入同时维护新旧两套：
+      * ``user_id`` 记录**实际提交人**（R5-2；旧 ``owner_id`` 同步写成同一人，
+        老读取方看到的口径因此与填写人一致）；
+      * ``next_at`` 是「下次跟进时间」（DateTime），旧 ``next_date`` 写它的日期部分；
+      * ``corrected_from`` 指向被更正的原始记录，``correction_reason`` 存更正原因
+        （R5-5：更正保留原内容与更正原因，原记录不被改写、不物理删除）。
+    """
+
     __tablename__ = "customer_followups"
+    __table_args__ = (
+        db.Index(
+            "ix_customer_followups_customer_created", "customer_id", "created_at"
+        ),
+    )
     id = db.Column(db.Integer, primary_key=True)
     customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), nullable=False)
     follow_date = db.Column(db.Date, nullable=False)
     way = db.Column(db.String(32))
     content = db.Column(db.Text)
     next_date = db.Column(db.Date)
+    # §14/B-8.1：下次跟进时间的权威列（DateTime）；next_date 保留兼容读取
+    next_at = db.Column(db.DateTime)
+    # R5-2/§14：实际提交人（不可由表单任选他人）
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), index=True)
+    # R5-5/§14：更正链（指向被更正的原始记录）+ 更正原因
+    corrected_from = db.Column(
+        db.Integer, db.ForeignKey("customer_followups.id"), index=True
+    )
+    correction_reason = db.Column(db.Text)
+    # 旧字段：owner_id / owner_name 是历史「填写人」口径，保留供老读取方兼容
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     owner_name = db.Column(db.String(64))
     # 软删除：跟进是客户关系的痕迹，误删要能查回来，不物理删除
@@ -553,7 +583,9 @@ class CustomerFollowup(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     customer = db.relationship("Customer", back_populates="followups")
-    owner = db.relationship("User")
+    # user_id 加入后本表有两个指向 users.id 的外键，必须显式指定，否则 ORM 歧义报错
+    owner = db.relationship("User", foreign_keys=[owner_id])
+    user = db.relationship("User", foreign_keys=[user_id])
 
 
 class CustomerCoOwner(db.Model):

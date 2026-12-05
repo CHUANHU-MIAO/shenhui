@@ -28,11 +28,15 @@ BASELINE_REVISION = "0001_baseline_current_schema"
 CUSTOMER_CORE_REVISION = "0002_customer_core_v13"
 CUSTOMER_INTEGRITY_REVISION = "0003_customer_integrity"
 CUSTOMER_POOL_REVISION = "0004_customer_pool_semantics"
-HEAD_REVISION = "0005_customer_name_key"
+CUSTOMER_NAME_KEY_REVISION = "0005_customer_name_key"
+HEAD_REVISION = "0006_customer_followup_v13"
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
 # "真实结构"并没有到 head，不能把版本号直接标成 head。
 # 0005 只重算 std_name 并重建同名索引，索引清单不变。
+# 0006 只加 customer_followups 的普通索引（含 §14 的 (customer_id, created_at)
+# 联合索引），**不新增唯一索引**，故这里的唯一索引清单仍与 0005 一致；
+# 守卫测试 test_customer_pool.TestVersioningGuard 会双向核对迁移链的唯一索引集合。
 HEAD_INDEXES = (
     "ux_customers_std_name_active",
     "ux_customers_tax_no_active",
@@ -215,6 +219,12 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                 return (
                     "upgrade",
                     "库停在 0004，执行 0005 的名称归一（表7-1 去括号/去后缀）重算与审计",
+                )
+            if probe.revision == CUSTOMER_NAME_KEY_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0005，执行 0006 的进展表 V1.3 字段（user_id/next_at/"
+                    "corrected_from）回填与 (customer_id, created_at) 联合索引",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

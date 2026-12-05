@@ -5,6 +5,7 @@
 """
 from datetime import date, datetime
 
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 
 from config import SUPER_ADMIN
@@ -20,9 +21,10 @@ from utils.audit import write_log
 from utils.dateutil_cn import parse_cn_date
 from utils.people import user_name
 
-# V1.3 §4.4 客户阶段六值：唯一集中定义点，模板下拉与导入/编辑校验都从这里取。
-CUSTOMER_STAGES = ("线索", "意向", "成交", "流失", "停业", "无效")
-STAGE_DEFAULT = "线索"
+# V1.3 §4.4 客户阶段六值：权威枚举在 ``domain.customer``（阶段状态机同处），
+# 这里 re-export 供模板与既有调用方（``svc.CUSTOMER_STAGES``）继续使用。
+CUSTOMER_STAGES = rules.CUSTOMER_STAGES
+STAGE_DEFAULT = rules.STAGE_DEFAULT
 
 # 关键字段（V1.3 §3.1.1）：修改必须二次确认并留痕。字段 → 留痕用中文标签。
 # D28：credit_code 纳入关键字段——tax_no 为空时改 credit_code 会被模型钩子
@@ -46,8 +48,10 @@ RELATION_NOTE_PREFIX = "【主体关系说明】"
 CONTACT_FIELDS = ("contact_name", "contact_phone")
 DEFAULT_CONTACT_NAME = "主要联系人"
 
-# 非 customers 表列的提交键：构造实体/写字段时必须摘掉（否则 Customer(**data) 报错）
-NON_COLUMN_FIELDS = CONTACT_FIELDS + (RELATION_NOTE_FIELD,)
+# 非 customers 表列的提交键：构造实体/写字段时必须摘掉（否则 Customer(**data) 报错）。
+# deal_date / basis 是 R1-6 成交两要素的表单键（不落 customers 表：成交日期落
+# last_deal_date，判定依据落阶段流水 reason/日志）。
+NON_COLUMN_FIELDS = CONTACT_FIELDS + (RELATION_NOTE_FIELD, "deal_date", "basis")
 
 # V1.3 §3.1.2：一名客户 0～5 名协办人（合并时同样不得突破上限）。
 MAX_CO_OWNERS = 5
@@ -66,6 +70,17 @@ OWNERSHIP_REJECT_MESSAGE = (
     "（V1.3 R1-8：任何入口都不允许直接改写归属字段；R3-3：归属变更在单一事务内"
     "更新主负责人与归属部门并写归属变更流水）。请在客户列表/详情页使用「移交」功能。"
 )
+
+# R5-1：进展三项必填（跟进方式 / 内容摘要 / 下次跟进时间）+ 内容摘要 ≥10 字。
+FOLLOWUP_MIN_CONTENT = 10
+FOLLOWUP_CONTENT_TOO_SHORT = (
+    f"内容摘要不少于 {FOLLOWUP_MIN_CONTENT} 字（V1.3 R5-1：防止空填）"
+)
+
+# R5-4：升级确认的表单参数与取值（提示与确认都走表单参数，前端不做硬判断改库）
+UPGRADE_CHOICE_FIELD = "upgrade_choice"
+UPGRADE_YES = "yes"
+UPGRADE_NO = "no"
 
 # D26：这些字段的"缺失"与"显式置空"必须区分——
 #   * 键不在 data（或值是 None）→ 调用方没带这个字段 → 保留原值；
@@ -241,6 +256,17 @@ def create_customer(data, actor, save_files=None):
         raise ValidationError(
             f"客户阶段「{data.get('stage')}」不在允许范围（{'、'.join(CUSTOMER_STAGES)}）", data)
     data["stage"] = stage
+    # R1-6 一致性（B1）：建档直接建成「成交」同样是"标记成交"，
+    # 必须同时给成交日期与判定依据 —— 否则建档就是绕过 R1-6 的旁路。
+    # 校验实现与阶段变更共用 customer_stage_service.require_deal_evidence，
+    # 不在这里复制一份口径。
+    if rules.stage_requires_deal_evidence(stage):
+        from services import customer_stage_service as stage_svc
+        try:
+            data["last_deal_date"] = stage_svc.require_deal_evidence(
+                data.get("deal_date"), data.get("basis"))
+        except stage_svc.StageError as exc:
+            raise ValidationError(str(exc), data) from None
     cf_fields = custom_fields.form_fields() if raw_custom else []
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     if not data.get("customer_no"):
@@ -364,7 +390,10 @@ def update_customer(customer, data, actor, save_files=None):
     for field in NULLABLE_ON_EMPTY_FIELDS:
         if field in data and data[field] is None:
             data.pop(field)
-    # 阶段：表单没选（空）时不改阶段；非法值直接拒绝（TC-P0-06-001）
+    # 阶段：表单没选（空）时不改阶段；非法值直接拒绝（TC-P0-06-001）。
+    # D53 修复：阶段不再经通用 setattr 直接改写 —— 交给 customer_stage_service
+    # 在同一事务里校验 R1-6/R1-13 并写阶段流水（见下方 pending_stage 处理）。
+    pending_stage = None
     if "stage" in data:
         text = (data.get("stage") or "").strip()
         if text:
@@ -372,9 +401,8 @@ def update_customer(customer, data, actor, save_files=None):
             if stage is None:
                 raise ValidationError(
                     f"客户阶段「{text}」不在允许范围（{'、'.join(CUSTOMER_STAGES)}）", data)
-            data["stage"] = stage
-        else:
-            data.pop("stage")
+            pending_stage = stage
+        data.pop("stage")
 
     # R1-8：归属（owner_id / dept_id）不得经通用编辑路径改写——必须在
     # 「关键字段二次确认」之前直接拒绝，给出明确提示而不是让用户去确认一次
@@ -467,6 +495,31 @@ def update_customer(customer, data, actor, save_files=None):
                   f"操作人 {_actor_name(actor)}：{_change_detail(changes)}")
     else:
         write_log("编辑", "客户", customer.customer_no, "修改客户档案")
+
+    # D53：通用编辑内的阶段变更也要写阶段流水并过 R1-6/R1-13 校验。
+    # 表单没有成交日期/判定依据/原因/经理确认时，change_stage 会拒绝并给出提示，
+    # 用户需回客户详情页的「阶段变更」入口补全信息（服务端强制，非前端判断）。
+    #
+    # 【UX 待办，本波不改模板】customer_form.html 里的「客户阶段」下拉仍在，
+    # 它只是**入口**、不是权威：任何经它提交的变更都要在这里过 R1-6/R1-13 的
+    # 服务端校验，缺日期/依据/原因/经理确认一律拒绝并提示。正确的 UX 是把这个
+    # 下拉改为只读（或只保留「线索/意向」），阶段变更统一走详情页的阶段入口；
+    # 该模板不在本波允许修改的清单内，见交付报告「需要 Lead 决策」。
+    if pending_stage and pending_stage != (customer.stage or STAGE_DEFAULT):
+        from services import customer_stage_service as stage_svc
+        try:
+            stage_svc.change_stage(
+                customer, pending_stage, actor,
+                reason=(data.get("stage_reason") or data.get("reason") or "").strip(),
+                deal_date=data.get("deal_date"),
+                basis=data.get("basis"),
+                manager_confirmed=str(data.get("manager_confirmed") or "") == "1",
+                commit=False,
+            )
+        except stage_svc.StageError as exc:
+            db.session.rollback()
+            raise ValidationError(str(exc), dict(data)) from None
+
     try:
         db.session.commit()
     except IntegrityError:
@@ -650,25 +703,156 @@ def delete_contact(customer, contact_id):
     return contact
 
 
+class FollowupUpgradePrompt(Exception):
+    """R5-4：进展命中「已洽谈/已报价/已打样」类，等填写人确认是否升级为意向。
+
+    这不是错误：路由收到后**不落库**，把原表单值回显成确认面板；填写人确认
+    （``upgrade_choice=yes``）或保持原阶段（``upgrade_choice=no``）后重新提交。
+    """
+
+    def __init__(self, message, data=None):
+        super().__init__(message)
+        self.message = message
+        self.data = data or {}
+
+
+def _parse_next_at(raw):
+    """「下次跟进时间」解析：接受 ``YYYY-MM-DD`` 与 ``YYYY-MM-DD HH:MM[:SS]``。
+
+    返回 DateTime（只有日期时补 00:00）。解析不出来返回 None，由调用方拒绝。
+    """
+    text = str(raw or "").strip().replace("T", " ")
+    if not text:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    parsed = parse_cn_date(text)
+    if parsed is None:
+        return None
+    return datetime(parsed.year, parsed.month, parsed.day)
+
+
+def _clean_followup_input(form):
+    """R5-1 服务端校验：跟进方式、内容摘要（≥10 字）、下次跟进时间均必填。"""
+    way = (form.get("way") or "").strip()
+    content = (form.get("content") or "").strip()
+    # 新旧字段兼容读取：新表单提交 next_at，旧调用方还提交 next_date
+    raw_next = form.get("next_at")
+    if raw_next in (None, ""):
+        raw_next = form.get("next_date")
+    next_at = _parse_next_at(raw_next)
+
+    if not way:
+        raise ValidationError("跟进方式必填（V1.3 R5-1）", dict(form))
+    if not content:
+        raise ValidationError("内容摘要必填（V1.3 R5-1）", dict(form))
+    if len(content) < FOLLOWUP_MIN_CONTENT:
+        raise ValidationError(FOLLOWUP_CONTENT_TOO_SHORT, dict(form))
+    if next_at is None:
+        raise ValidationError("下次跟进时间必填（V1.3 R5-1）", dict(form))
+    return way, content, next_at
+
+
+def _followup_time(row):
+    """进展记录的「时间」口径：动作日期（follow_date）优先，缺失用录入时间。"""
+    follow_date = getattr(row, "follow_date", None)
+    if follow_date:
+        return datetime(follow_date.year, follow_date.month, follow_date.day)
+    return getattr(row, "created_at", None)
+
+
+def refresh_last_followup_times(customer):
+    """D16 修复：``last_followup_at`` / ``last_followup_date`` 按有效进展最大时间重算。
+
+    §5.7：``last_followup_at`` 以进展记录最大时间为准；新增 / 更正 / 作废进展后
+    都必须重算，作废最新一条会自然**回退**到次大值（旧实现回填后就冻结）。
+    有效口径与 ``domain.customer.active_followups`` 一致（status 为 NULL 视为有效）。
+    """
+    rows = CustomerFollowup.query.filter(
+        CustomerFollowup.customer_id == customer.id,
+        or_(
+            CustomerFollowup.status == rules.FOLLOWUP_ACTIVE,
+            CustomerFollowup.status.is_(None),
+        ),
+    ).all()
+    times = [t for t in (_followup_time(row) for row in rows) if t is not None]
+    latest = max(times) if times else None
+    customer.last_followup_at = latest
+    customer.last_followup_date = latest.date() if latest else None
+    return latest
+
+
+def _followup_choice(form):
+    return (form.get(UPGRADE_CHOICE_FIELD) or "").strip().lower()
+
+
+def _upgrade_signal(customer, content, actor):
+    """R5-4 是否需要就「升级为意向」征求填写人确认。
+
+    只有**有权改阶段**的填写人（主负责人 / 本部门经理 / 总经理）才提示；
+    协办人虽可写进展但不得改阶段，直接按"不升级"处理（不提示、不落阶段）。
+    """
+    if not rules.has_upgrade_signal(content):
+        return False
+    if (customer.stage or STAGE_DEFAULT) in (rules.STAGE_INTENT, rules.STAGE_DEAL):
+        return False            # 已是意向/成交，无需再提示升级
+    from services import customer_stage_service as stage_svc
+    return stage_svc.can_change_stage(customer, actor=actor)
+
+
 def add_followup(customer, form, actor):
+    """新增进展：R5-1 校验 → R5-2 填写人 → R5-4 升级确认 → 与阶段同事务写入。
+
+    填写人（``user_id``）**恒为实际提交人**，绝不读表单里的 ``owner_id``
+    （D50：过去表单可任选他人，等于替他人记名）。
+    """
+    way, content, next_at = _clean_followup_input(form)
+    choice = _followup_choice(form)
+    signal = _upgrade_signal(customer, content, actor)
+    if signal and choice not in (UPGRADE_YES, UPGRADE_NO):
+        # 提示与确认走表单参数：先不落库，由路由回显确认面板
+        raise FollowupUpgradePrompt(
+            "该进展属于「已洽谈/已报价/已打样」类，是否将客户升级为意向阶段？"
+            "（V1.3 R5-4，由填写人确认）",
+            {
+                "way": way, "content": content,
+                "next_at": next_at.strftime("%Y-%m-%d %H:%M"),
+                "follow_date": (form.get("follow_date") or "").strip(),
+            },
+        )
+
     follow_date = parse_cn_date(form.get("follow_date")) or date.today()
-    next_date = parse_cn_date(form.get("next_date"))
-    owner_id = form.get("owner_id", type=int) or actor.id
     follow = CustomerFollowup(
         customer_id=customer.id,
         follow_date=follow_date,
-        way=(form.get("way") or "").strip(),
-        content=(form.get("content") or "").strip(),
-        next_date=next_date,
-        owner_id=owner_id,
-        owner_name=user_name(owner_id),
+        way=way,
+        content=content,
+        next_at=next_at,
+        next_date=next_at.date(),          # 旧字段双写（AGENTS §6.4）
+        user_id=getattr(actor, "id", None),   # R5-2：实际提交人
+        owner_id=getattr(actor, "id", None),  # 旧「填写人」字段同步为同一人
+        owner_name=user_name(getattr(actor, "id", None), ""),
         status=rules.FOLLOWUP_ACTIVE,
     )
     db.session.add(follow)
-    # CRM：刷新最近进展日期，供 180 天预警与健康度快速计算
-    from services import customer_health_service as health
-    health.refresh_last_followup(customer)
-    write_log("新增跟进", "客户", customer.id, f"跟进日期 {follow_date}")
+    db.session.flush()
+
+    if signal and choice == UPGRADE_YES:
+        # R5-4 确认升级：与进展**同一次提交**写阶段字段 + 阶段流水（§4.5）
+        from services import customer_stage_service as stage_svc
+        stage_svc.change_stage(
+            customer, rules.STAGE_INTENT, actor,
+            reason="填写「已洽谈/已报价/已打样」类进展，填写人确认升级为意向阶段"
+                   "（V1.3 R5-4）",
+            commit=False,
+        )
+
+    refresh_last_followup_times(customer)
+    write_log("新增跟进", "客户", customer.id,
+              f"跟进日期 {follow_date}；下次跟进 {next_at.date()}")
     db.session.commit()
     return follow
 
@@ -695,10 +879,57 @@ def followup_editable_ids(customer, actor, followups):
     return {f.id for f in followups if _followup_perm(customer, f, actor)}
 
 
+def correct_followup(customer, fid, form, actor):
+    """R5-5：更正进展 —— 追加一条更正版本，**保留原内容与更正原因**。
+
+    原记录不被改写、不物理删除（可在时间轴上继续查到原内容）；新记录用
+    ``corrected_from`` 指向原记录、``correction_reason`` 存更正原因，形成更正链。
+    """
+    follow = repo.get_followup(fid, customer.id)
+    if follow is None:
+        raise ValidationError("进展记录不存在")
+    if (getattr(follow, "status", None)
+            or rules.FOLLOWUP_ACTIVE) != rules.FOLLOWUP_ACTIVE:
+        raise ValidationError("已作废的进展记录不能再更正（V1.3 R5-5）")
+    if not _followup_perm(customer, follow, actor):
+        raise ValidationError("只有记录本人、客户责任人或部门经理可以更正该进展记录")
+
+    reason = (form.get("correction_reason") or form.get("reason") or "").strip()
+    if not reason:
+        raise ValidationError("更正必须填写更正原因（V1.3 R5-5）")
+    way, content, next_at = _clean_followup_input(form)
+    if content == (follow.content or "").strip():
+        raise ValidationError("更正后的内容与原内容相同，无需更正")
+
+    corrected = CustomerFollowup(
+        customer_id=customer.id,
+        follow_date=follow.follow_date,
+        way=way,
+        content=content,
+        next_at=next_at,
+        next_date=next_at.date(),
+        user_id=getattr(actor, "id", None),
+        owner_id=getattr(actor, "id", None),
+        owner_name=user_name(getattr(actor, "id", None), ""),
+        corrected_from=follow.id,
+        correction_reason=reason,
+        status=rules.FOLLOWUP_ACTIVE,
+    )
+    db.session.add(corrected)
+    db.session.flush()
+    refresh_last_followup_times(customer)
+    write_log("更正跟进", "客户", customer.id,
+              f"更正 #{follow.id}（{follow.follow_date}）；原因：{reason}；"
+              f"原内容「{follow.content}」→ 更正后「{content}」")
+    db.session.commit()
+    return corrected
+
+
 def delete_followup(customer, fid, actor):
     """作废跟进记录（软删除）：仅本人 / 客户责任人 / 本部门经理 / 超管。
 
-    不物理删除，保留 deleted_at / deleted_name 与操作日志，误删可追溯。
+    不物理删除（R5-5 只允许更正/作废），保留 deleted_at / deleted_name 与操作日志，
+    误删可追溯；作废后按剩余有效进展重算 ``last_followup_at``。
     """
     follow = repo.get_followup(fid, customer.id)
     if follow is None:
@@ -711,10 +942,10 @@ def delete_followup(customer, fid, actor):
     from datetime import datetime as _dt
     follow.deleted_at = _dt.now()
     follow.deleted_name = user_name(getattr(actor, "id", None), "")
-    # CRM：作废后回退到上一条有效进展重新计算天数
-    from services import customer_health_service as health
-    health.refresh_last_followup(customer)
+    # 作废后按剩余有效进展重新计算（D16：last_followup_at 必须能回退）
+    refresh_last_followup_times(customer)
     write_log("作废跟进", "客户", customer.id,
               f"{follow.follow_date} 的跟进记录（{follow.deleted_name}）")
     db.session.commit()
     return follow
+

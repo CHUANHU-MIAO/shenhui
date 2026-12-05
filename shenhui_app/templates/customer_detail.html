@@ -33,6 +33,73 @@
   </div>
 </div>
 
+{# ================= 阶段变更（V1.3 §4 R1-5/R1-6/R1-13/R1-14、§4.5） =================
+   展示当前阶段与每次变更的前后值（customer_stage_history）；
+   入口按权限显隐，但**服务端强制**（services/customer_stage_service）：
+   协办人改阶段 403、协办人/无经理身份者不能确认回退、成交缺日期或依据被拒、
+   判无效缺原因被拒、修改他人已标记的阶段缺原因被拒。 #}
+<div class="card">
+  <h2>客户阶段
+    <span class="badge" style="margin-left:6px">{{ customer.stage or '线索' }}</span>
+    <span class="muted small" style="margin-left:8px">
+      {% set last_change = stage_history[0] if stage_history else None %}
+      {% if last_change %}
+      最近变更：{{ last_change.from_stage or '—' }} → {{ last_change.to_stage }}
+      （{{ last_change.operator_name or '—' }}，{{ last_change.created_at.strftime('%Y-%m-%d %H:%M') if last_change.created_at else '—' }}，来源 {{ last_change.source }}）
+      {% else %}尚无阶段流水（建档默认「线索」）{% endif %}
+    </span>
+  </h2>
+
+  {% if can_stage_scope %}
+  <form method="post" action="{{ url_for('customers.change_stage', cid=customer.id) }}" class="mt8">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid cols-3">
+      <div class="field"><label>变更到阶段 *</label>
+        <select name="stage" required>
+          {% for s in stages %}<option value="{{ s }}" {{ 'selected' if s == (customer.stage or '线索') }}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label>成交日期（标记成交必填）</label><input type="date" name="deal_date"></div>
+      <div class="field"><label>判定依据（标记成交必填）</label><input name="basis" placeholder="如：已签合同/已付定金/中标通知"></div>
+      <div class="field"><label>变更原因（改他人已标记阶段 / 判无效必填）</label><input name="reason" placeholder="V1.3 R1-6 / R1-13"></div>
+      <div class="field"><label>无效释放原因（判无效用）</label>
+        <select name="release_reason">
+          {% for r in invalid_reason_options %}<option value="{{ r.code }}">{{ r.name }}（无效客户区）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field" style="justify-content:flex-end">
+        <label class="check-line"><input type="checkbox" name="manager_confirmed" value="1"> 部门经理确认（成交→意向 / 停业→活跃 回退必选）</label>
+      </div>
+    </div>
+    <button class="btn sm mt8" type="submit">提交阶段变更</button>
+    <span class="muted small" style="margin-left:8px">
+      R1-6：成交须填成交日期与判定依据；R1-13：回退须部门经理确认、判无效须填原因并进公共池无效分区；R1-14：普通改阶段不动归属。
+    </span>
+  </form>
+  {% else %}
+  <div class="muted small mt8">阶段变更仅主负责人 / 本部门经理 / 总经理可操作（服务端强制；协办人与系统管理员不参与）。</div>
+  {% endif %}
+
+  {% if stage_history %}
+  <div class="tbl-wrap mt16" style="border-top:1px solid var(--line-2);padding-top:10px">
+    <table>
+      <thead><tr><th style="width:150px">前后值</th><th>操作人</th><th>来源</th><th>原因 / 依据</th><th style="width:130px">时间</th></tr></thead>
+      <tbody>
+        {% for h in stage_history %}
+        <tr>
+          <td><b>{{ h.from_stage or '—' }}</b> <span class="muted">→</span> <b>{{ h.to_stage }}</b></td>
+          <td>{{ h.operator_name or '—' }}</td>
+          <td class="muted small">{{ h.source }}</td>
+          <td>{{ h.reason or '—' }}</td>
+          <td class="muted small nowrap">{{ h.created_at.strftime('%Y-%m-%d %H:%M') if h.created_at else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
 <div class="two-col wide">
   <div>
     {% if missing %}
@@ -187,9 +254,32 @@
         {% for f in followups %}
         <div class="tl-i {{ 'on' if loop.first }}">
           <b>{{ f.way or '跟进' }}</b>
-          <span>{{ f.follow_date }} · {{ f.owner_name or (f.owner.real_name if f.owner else '—') }}</span>
+          <span>
+            {{ f.follow_date }} ·
+            填写人 {{ (f.user.real_name if f.user else (f.owner_name or (f.owner.real_name if f.owner else '—'))) }}
+            {% if f.created_at %}· 录入 {{ f.created_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}
+          </span>
           <div class="tx">{{ f.content or '—' }}</div>
-          {% if f.next_date %}<div style="font-size: 12px;color:var(--gold);margin-top:3px">下次跟进：{{ f.next_date }}</div>{% endif %}
+          {% set next_time = f.next_at or f.next_date %}
+          {% if next_time %}<div style="font-size: 12px;color:var(--gold);margin-top:3px">下次跟进：{{ next_time }}</div>{% endif %}
+
+          {# R5-5：更正链 —— 原记录不被改写，更正版本指向原记录并带更正原因 #}
+          {% if f.corrected_from %}
+          {% set origin = followup_map.get(f.corrected_from) if followup_map is defined else None %}
+          <div style="margin-top:5px">
+            <span class="badge warn">更正记录</span>
+            <span class="muted small">
+              更正自 {{ origin.follow_date if origin else ('记录 #' ~ f.corrected_from) }}；
+              更正原因：{{ f.correction_reason or '—' }}
+            </span>
+            {% if origin %}
+            <div class="muted small" style="margin-top:3px">
+              原内容（保留）：{{ origin.content or '—' }}
+              <span class="muted">（{{ origin.way or '—' }}，填写人 {{ origin.owner_name or '—' }}）</span>
+            </div>
+            {% endif %}
+          </div>
+          {% endif %}
 
           {% set atts = followup_atts.get(f.id, []) %}
           {% if atts %}
@@ -211,12 +301,23 @@
               </form>
             </details>
             {% if f.id in editable_followup_ids %}
+            <details>
+              <summary class="btn link sm" style="color:var(--accent);font-size:12px">更正</summary>
+              <form method="post" action="{{ url_for('customers.correct_followup', cid=customer.id, fid=f.id) }}" class="mt8" style="display:grid;gap:6px;max-width:420px">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input name="way" value="{{ f.way or '' }}" placeholder="跟进方式 *" required>
+                <input name="next_at" value="{{ (f.next_at or f.next_date).strftime('%Y-%m-%d') if (f.next_at or f.next_date) else '' }}" placeholder="下次跟进时间 *" required>
+                <textarea name="content" rows="2" minlength="10" placeholder="更正后的内容摘要（≥10 字）*" required>{{ f.content or '' }}</textarea>
+                <input name="correction_reason" placeholder="更正原因 *（原内容会保留）" required>
+                <button class="btn sm" type="submit">保存更正（保留原内容）</button>
+              </form>
+            </details>
             <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认作废该条跟进记录？记录会保留痕迹，可在操作日志中追溯。')" style="margin:0">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">作废</button>
             </form>
             {% else %}
-            <span class="muted small" style="font-size:11.5px">由 {{ f.owner_name or '他人' }} 录入，仅本人/客户责任人可作废</span>
+            <span class="muted small" style="font-size:11.5px">由 {{ f.owner_name or '他人' }} 录入，仅本人/客户责任人可更正或作废</span>
             {% endif %}
           </div>
           {% elif atts %}
@@ -225,17 +326,41 @@
         </div>
         {% else %}<div class="muted small">暂无跟进记录</div>{% endfor %}
       </div>
+
+      {# R5-4：命中「已洽谈/已报价/已打样」类进展时的升级确认面板。
+         第一次提交不落库，这里把原表单值原样带回，由填写人二选一。 #}
+      {% if upgrade_prompt %}
+      <div class="card mt16" style="border-color:var(--warn)">
+        <b style="color:var(--warn)">是否升级为意向阶段？（V1.3 R5-4）</b>
+        <div class="muted small" style="margin-top:4px">{{ upgrade_message }}</div>
+        <div class="muted small" style="margin-top:6px">待保存进展：{{ upgrade_prompt.way }} · {{ upgrade_prompt.content }} · 下次跟进 {{ upgrade_prompt.next_at }}</div>
+        <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt8" style="display:flex;gap:8px;flex-wrap:wrap">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="way" value="{{ upgrade_prompt.way }}">
+          <input type="hidden" name="content" value="{{ upgrade_prompt.content }}">
+          <input type="hidden" name="next_at" value="{{ upgrade_prompt.next_at }}">
+          <input type="hidden" name="follow_date" value="{{ upgrade_prompt.follow_date }}">
+          <button class="btn sm" type="submit" name="upgrade_choice" value="yes">确认升级为意向并保存进展</button>
+          <button class="btn ghost sm" type="submit" name="upgrade_choice" value="no">不升级，仅保存进展</button>
+        </form>
+      </div>
+      {% endif %}
+
       {% if can_followup_scope %}
       <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt16" style="padding-top:14px;border-top:1px solid var(--line-2)">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-grid cols-2">
           <div class="field"><label>跟进日期 *</label><input type="date" name="follow_date" value="{{ today }}" required></div>
-          <div class="field"><label>方式</label><input name="way" placeholder="电话 / 走访 / 邮件"></div>
-          <div class="field"><label>下次跟进日</label><input type="date" name="next_date"></div>
-          <div class="field"><label>负责人</label><select name="owner_id">{% for u in users %}<option value="{{ u.id }}" {{ 'selected' if u.id==current_user.id }}>{{ u.real_name }}</option>{% endfor %}</select></div>
-          <div class="field full"><label>跟进内容</label><textarea name="content" rows="2"></textarea></div>
+          <div class="field"><label>跟进方式 *</label><input name="way" placeholder="电话 / 走访 / 邮件" required></div>
+          <div class="field"><label>下次跟进时间 *</label><input name="next_at" type="date" required></div>
+          <div class="field full"><label>内容摘要 *（不少于 10 字）</label><textarea name="content" rows="2" minlength="10" required></textarea></div>
         </div>
         <button class="btn sm mt8" type="submit">保存跟进</button>
+        <span class="muted small" style="margin-left:8px">
+          V1.3 R5-1：跟进方式 / 内容摘要（≥10 字）/ 下次跟进时间三项必填；
+          R5-2：填写人记当前登录人 {{ current_user.real_name or current_user.username }}，不由表单选择他人；
+          R5-4：填「已洽谈 / 已报价 / 已打样」类进展会先询问是否升级为意向。
+        </span>
       </form>
       {% endif %}
     </div>

@@ -95,8 +95,14 @@ def main():
         r = c.post(f"/customers/{cid}/contacts", data={"name": "联系人甲", "is_primary": "1"},
                    follow_redirects=True)
         check("新增联系人", r.status_code == 200 and "联系人甲".encode() in r.data)
-        r = c.post(f"/customers/{cid}/followups", data={"follow_date": "2026-11-30", "content": "电话跟进"},
-                   follow_redirects=True)
+        # R5-1（W5a 校订）：进展的跟进方式 / 内容摘要（≥10 字）/ 下次跟进时间
+        # 三项由服务端强制必填；原夹具只带 follow_date + 4 字内容，编码的是 D49
+        # 的旧宽松行为，故补齐 way 与 next_at 并把内容加长（仍包含"电话跟进"，
+        # 下面的断言语义不变：页面必须能看到这条已登记的进展）。
+        r = c.post(f"/customers/{cid}/followups", data={
+            "follow_date": "2026-11-30", "way": "电话", "next_at": "2026-12-07",
+            "content": "电话跟进：客户确认下周寄样",
+        }, follow_redirects=True)
         check("登记跟进", r.status_code == 200 and "电话跟进".encode() in r.data)
         r = c.post(f"/customers/{cid}/edit", data={"name": "回归测试客户(改)", "status": "合作中"},
                    follow_redirects=True)

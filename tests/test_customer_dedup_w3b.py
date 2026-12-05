@@ -437,9 +437,12 @@ class TestMerge(W3bBase):
         primary = self._seed(PREFIX + "合并主记录")
         secondary = self._seed(PREFIX + "合并从记录")
         actor = self._actor()
+        # R5-1（W5a 校订）：三项必填由服务端强制；原夹具缺 way/next_at 且内容只有
+        # 6 字，编码的是 D49 旧宽松行为。补齐后合入断言不变（合并后仍能看到来源标记）。
         svc.add_followup(secondary, MultiDict({
-            "follow_date": "2026-11-01", "owner_id": str(actor.id),
-            "content": "从记录的进展",
+            "follow_date": "2026-11-01", "next_at": "2026-11-08",
+            "way": "电话", "owner_id": str(actor.id),
+            "content": "从记录的进展：合并前的原客户维护记录",
         }), actor)
         db.session.add(CustomerStageHistory(
             customer_id=secondary.id, from_stage="线索", to_stage="意向",

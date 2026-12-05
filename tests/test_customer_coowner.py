@@ -419,15 +419,22 @@ class TestProgressAndMasterdata(CoownerBase):
         c = self.customer("W001", "协办写进展客户", owner=u["staff_a"])
         coowners.add_coowner(c, u["staff_b"], actor=u["mgr1"])
         client = self._login("u_staff_b")
+        # R5-1（W5a 校订）：三项必填（方式/内容 ≥10 字/下次跟进时间）由服务端强制；
+        # 原夹具缺 next_at 且内容只有 8 字，编码的是 D49 旧宽松行为。补齐后断言
+        # 语义不变（协办人可写进展、记录填写人），并顺带核对新的 user_id 列。
         resp = client.post(f"/customers/{c.id}/followups",
                            data={"follow_date": date.today().isoformat(),
-                                 "way": "电话", "content": "协办人填写的进展",
+                                 "way": "电话",
+                                 "content": "协办人填写的进展记录",
+                                 "next_at": (date.today() + timedelta(days=7)).isoformat(),
                                  "owner_id": str(u["staff_b"].id)})
         self.assertEqual(resp.status_code, 302, "R5-2：协办人可填写进展")
         row = CustomerFollowup.query.filter_by(customer_id=c.id, status="active").one()
         self.assertEqual(row.owner_id, u["staff_b"].id, "进展必须记录填写人")
         self.assertEqual(row.owner_name, u["staff_b"].real_name)
-        self.assertEqual(row.content, "协办人填写的进展")
+        self.assertEqual(row.user_id, u["staff_b"].id,
+                         "R5-2：user_id 必须是实际提交人")
+        self.assertEqual(row.content, "协办人填写的进展记录")
 
     def test_coowner_cannot_edit_masterdata_scope(self):
         """§3.1.2：协办人不可编辑客户主数据（与 can_edit_customer 现状同口径）。"""

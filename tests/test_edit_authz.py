@@ -25,7 +25,7 @@
 import os
 import sys
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -250,15 +250,22 @@ class EditAuthzBase(unittest.TestCase):
         u = self.users()
         c = self.customer("E003", u["u_owner"], with_coowner=u["u_co"])
         client = self._login("u_co")
+        # R5-1（W5a 校订）：三项必填（方式/内容 ≥10 字/下次跟进时间）由服务端强制；
+        # 原夹具缺 next_at 且内容只有 8 字，编码的是 D49 旧宽松行为。补齐后断言
+        # 语义不变（协办人可写进展、记录填写人、写进展不改归属）。
         resp = client.post(f"/customers/{c.id}/followups", data={
             "follow_date": date.today().isoformat(), "way": "电话",
-            "content": "协办人填写的进展", "owner_id": str(u["u_co"].id)})
+            "content": "协办人填写的进展记录",
+            "next_at": (date.today() + timedelta(days=7)).isoformat(),
+            "owner_id": str(u["u_co"].id)})
         self.assertEqual(resp.status_code, 302, "R5-2：协办人可填写进展")
         row = CustomerFollowup.query.filter_by(
             customer_id=c.id, status="active").one()
         self.assertEqual(row.owner_id, u["u_co"].id, "进展必须记录填写人")
         self.assertEqual(row.owner_name, u["u_co"].real_name)
-        self.assertEqual(row.content, "协办人填写的进展")
+        self.assertEqual(row.user_id, u["u_co"].id,
+                         "R5-2：user_id 必须是实际提交人")
+        self.assertEqual(row.content, "协办人填写的进展记录")
         self.assertEqual(self.fresh(c.id).owner_id, u["u_owner"].id,
                          "写进展不得改变归属")
 

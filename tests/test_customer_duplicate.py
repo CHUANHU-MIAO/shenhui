@@ -139,10 +139,18 @@ class DupBase(unittest.TestCase):
         return client
 
     def _seed(self, name, **kwargs):
-        """按录入链路建档（保证 std_name/tax_no 与线上同源）。"""
+        """按录入链路建档（保证 std_name/tax_no 与线上同源）。
+
+        W5a 校订（B1）：建档即判「成交」不再是绕过 R1-6 的旁路 —— 本夹具在
+        ``stage='成交'`` 时自动补上成交日期与判定依据，各用例断言语义不变。
+        """
         data = form_like(name, type="企业", status="合作中", level="B", stage="线索")
         for key, value in kwargs.items():
             data[key] = value
+        if data.get("stage") == "成交":
+            # form_like 会为 FORM_FIELDS 里每个键填空串，故这里按"空则补"处理
+            data["deal_date"] = data.get("deal_date") or "2026-11-20"
+            data["basis"] = data.get("basis") or "已签合同"
         customer, _n, _e = svc.create_customer(data, self._actor())
         return customer
 
@@ -284,17 +292,25 @@ class TestFormPathDuplicate(DupBase):
         self.assertNotIn('name="pool_status"', body)
 
     def test_08_v13_fields_persist_and_derived_are_server_side(self):
-        """TC-P0-03-007：三字段落库；std_name / pool_status 不接受表单直接输入。"""
+        """TC-P0-03-007：三字段落库；std_name / pool_status 不接受表单直接输入。
+
+        W5a 校订（B1）：建档即判「成交」同样是"标记成交"，R1-6 要求同时给
+        成交日期与判定依据，故补 `deal_date` / `basis`；本用例意图（表单字段
+        可落库、派生字段服务端说了算）不变，另加一条 last_deal_date 断言。
+        """
         resp = self._client().post("/customers/new", data={
             "name": NAME_PRE + "字段落库", "type": "企业",
             "stage": "成交", "tax_no": " 9113abcd ", "region_code": "130400",
             "credit_code": "", "std_name": "黑客改名", "pool_status": "public",
+            "deal_date": "2026-11-20", "basis": "已签合同",
         }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
             row = Customer.query.filter_by(name=NAME_PRE + "字段落库").first()
             self.assertIsNotNone(row)
             self.assertEqual(row.stage, "成交")
+            self.assertEqual(row.last_deal_date, date(2026, 11, 20),
+                             "R1-6：建档成交必须写成交日期")
             self.assertEqual(row.tax_no, "9113ABCD")
             self.assertEqual(row.region_code, "130400")
             self.assertEqual(row.std_name, name_key(NAME_PRE + "字段落库"))
@@ -452,10 +468,15 @@ class TestListColumns(DupBase):
         with self.app.app_context():
             actor = self._actor()
             stale = self._seed(NAME_PRE + "停滞公司", stage="成交")
+            # R5-1（W5a 校订）：三项必填由服务端强制；原夹具缺 way/next_at 且内容
+            # 只有 4 字，编码的是 D49 旧宽松行为。补齐后本用例的断言不变
+            # （停滞天数仍按 follow_date=13 天前 计算）。
             svc.add_followup(stale, MultiDict({
                 "follow_date": (date.today() - timedelta(days=13)).isoformat(),
+                "next_at": date.today().isoformat(),
+                "way": "电话",
                 "owner_id": str(actor.id),
-                "content": "电话跟进",
+                "content": "电话跟进：与客户确认了报价口径",
             }), actor)
             self._seed(NAME_PRE + "无进展公司", stage="意向")
             days = svc.stale_days_map([stale])
