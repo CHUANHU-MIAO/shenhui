@@ -166,6 +166,16 @@ def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
     """编辑客户主数据权限：主负责、本部门经理、总经理。
     协办人禁止编辑主数据。系统管理员不参与业务操作。
     """
+    # 公共池客户在认领形成归属前不提供完整档案（V1.3 §5.1），因此**任何人**都
+    # 不得编辑其主数据 —— 否则「仅开放名称与地区」会被编辑表单绕开（表单会渲染
+    # 税号/地址/备注）。这一条同时挡住两条实测可达的路径：
+    #   * 持 customer.edit.all 授权的员工（下方第 2 个分支）
+    #   * 原归属部门的部门经理（下方第 3 个分支按 dept_id 匹配；而释放并不清
+    #     dept_id，见 D66）
+    # 口径与 can_view_full_archive 的 PUBLIC_ARCHIVE_ALLOWED_ROLES 保持一致；
+    # 若日后放开该白名单，这里也要一起放开。
+    if is_public_pool_customer(customer):
+        return False
     if not customer_visible(customer, ctx):
         return False
     if ctx.role == SUPER:

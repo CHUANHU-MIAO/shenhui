@@ -265,8 +265,12 @@ def transfer(cid):
     _guard()
     customer = _customer(cid)
     role = role_of(current_user)
+    # V1.3 §5.1：公共池客户在认领形成归属前不提供完整档案。移交页会渲染
+    # 归属/部门/协办等信息，故在读路径上再挡一层（与详情页同一口径）。
+    from utils.customer_scope import can_view_full_archive, in_scope
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        abort(403)
     # 可见性 + 移交权限双重校验
-    from utils.customer_scope import in_scope
     if not in_scope(customer, current_user) or not can_transfer(customer, build_permission_context(current_user)):
         abort(403)
     # R3-7：协办人不能发起移交（前端隐藏按钮不作为权限控制，服务端强制）

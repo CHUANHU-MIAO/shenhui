@@ -16,11 +16,12 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 import unittest  # noqa: E402
 
 from app import create_app, init_db  # noqa: E402
-from domain.context import STAFF, PermissionContext  # noqa: E402
+from domain.context import MANAGER, STAFF, PermissionContext  # noqa: E402
 from extensions import db  # noqa: E402
 from models import Customer, Dept, Permission, Role, User  # noqa: E402
 from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE,  # noqa: E402
-                                 can_view_full_archive, customer_visible)
+                                 can_edit_customer, can_view_full_archive,
+                                 customer_visible)
 
 
 class PoolMaskingTest(unittest.TestCase):
@@ -132,7 +133,53 @@ class PoolMaskingTest(unittest.TestCase):
             ctx = PermissionContext.build(user_id=self.user_id, dept_id=self.dept_id,
                                           role=STAFF)
             self.assertTrue(customer_visible(pub, ctx))
-            self.assertTrue(PUBLIC_DETAIL_DENIED_MESSAGE)
+            # 与「完整档案」区分开：可见但不可开档案
+            self.assertFalse(can_view_full_archive(pub, ctx))
+
+    # ---------- D63 复审补强：Codex 指出的另两条可达路径 ----------
+    def test_edit_form_of_public_customer_is_denied(self):
+        """编辑表单会渲染税号/地址/备注，必须与详情同口径关闭。
+
+        原缺口：can_edit_customer 只判归属，持 customer.edit.all 授权的
+        员工或原归属部门的经理都能渲染完整表单（释放不清 dept_id → D66）。
+        """
+        c = self._client()
+        r = c.get(f"/customers/{self.pub_id}/edit", follow_redirects=False)
+        self.assertEqual(r.status_code, 403)
+        body = r.get_data(as_text=True)
+        for needle in ("D63详细地址", "D63内部备注", "D63SECRET"):
+            self.assertNotIn(needle, body)
+
+    def test_edit_form_denied_even_with_edit_all_grant(self):
+        """持 customer.edit.all 授权也不能编辑公共池客户（否则绕过 §5.1）。"""
+        with self.app.app_context():
+            pub = db.session.get(Customer, self.pub_id)
+            from domain.context import PermissionCode
+            ctx = PermissionContext.build(
+                user_id=self.user_id, dept_id=self.dept_id, role=STAFF,
+                grants={PermissionCode.CUSTOMER_EDIT_ALL},
+            )
+            self.assertTrue(pub.pool_status == "public")
+            self.assertFalse(can_edit_customer(pub, ctx))
+
+    def test_edit_form_denied_for_manager_of_original_dept(self):
+        """释放保留了原部门，原部门经理也不得编辑公共池客户（D66 的后果面）。"""
+        with self.app.app_context():
+            pub = db.session.get(Customer, self.pub_id)
+            pub.dept_id = self.dept_id           # 模拟"释放后保留 dept_id"
+            db.session.commit()
+            ctx = PermissionContext.build(user_id=self.user_id,
+                                          dept_id=self.dept_id, role=MANAGER)
+            self.assertFalse(can_edit_customer(pub, ctx))
+
+    def test_transfer_page_of_public_customer_is_denied(self):
+        """移交页会渲染归属/部门/协办，属完整档案，读路径必须挡。"""
+        c = self._client()
+        r = c.get(f"/crm/customers/{self.pub_id}/transfer", follow_redirects=False)
+        self.assertIn(r.status_code, (403, 404))
+        body = r.get_data(as_text=True)
+        for needle in ("D63详细地址", "D63内部备注", "D63SECRET"):
+            self.assertNotIn(needle, body)
 
 
 if __name__ == "__main__":
