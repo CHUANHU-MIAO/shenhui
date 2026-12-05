@@ -7,7 +7,8 @@
 - **令牌认证**：`Authorization: Bearer <token>`（也接受 `X-API-Token`）。
   令牌在「系统设置 → 数据接口」生成 / 停用，关闭开关后所有接口立刻返回 403。
 - **数据范围**：可在设置里限定为某个部门；留空表示全公司。
-  与内部权限口径一致：不做单条记录级授权。
+  客户列表与内部页面共用 `customer_query` 权限上下文：只返回私有客户，
+  不含公共池、锁定客户与软删客户，且同样按 `is_deleted` 过滤。
 - **增量同步**：所有列表支持 `updated_since`，按 `updated_at` 取变更，
   返回里的 `server_time` 可直接作为下次的传入值。
 - **金额**：一律返回两位小数的**字符串**，避免对方用浮点把分算丢。
@@ -20,11 +21,16 @@ from datetime import datetime, timezone
 from functools import wraps
 
 from flask import Blueprint, jsonify, request
+from flask_login import current_user
 from sqlalchemy.orm import joinedload
 
+from config import crm_enabled, crm_sales_dept_ids
+from domain.context import GM, PermissionContext
 from extensions import db
 from models import Contract, Customer, ExpiryItem, Supplier, get_setting
 from utils import money
+from utils.context_factory import build_permission_context
+from utils.customer_scope import customer_query
 
 bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
@@ -121,6 +127,23 @@ def _scoped(query, model):
     return query
 
 
+def _api_permission_context():
+    """构造只读接口的权限上下文。
+
+    接口用共享令牌认证，令牌本身不映射到具体员工：
+    - 请求若带已登录会话，按该用户真实权限收敛（只会更窄，不会更宽）；
+    - 否则退回系统只读上下文（GM 语义，对应设置里的「全公司」），
+      客户查询仍必须走 `customer_query`：只返回私有客户，不含公共池、
+      锁定客户和软删客户。令牌的部门范围继续由 `_scoped()` 在 SQL 层收敛。
+    """
+    if current_user.is_authenticated:
+        return build_permission_context(current_user)
+    return PermissionContext.build(
+        user_id=0, dept_id=None, role=GM,
+        sales_dept_ids=crm_sales_dept_ids(), crm_enabled=crm_enabled(),
+    )
+
+
 def _page(query, model, order_col=None):
     """统一的分页 + 增量 + 计数，返回 (rows, page, size, total)。"""
     page, size = _paging()
@@ -195,7 +218,8 @@ def list_contracts():
 @bp.get("/customers")
 @token_required
 def list_customers():
-    query = Customer.query
+    # 与内部页面同一数据范围函数：服务端强制权限 + 软删过滤，禁止裸 Customer.query。
+    query = customer_query(_api_permission_context())
     status = (request.args.get("status") or "").strip()
     if status:
         query = query.filter(Customer.status == status)

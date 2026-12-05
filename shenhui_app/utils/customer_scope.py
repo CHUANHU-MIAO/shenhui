@@ -5,8 +5,16 @@
 - 总经理：全部销售部门客户。
 - 部门经理：本部门客户。
 - 员工：自己主负责 或 自己协办。
-- 公共池：销售条线可见，但详情脱敏。
+- 公共池：销售条线可见，但只在 `/crm/public` 列表脱敏展示；认领（形成归属）
+  之前不存在「完整档案」入口（§5.1，见 `can_view_full_archive`）。
 - 锁定客户：仅总经理/超管可见。
+
+`pool_status` 与「归属」是两个正交维度，列表查询与单条可见性
+（`customer_visible`）必须同口径：
+- private：按归属过滤（staff 本人主负责∪有效协办、manager 本部门、gm/super 全部）。
+- public：由 `in_sales_scope()` 决定，不看归属（销售条线的可认领区）。
+- locked：仅 `include_locked=True` 且角色为 GM/SUPER 时可见。
+`include_public` 默认 False：私有客户列表/导出保持纯净，公共池走 `/crm/public`。
 
 PermissionGrant 可作为角色之外的补充授权：
 - customer.view.dept  / customer.view.all
@@ -16,8 +24,9 @@ PermissionGrant 可作为角色之外的补充授权：
 """
 from __future__ import annotations
 
-from flask import abort
-from sqlalchemy import or_
+from flask import abort, has_request_context
+from flask_login import current_user
+from sqlalchemy import and_, false, or_
 
 from domain.context import GM, MANAGER, STAFF, SUPER, PermissionCode, PermissionContext, role_of
 from extensions import db
@@ -56,41 +65,55 @@ def _is_active_coowner(customer_id: int, user_id: int) -> bool:
 
 
 def customer_query(ctx: PermissionContext, *, include_public: bool = False, include_locked: bool = False):
-    """返回当前用户可见客户的 SQLAlchemy 查询对象。"""
+    """返回当前用户可见客户的 SQLAlchemy 查询对象。
+
+    单条 OR 组合三个正交分支，不在 Python 端二次过滤：
+        (pool_status='public'  AND 销售条线)
+        OR (pool_status='private' AND 归属范围)
+        OR (pool_status='locked'  AND 仅 GM/SUPER 且显式 include_locked)
+    `is_deleted` 始终在 SQL 层排除。
+    """
     query = Customer.query.filter(Customer.is_deleted.is_(False))
 
-    # 1. 池状态过滤
-    allowed_pools = ["private"]
+    # 入口判定与 customer_visible 对齐：非销售条线（超管除外）一律不可见。
+    if ctx.role != SUPER and not ctx.in_sales_scope():
+        return query.filter(false())
+
+    branches = []
+
+    # 1. 公共池：销售条线的可认领区，不看 owner_id / dept_id。
     if include_public and ctx.in_sales_scope():
-        allowed_pools.append("public")
-    if include_locked and ctx.role in (SUPER, GM):
-        allowed_pools.append("locked")
-    query = query.filter(Customer.pool_status.in_(allowed_pools))
+        branches.append(Customer.pool_status == "public")
 
-    # 2. 数据范围
-    if ctx.role == SUPER:
-        return query
-    if ctx.role == GM:
-        return query
-
-    # 动态授权：可查看全部
-    if ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
-        return query
-    # 动态授权 / 角色：可查看本部门
-    if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_DEPT):
-        if ctx.dept_id is None:
-            return query.filter(False)
-        return query.filter(Customer.dept_id == ctx.dept_id)
-
-    if ctx.role == STAFF:
-        return query.filter(
+    # 2. 私有客户：按归属维度过滤。
+    if ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
+        # 总经理 / 超管 / customer.view.all：全部私有客户。
+        branches.append(Customer.pool_status == "private")
+    elif ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_DEPT):
+        # 部门经理 / customer.view.dept：本部门私有客户。
+        if ctx.dept_id is not None:
+            branches.append(and_(
+                Customer.pool_status == "private",
+                Customer.dept_id == ctx.dept_id,
+            ))
+    elif ctx.role == STAFF:
+        # 员工：本人主负责 ∪ 有效协办。
+        branches.append(and_(
+            Customer.pool_status == "private",
             or_(
                 Customer.owner_id == ctx.user_id,
-                Customer.id.in_(_active_coowner_subquery(ctx.user_id))
-            )
-        )
-    # anon / 未匹配
-    return query.filter(False)
+                Customer.id.in_(_active_coowner_subquery(ctx.user_id)),
+            ),
+        ))
+    # anon / 未匹配角色：没有私有客户分支。
+
+    # 3. 锁定客户：仅 GM/SUPER 且调用方显式要求。
+    if include_locked and ctx.role in (SUPER, GM):
+        branches.append(Customer.pool_status == "locked")
+
+    if not branches:
+        return query.filter(false())
+    return query.filter(or_(*branches))
 
 
 def customer_visible(customer: Customer, ctx: PermissionContext) -> bool:
@@ -104,12 +127,13 @@ def customer_visible(customer: Customer, ctx: PermissionContext) -> bool:
         return True
     if ctx.role == GM:
         return True
+
+    # 锁定客户先于动态授权判定：customer.view.all 也不能绕过总经理锁定。
+    if customer.pool_status == "locked":
+        return ctx.role in (SUPER, GM)
     if ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
         return True
 
-    # 锁定
-    if customer.pool_status == "locked":
-        return ctx.role in (SUPER, GM)
     # 公共池
     if customer.pool_status == "public":
         return ctx.in_sales_scope()
@@ -231,6 +255,84 @@ def can_delete_customer(ctx: PermissionContext) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# 客户关联关系权限（V1.3 §13 F7-4/F7-5、表 13-3、R7-4）
+#
+# 两套校验（A-13.1）：
+#   * 卡片出不出现 —— 由对本客户的 ``customer_visible`` 决定（调用方负责）；
+#   * 点开详情 —— 再走一次 ``can_view_relation_detail``（对方客户归属校验）。
+# 三档授权（R7-4）：同一主负责人的两客户→该主负责人；同部门不同主负责人→
+# 部门经理；跨部门→总经理；其余（含系统管理员）一律 False（路由转 403）。
+# 判定**全部按当前** owner_id / dept_id 实时计算，不读缓存、不读冗余字段
+# （A-13.3：移交 / 释放 / 部门调整后自动重算）。
+# ---------------------------------------------------------------------------
+
+def can_create_relation(a, b, ctx: PermissionContext) -> bool:
+    """是否可以建立/解除客户 a 与客户 b 之间的关联。
+
+    依据 V1.3 R7-4 与表 13-3：
+    * 总经理：任意部门之间 → 允许；
+    * 部门经理：本部门客户之间（含本部门不同主负责人）→ 允许；
+    * 销售员工：**仅本人主负责的两个客户**之间 → 允许；
+    * 系统管理员不参与业务操作（AGENTS §3.1）→ 拒绝；
+    * 其余（含跨部门经理、非本人主负责的员工）→ 拒绝（路由须返回 403）。
+
+    只判角色与归属：**记录状态**（已删除 / 合并 / 释放）由服务层各自校验，
+    这样「对方档案已逻辑删除」时仍能按同一规则解除关联以便清理（R7-8）。
+    """
+    if a is None or b is None:
+        return False
+    a_id = getattr(a, "id", None)
+    b_id = getattr(b, "id", None)
+    if a_id is None or b_id is None or a_id == b_id:
+        return False
+    if ctx.role == SUPER:
+        return False
+    if ctx.role == GM:
+        return True
+    if ctx.role == MANAGER:
+        # 本部门客户之间（要求两侧都确有部门，避免空部门互相“相等”）
+        dept = getattr(a, "dept_id", None)
+        return (dept is not None and dept == getattr(b, "dept_id", None)
+                and dept == ctx.dept_id)
+    if ctx.role == STAFF:
+        # 仅本人主负责的两个客户：owner_id 必须两侧都等于操作人，且不为空
+        owner = getattr(a, "owner_id", None)
+        return (owner is not None and owner == getattr(b, "owner_id", None)
+                and owner == ctx.user_id)
+    return False
+
+
+def can_remove_relation(relation, ctx: PermissionContext) -> bool:
+    """是否可以解除该关联（F7-5：**按建立时的同一权限规则**）。
+
+    解除不额外放宽：权限按**当前**归属实时重算（A-13.3），
+    因此移交后原主负责人不再具备解除权，接任者 / 本部门经理自动获得。
+    """
+    if relation is None:
+        return False
+    a = getattr(relation, "customer_a", None)
+    b = getattr(relation, "customer_b", None)
+    if a is None or b is None:
+        return False
+    return can_create_relation(a, b, ctx)
+
+
+def can_view_relation_detail(other, ctx: PermissionContext) -> bool:
+    """点「查看详情」时对**关联客户**的归属校验（A-13.1 第二套 / A-13.6）。
+
+    与列表、详情、导出共用同一套数据范围函数 ``customer_visible``：
+    * 销售员工：对方属本人主负责或协办 → 可看，否则 False；
+    * 部门经理：对方在本部门 → 可看；
+    * 总经理：全部 → 可看。
+    已逻辑删除 / 已合并的对方客户一律 False（R7-8：不再提供详情入口）。
+    无权时调用方只回统一提示，**不得泄露记录是否存在**（A-13.2）。
+    """
+    if other is None or getattr(other, "is_deleted", False):
+        return False
+    return customer_visible(other, ctx)
+
+
+# ---------------------------------------------------------------------------
 # 公共池序列化
 # ---------------------------------------------------------------------------
 
@@ -240,8 +342,65 @@ def public_masked(customer: Customer) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 公共池「完整档案」禁令（V1.3 §5.1）
+#
+# 原文（docs/reference/V1.3-需求提取.txt:520-521 逐字）：
+#   「公共客户在被认领（形成归属）之前，仅对销售员工开放企业名称与所在地区两项
+#     信息，其余字段一律不开放，防止客户资源被无偿获取。」
+# 配套 §5.2 表 5-1 F2-1 只定义池内**列表**的脱敏字段（企业名称、地区、原阶段、
+# 释放原因、释放时间），**没有**定义池内「完整档案」页。
+#
+# 因此 pool_status='public' 的记录不存在「完整档案」入口：池内信息一律走
+# `/crm/public` 的脱敏列表。此判定被详情、编辑表单、档案类导出共用
+# （AGENTS §2.2：路由只做权限转发；§2.3：权限服务端强制，不靠前端隐藏）。
+# ---------------------------------------------------------------------------
+
+# 公共池完整档案的角色白名单。
+#
+# 【安全默认，待客户澄清】当前为空 = 认领前对**任何角色**都不开放完整档案：
+#   * 销售员工 / 协办人：§5.1 直接约束对象；
+#   * 部门经理 / 总经理 / 超管：同样不开放。理由：公共客户在认领前**没有归属人**，
+#     「防止客户资源被无偿获取」对能认领、能指派的人同样成立；F2-3 认领审批只要求
+#     认领理由与跟进计划，未要求审批人先看完整档案（客户资源应经认领形成归属后再看）。
+# 澄清后若客户要求部门经理 / 总经理可看，把角色常量加入本元组即可，
+# 详情 / 编辑表单 / 档案导出三条入口同时生效，调用方无需改动。
+PUBLIC_ARCHIVE_ALLOWED_ROLES: tuple[str, ...] = ()
+
+# 拒绝时的统一提示（路由 302/403 都用它，口径唯一）
+PUBLIC_DETAIL_DENIED_MESSAGE = (
+    "公共池客户在认领形成归属前不提供完整档案，请从公共客户池查看（V1.3 §5.1）"
+)
+
+
+def is_public_pool_customer(customer) -> bool:
+    """是否处于「未形成归属」的公共池状态（§5.1 的脱敏对象）。"""
+    return getattr(customer, "pool_status", None) == "public"
+
+
+def can_view_full_archive(customer, ctx: PermissionContext | None = None) -> bool:
+    """能否查看客户的**完整档案**（详情 / 编辑表单 / 档案类导出）。
+
+    非公共池（private / locked）客户行为不变：可见性仍由 ``customer_visible`` 决定，
+    本函数只回答「这个客户此刻有没有完整档案可看」。
+
+    公共池（认领前）一律 False，见 ``PUBLIC_ARCHIVE_ALLOWED_ROLES`` 的口径说明；
+    ``ctx`` 现在只用于该白名单，传 None（无请求上下文）时同样 fail-closed。
+    """
+    if not is_public_pool_customer(customer):
+        return True
+    return bool(ctx is not None and ctx.role in PUBLIC_ARCHIVE_ALLOWED_ROLES)
+
+
+# ---------------------------------------------------------------------------
 # 旧接口兼容包装（后续逐步迁移到 PermissionContext）
 # ---------------------------------------------------------------------------
+
+def _compat_user(user: User | None):
+    """未显式传用户时回退到 Flask-Login 当前用户；无请求上下文仍保持 anon。"""
+    if user is not None:
+        return user
+    return current_user if has_request_context() else None
+
 
 def public_query(q: str = "", region: str = ""):
     """兼容旧接口：返回公共池查询对象（仅名称/地区筛选，排除锁定）。"""
@@ -263,23 +422,27 @@ def crm_mode() -> bool:
 
 def in_sales_scope(user: User | None) -> bool:
     """兼容旧接口：判定用户是否在 CRM 销售条线范围内。"""
-    ctx = build_permission_context(user)
+    ctx = build_permission_context(_compat_user(user))
     return ctx.in_sales_scope()
 
 
-def visible_customer_query(user: User | None = None, *, include_public: bool = True, include_locked: bool = False):
-    """兼容旧接口：返回当前用户可见客户的查询对象。"""
-    ctx = build_permission_context(user)
+def visible_customer_query(user: User | None = None, *, include_public: bool = False, include_locked: bool = False):
+    """兼容旧接口：返回当前用户可见客户的查询对象。
+
+    默认只返回私有客户；公共池有自己的页面（`/crm/public`），
+    私有客户列表/导出不应混入无归属的公共池客户。
+    """
+    ctx = build_permission_context(_compat_user(user))
     return customer_query(ctx, include_public=include_public, include_locked=include_locked)
 
 
 def in_scope(customer: Customer, user: User | None = None) -> bool:
     """兼容旧接口：单条客户可见性判断。"""
-    ctx = build_permission_context(user)
+    ctx = build_permission_context(_compat_user(user))
     return customer_visible(customer, ctx)
 
 
 def customer_visible_or_404(cid: int, user: User | None = None) -> Customer:
     """兼容旧接口：取单条并校验可见性；不存在 404，越权 403。"""
-    ctx = build_permission_context(user)
+    ctx = build_permission_context(_compat_user(user))
     return customer_get_or_403(cid, ctx)

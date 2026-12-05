@@ -1,28 +1,41 @@
 """客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
 from datetime import date
 
-from flask import (Blueprint, flash, redirect, render_template, request,
-                   send_file, session, url_for)
+from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
+                   request, send_file, session, url_for)
 from flask_login import current_user, login_required
 
 from config import CUSTOMER_TYPES
-from decorators import module_permission
+from decorators import module_permission, is_super_admin
 from repositories import customer_repo as repo
 from domain import customer as rules
+from domain.context import GM, MANAGER, STAFF, SUPER
 from services import customer_service as svc
 from services import customer_import_service as import_svc
+from services import customer_relation_service as relation_svc
 from services import custom_field_service
 from utils import customer_excel
-from utils.customer_scope import (visible_customer_query, customer_visible_or_404,
-                                  in_scope, crm_mode, role_of)
+from utils.context_factory import build_permission_context
+from extensions import db
+from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE, can_view_full_archive,
+                                  visible_customer_query, customer_visible_or_404,
+                                  in_scope, crm_mode, role_of,
+                                  can_edit_customer, can_write_followup)
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
 bp = Blueprint("customers", __name__)
 
 FORM_FIELDS = [
-    "customer_no", "name", "credit_code", "type", "industry", "region",
+    "customer_no", "name", "credit_code", "tax_no", "type", "stage",
+    "industry", "region", "region_code",
     "level", "status", "owner_id", "dept_id", "address", "remark",
+    # 建档即录主联系人电话：D30 的「联系电话」查重维度需要有输入源
+    # （电话存在主联系人上，customers 表没有 phone 列）。
+    "contact_name", "contact_phone",
+    # R4-3：命中提示级相似客户时，必须填写主体关系说明方可保存。
+    "relation_note",
 ]
+# std_name / pool_status 由服务端派生，刻意不在此列：不接受表单直接输入。
 
 
 def form_data():
@@ -31,33 +44,289 @@ def form_data():
     data["dept_id"] = int(data["dept_id"]) if data["dept_id"].isdigit() else None
     # 双身份开关：表单没勾即 False（服务层据此解除关联）
     data["also_supplier"] = request.form.get("also_supplier") == "1"
+    # A4 二次确认标记：表单路径恒定带上这个键（未勾选为空），服务层据此拦截
+    # 关键字段变更；直接调用服务的旧调用方不带该键，行为不变。
+    data["confirm"] = "1" if request.form.get("confirm") == "1" else ""
     # 自定义字段（键名 cf_0001 形式）原样带上，由服务层按字段定义校验与清洗
     data["__custom__"] = {k: v for k, v in request.form.items() if k.startswith("cf")}
     return data
 
 
-def render_form(customer=None, data=None):
+# --------------------------------------------------------------- 范围级授权（D41）
+#
+# AGENTS §2.3：权限必须服务端强制校验，前端隐藏按钮不构成权限控制。
+# 本模块的写路由过去只校验「模块矩阵 + 可见性」，从未做范围级授权，于是
+# utils/customer_scope.py 的 can_edit_customer / can_write_followup 全仓零调用（D41）：
+# 协办人可编辑客户主数据，并能借通用编辑改写 owner_id 完成归属窃取。
+# 现在所有会写入客户主体或从属数据的路由都必须先过这里：
+#   * 越权一律 403；
+#   * 判定发生在任何落库动作之前（禁止先写库再报错）；
+#   * ctx 统一由 utils.context_factory.build_permission_context 构造。
+AUTHZ_DENIED = "无权操作该客户"
+
+
+def authz_context():
+    """一次请求解析一次权限上下文（角色 / 部门 / 归属 / 协办 / 授权点）。"""
+    return build_permission_context(current_user)
+
+
+def _scope_allowed(customer, checker):
+    """范围级授权判定：checker 取 utils.customer_scope 的业务动作函数。"""
+    ctx = authz_context()
+    if ctx.role == SUPER:
+        # 【过渡，收口见 D42】系统管理员在这里沿用本模块既有的
+        # module_permission「超管直通」语义（tests/regression.py 以 admin 驱动全流程）。
+        # 但 V1.3 line 364-365 明确「系统管理员只承担账号初始化、授权点下发、
+        # 参数维护与日志审计，不参与客户业务动作」，故严格说此处属违规；
+        # 收口（改为对 super 直接 403）牵涉多个冻结测试的夹具迁移，且与
+        # R1-10「客户删除仅限管理员」的裁定冲突未定，另开一波处理，不在本波
+        # 安全热修内 —— 行为保持现状不动。
+        # 归属改写另有 R1-8 硬拦截，超管同样拦得住（见 test_edit_authz.test_08）。
+        return True
+    return bool(checker(customer, ctx))
+
+
+def require_edit_scope(customer):
+    """编辑客户主数据及其从属数据（联系人 / 附件 / 自定义字段值）前的强制授权。
+
+    依据 V1.3 表 3-3「编辑客户」：销售员工仅本人主负责、部门经理本部门、
+    总经理全部；协办人不得编辑客户主数据 —— 与 can_edit_customer 语义一致。
+
+    口径说明（D43）：V1.3 表 3-2 line 347 同时写协办人可「查看完整档案、
+    **编辑业务字段**、填写进展、上传附件」，与表 3-3 line 373「编辑客户：仅本人
+    主负责」存在冲突，且基线未定义「业务字段」的字段清单。当前按**严格解**
+    处理（协办人一律 403，过度限制比过度放权安全）；待 D43 澄清字段清单后
+    再做字段级授权，本波不改行为。
+    """
+    if not _scope_allowed(customer, can_edit_customer):
+        abort(403, description=AUTHZ_DENIED)
+
+
+def require_followup_scope(customer):
+    """写进展前的强制授权（跟进记录及其附件）。
+
+    依据 V1.3 R5-2「主负责人与协办人均可填写进展」，此处必须用
+    can_write_followup：协办人应当通过，不能被 can_edit_customer 挡在跟进之外。
+    """
+    if not _scope_allowed(customer, can_write_followup):
+        abort(403, description=AUTHZ_DENIED)
+
+
+def can_attach_scope(customer):
+    """附件上传授权（客户档案附件 / 跟进附件）。
+
+    依据 V1.3 表 3-2：主负责人与协办人均可「上传附件」；允许的角色集合与
+    can_write_followup（主负责 / 协办 / 本部门经理 / 总经理）完全一致。
+    customer_scope.py 没有独立的附件判定函数且本波不允许改该文件，
+    故复用并在此显式写明语义来源。
+    """
+    return _scope_allowed(customer, can_write_followup)
+
+
+def render_form(customer=None, data=None, confirm_key_change=False,
+                relation_preview=None, relation_error=None):
     from services import custom_field_service
-    data = data or {}
+    data = dict(data or {})
+    # 编辑时把主联系人回填到表单（建档/编辑页的联系人字段，D30 电话查重的输入源）
+    if customer is not None and "contact_phone" not in data:
+        primary = svc._primary_contact(customer)
+        if primary is not None:
+            data["contact_name"] = primary.name or ""
+            data["contact_phone"] = primary.phone or ""
     get = lambda key, default="": data.get(key, getattr(customer, key, None) or default)
     prefix = f"KH-{date.today().year}-"
     from services import party_service
     linked = party_service.supplier_of(customer) if customer else None
     checked = data["also_supplier"] if "also_supplier" in data else bool(linked)
+    users = repo.active_users()
+    # R1-8：归属（owner_id / dept_id）只能经移交流程变更，编辑表单只做只读展示，
+    # 因此这里把当前归属渲染成文本，不再下发可提交的归属控件。
+    owner_label = ""
+    if customer is not None:
+        owner_label = customer.owner_name or next(
+            (u.real_name for u in users if u.id == customer.owner_id), "")
+        if not owner_label and customer.owner_id:
+            owner_label = f"#{customer.owner_id}"
+    dept_label = customer.dept.name if (customer is not None and customer.dept) else ""
     return render_template(
         "customer_form.html",
         customer=customer,
         form=data,
         get=get,
         types=CUSTOMER_TYPES,
-        users=repo.active_users(),
+        stages=svc.CUSTOMER_STAGES,
+        confirm_key_change=confirm_key_change,
+        users=users,
         depts=repo.active_depts(),
+        owner_label=owner_label,
+        dept_label=dept_label,
         linked_supplier=linked,
         also_supplier_checked=checked,
         cf_fields=custom_field_service.form_fields(),
         cf_values=custom_field_service.values_of("customer", customer.id) if customer else {},
         default_no=rules.next_customer_no(repo.numbers_with_prefix(prefix)),
+        # §13 关联客户（F7-1/F7-2）：入口只在**已建档**的编辑页出现
+        relation_entry=bool(customer) and relation_entry_allowed(customer),
+        relation_max=relation_svc.max_active_relations(),
+        relation_count=relation_svc.count_active(customer) if customer else 0,
+        relation_preview=relation_preview,
+        relation_error=relation_error,
     )
+
+
+# ------------------------------------------------------- §13 客户关联关系（W4c）
+#
+# 入口挂在客户编辑界面（F7-1），卡片挂在详情页右下角（F7-3）。
+# 权限全部由 services/customer_relation_service + utils/customer_scope 服务端强制，
+# 本层只做参数校验、权限转发（403）与响应组装（AGENTS §2.2/§2.3）。
+
+def relation_entry_allowed(customer) -> bool:
+    """编辑页是否展示「关联客户」入口（纯观感；服务端仍独立判定）。
+
+    依据 R7-4：同一主负责人的两客户→该主负责人、同部门→部门经理、跨部门→总经理；
+    系统管理员不参与业务操作，不展示入口。
+    """
+    if customer is None:
+        return False
+    ctx = authz_context()
+    if ctx.role == SUPER:
+        return False
+    if ctx.role == GM:
+        return True
+    if ctx.role == MANAGER:
+        return customer.dept_id == ctx.dept_id
+    if ctx.role == STAFF:
+        return customer.owner_id == ctx.user_id
+    return False
+
+
+def _relation_or_404(cid, rid):
+    """取关联行并校验它确实挂在本客户名下（不匹配一律 404，避免越权操作他人关系）。"""
+    from models import CustomerRelation
+    relation = db.session.get(CustomerRelation, rid)
+    if relation is None:
+        abort(404)
+    if cid not in (relation.customer_a_id, relation.customer_b_id):
+        abort(404)
+    return relation
+
+
+def _relation_permission_403(error):
+    """权限不足一律 403（服务端强制；前端隐藏按钮不构成权限控制）。"""
+    abort(403, description=str(error) or "无权操作该客户关联")
+
+
+@bp.route("/customers/<int:cid>/relations/search")
+@login_required
+@module_permission("customer", "view")
+def relation_search(cid):
+    """F7-1：关联客户可搜索下拉框的数据源。
+
+    按名称 / 税号检索，**只返回当前操作人可见范围内**的私有客户
+    （复用统一数据范围函数；查询在 SQL 层过滤，不在前端收窄）。
+    """
+    customer = customer_visible_or_404(cid)
+    keyword = (request.args.get("q") or "").strip()
+    limit = request.args.get("limit", 20, type=int) or 20
+    rows = relation_svc.search_customers(
+        authz_context(), keyword, exclude_id=customer.id, limit=limit)
+    return jsonify({"data": [{
+        "id": row.id,
+        "name": row.name,
+        "customer_no": row.customer_no,
+        "region": row.region or "",
+        "tax_no": row.tax_no or "",
+    } for row in rows]})
+
+
+@bp.route("/customers/<int:cid>/relations", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def relation_create(cid):
+    """F7-2 / R7-3：先预览（本客户 — 关系 — 关联客户），确认后才落库。
+
+    第二次提交（``confirmed=1``）才走写入；第一次只做服务端校验并回显预览，
+    **不落库**。取消即离开，同样不落库。
+    """
+    from models import Customer
+    customer = customer_visible_or_404(cid)
+    other_id = request.form.get("other_id", type=int)
+    desc = (request.form.get("relation_desc") or "").strip()
+    confirmed = request.form.get("confirmed") == "1"
+    other = db.session.get(Customer, other_id) if other_id else None
+    if other is None:
+        # 不存在 / 已删除 / 非法 id 一律同一句话，不泄露档案是否存在
+        flash("请选择系统内已有的关联客户（V1.3 R7-2）", "error")
+        return render_form(customer=customer)
+    try:
+        if not confirmed:
+            preview = relation_svc.preview_relation(customer, other, desc, current_user)
+            return render_form(customer=customer, relation_preview=preview)
+        relation_svc.create_relation(customer, other, desc, current_user, confirmed=True)
+    except relation_svc.RelationPermissionError as e:
+        _relation_permission_403(e)
+    except relation_svc.RelationError as e:
+        flash(str(e), "error")
+        return render_form(customer=customer, relation_error=str(e))
+    flash(f"已建立与「{other.name}」的关联（一条记录，双方卡片互见）", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/customers/<int:cid>/relations/<int:rid>/remove", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def relation_remove(cid, rid):
+    """F7-5：按建立时的同一权限规则解除，双方卡片同时移除，写操作日志。"""
+    customer = customer_visible_or_404(cid)
+    relation = _relation_or_404(cid, rid)
+    try:
+        relation_svc.remove_relation(relation, current_user)
+    except relation_svc.RelationPermissionError as e:
+        _relation_permission_403(e)
+    except relation_svc.RelationError as e:
+        flash(str(e), "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    flash("关联已解除（双方卡片同时移除，已写操作日志）", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/customers/<int:cid>/relations/<int:rid>/desc", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def relation_update_desc(cid, rid):
+    """R7-7：关系描述变更写操作日志（含原值、新值）。"""
+    customer = customer_visible_or_404(cid)
+    relation = _relation_or_404(cid, rid)
+    desc = (request.form.get("relation_desc") or "").strip()
+    try:
+        relation_svc.update_relation_desc(relation, desc, current_user)
+    except relation_svc.RelationPermissionError as e:
+        _relation_permission_403(e)
+    except relation_svc.RelationError as e:
+        flash(str(e), "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    flash("关系描述已更新（已写操作日志）", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/customers/<int:cid>/relations/<int:rid>/open")
+@login_required
+@module_permission("customer", "view")
+def relation_open(cid, rid):
+    """F7-4 / A-13.1 / A-13.2：点「查看详情」再走一次归属校验。
+
+    有权 → 跳关联客户档案；无权 → **停留在卡片**（重定向回本客户详情页）并给
+    **同一句**提示；记录不存在 / 不属于本客户 / 对方已失效 / 对方越权四种情况
+    响应完全一致，不暴露其他记录是否存在。
+    """
+    customer = customer_visible_or_404(cid)
+    from models import CustomerRelation
+    relation = db.session.get(CustomerRelation, rid)
+    other, error = relation_svc.detail_target(relation, customer, authz_context())
+    if error:
+        flash(relation_svc.DETAIL_DENIED_MESSAGE, "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    return redirect(url_for("customers.customer_detail", cid=other.id))
 
 
 def _save_files_for(customer):
@@ -78,7 +347,8 @@ def list_customers():
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
     # 统一可见范围：CRM 模式四级分层，非 CRM 模式沿用旧部门∪本人。
-    query = visible_customer_query(current_user)
+    # 私有客户列表不混入公共池（公共池走 /crm/public），默认 include_public=False。
+    query = visible_customer_query(current_user, include_public=False)
     if q:
         from sqlalchemy import or_
         query = query.filter(or_(
@@ -96,11 +366,20 @@ def list_customers():
         .offset((page_num - 1) * per_page).limit(per_page).all()
     )
     base_args = {k: v for k, v in request.args.items() if k != "page"}
-    from models import PartyLink
+    from models import CustomerCoOwner, PartyLink
     ids = [c.id for c in customers]
     linked_supplier_ids = {
         link.customer_id for link in PartyLink.query.filter(
             PartyLink.customer_id.in_(ids)).all()
+    } if ids else set()
+    # A6：停滞天数一次批量取（services 层复用 health 的算法，避免逐行查库）
+    stale_days = svc.stale_days_map(customers)
+    # 协办标识：只标注"当前用户是协办"的客户，一次查询取本页
+    coowner_ids = {
+        row.customer_id for row in CustomerCoOwner.query.filter(
+            CustomerCoOwner.user_id == current_user.id,
+            CustomerCoOwner.status == "active",
+            CustomerCoOwner.customer_id.in_(ids)).all()
     } if ids else set()
     from services import custom_field_service
     cf_cols = custom_field_service.list_fields()
@@ -109,12 +388,15 @@ def list_customers():
         "customer_list.html",
         customers=customers,
         types=CUSTOMER_TYPES,
+        stages=svc.CUSTOMER_STAGES,
         total=total,
         page_num=page_num,
         pages=pages,
         base_args=base_args,
         filters=request.args.to_dict(),
         linked_supplier_ids=linked_supplier_ids,
+        coowner_ids=coowner_ids,
+        stale_days=stale_days,
         cf_cols=cf_cols,
         cf_map=cf_map,
         crm_on=crm_mode(),
@@ -154,6 +436,13 @@ def customer_detail(cid):
     from services import party_service
     from services import custom_field_service
     customer = customer_visible_or_404(cid)
+    # V1.3 §5.1：公共池客户在认领形成归属前不提供完整档案（防止客户资源被无偿获取），
+    # 引导回公共客户池列表 —— 那里是脱敏视图（名称/地区/原阶段/释放原因/释放时间）。
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        flash(PUBLIC_DETAIL_DENIED_MESSAGE, "error")
+        if crm_mode():
+            return redirect(url_for("crm.public_pool"))
+        abort(403)
     active = rules.active_followups(customer.followups)
     followups = rules.sort_followups(active)
     # 跟进附件按跟进记录分组（一次查询，避免逐条查库）
@@ -174,12 +463,20 @@ def customer_detail(cid):
         followups=followups,
         followup_atts=followup_atts,
         editable_followup_ids=svc.followup_editable_ids(customer, current_user, followups),
+        # 写操作入口按范围级授权显隐（服务端仍会独立强制校验，前端只是配合）
+        can_edit_scope=_scope_allowed(customer, can_edit_customer),
+        can_followup_scope=_scope_allowed(customer, can_write_followup),
+        can_attach_scope=can_attach_scope(customer),
         attachments=attachments_for("customer", cid),
         users=repo.active_users(),
         missing=masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer),
         linked_supplier=party_service.supplier_of(customer),
         cf_rows=custom_field_service.display_rows("customer", customer.id),
         cf_all_fields=custom_field_service.definitions("customer"),
+        # §13 关联卡片（F7-3/F7-4、A-13.1~A-13.3）：每次请求按当前归属实时重算
+        relation_rows=relation_svc.card_rows(customer, authz_context()),
+        relation_max=relation_svc.max_active_relations(),
+        relation_entry=relation_entry_allowed(customer),
     )
 
 
@@ -189,11 +486,18 @@ def customer_detail(cid):
 def edit_customer(cid):
     from models import Customer
     customer = customer_visible_or_404(cid)
+    # D41 核心修复：范围级编辑授权（协办人 / 跨部门经理一律 403），
+    # 必须在读取表单与任何落库之前判定。
+    require_edit_scope(customer)
     if request.method == "GET":
         return render_form(customer=customer)
     data = form_data()
     try:
         customer, n_files, file_errors = svc.update_customer(customer, data, current_user, _save_files_for)
+    except svc.ConfirmRequired as e:
+        # A4：名称/税号/归属变更未确认 → 本次不落库，回填表单并要求二次确认
+        flash(e.message, "error")
+        return render_form(customer=customer, data=e.data or data, confirm_key_change=True)
     except svc.ValidationError as e:
         flash(e.message, "error")
         return render_form(customer=customer, data=e.data or data)
@@ -206,12 +510,43 @@ def edit_customer(cid):
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
+@bp.route("/customers/<int:cid>/merge", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def merge_customer(cid):
+    """R4-4：客户合并。**仅系统管理员**可执行（服务端强制，非前端隐藏按钮）。
+
+    保留主记录（cid），从记录的进展/阶段流水/协办关系并入主记录并标注来源，
+    从记录逻辑删除。非管理员一律 403，连进入服务层的资格都没有。
+    """
+    from extensions import db
+    from models import Customer
+
+    if not is_super_admin():
+        abort(403, description="客户合并仅系统管理员可执行（V1.3 R4-4）")
+    primary = customer_visible_or_404(cid)
+    secondary_id = request.form.get("secondary_id", type=int)
+    if not secondary_id:
+        flash("请选择要并入的客户", "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    secondary = customer_visible_or_404(secondary_id)
+    try:
+        svc.merge_customers(primary, secondary, current_user)
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    flash(f"已把 {secondary.customer_no} 并入 {primary.customer_no}"
+          "（进展/阶段流水/协办关系已迁移并标注来源，从记录已逻辑删除）", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
 @bp.route("/customers/<int:cid>/contacts", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def add_contact(cid):
     from models import Customer
     customer = customer_visible_or_404(cid)
+    require_edit_scope(customer)   # 联系人属客户档案从属数据：协办人不得改
     try:
         svc.add_contact(customer, request.form, current_user)
     except svc.ValidationError as e:
@@ -227,6 +562,7 @@ def add_contact(cid):
 def delete_contact(cid, contact_id):
     from models import Customer
     customer = customer_visible_or_404(cid)
+    require_edit_scope(customer)   # 删除联系人同样属编辑客户档案
     svc.delete_contact(customer, contact_id)
     return redirect(url_for("customers.customer_detail", cid=cid))
 
@@ -237,6 +573,7 @@ def delete_contact(cid, contact_id):
 def add_followup(cid):
     from models import Customer
     customer = customer_visible_or_404(cid)
+    require_followup_scope(customer)   # R5-2：协办人可填写进展
     svc.add_followup(customer, request.form, current_user)
     flash("跟进记录已保存", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
@@ -248,6 +585,9 @@ def add_followup(cid):
 def delete_followup(cid, fid):
     from models import Customer
     customer = customer_visible_or_404(cid)
+    # 入口用写进展授权（协办人可到达），细粒度「本人 / 客户责任人 /
+    # 本部门经理」由 svc.delete_followup 的既有规则二次判定。
+    require_followup_scope(customer)
     try:
         svc.delete_followup(customer, fid, current_user)
         flash("该条跟进已作废（保留痕迹，可查操作日志）", "success")
@@ -265,6 +605,8 @@ def upload_followup_attachment(cid, fid):
     from extensions import db
     from utils.audit import write_log
     customer = customer_visible_or_404(cid)
+    if not can_attach_scope(customer):
+        abort(403, description=AUTHZ_DENIED)
     follow = next((f for f in customer.followups if f.id == fid), None)
     if follow is None:
         flash("跟进记录不存在", "error")
@@ -292,7 +634,10 @@ def export_followups(cid):
     from datetime import datetime
     from flask import send_file
     from utils.export import export_followups_xlsx
+    # V1.3 §5.1：跟进历史属「其余字段」，公共池客户在认领前不提供档案类导出
     customer = customer_visible_or_404(cid)
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        abort(403)
     rows = rules.sort_followups(rules.active_followups(customer.followups))
     stream = export_followups_xlsx(customer, rows)
     name = f"跟进记录_{customer.name}_{datetime.now():%Y%m%d}.xlsx"
@@ -310,6 +655,9 @@ def upload_attachment(cid):
     from extensions import db
     from utils.audit import write_log
     customer = customer_visible_or_404(cid)
+    # 表 3-2：主负责人与协办人均可上传附件（复用 can_write_followup 的角色集合）
+    if not can_attach_scope(customer):
+        abort(403, description=AUTHZ_DENIED)
     try:
         att = save_attachment(request.files.get("file"), "customer", cid, current_user.id)
         if not att:
@@ -336,7 +684,8 @@ def export_customers():
     from utils.audit import write_log
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
-    rows = visible_customer_query(current_user)
+    # 导出与列表同口径：只导私有客户，公共池不进客户档案。
+    rows = visible_customer_query(current_user, include_public=False)
     if q:
         from sqlalchemy import or_
         rows = rows.filter(or_(

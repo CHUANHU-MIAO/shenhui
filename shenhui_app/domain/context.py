@@ -107,7 +107,13 @@ class PermissionContext:
 
     # -------------------- 销售条线判定 --------------------
     def in_sales_scope(self) -> bool:
-        """用户是否属于 CRM 销售条线可见范围。"""
+        """用户是否属于 CRM 销售条线可见范围。
+
+        匿名上下文必须 fail-closed：否则「销售部门白名单为空 = 不限制」会让
+        未登录请求在公共池上拿到整个池子。
+        """
+        if self.role == "anon":
+            return False
         if self.role in (SUPER, GM):
             return True
         if not self.crm_enabled:
