@@ -49,6 +49,12 @@ SECTION_KEYS = {
     ],
     "crm": [
         "crm_enabled", "crm_sales_depts", "crm_stale_days",
+        # V1.3 表 4-3：阶段默认停留期限（线索 90 / 意向 180 / 成交复购 180，可配置）
+        "crm_stage_lead_days", "crm_stage_intent_days", "crm_stage_deal_days",
+        # V1.3 §5.4：复核「延长跟进」单次最长天数（默认 180）
+        "crm_recycle_extend_max_days",
+        # D58：健康度「跟进频次」统计窗口（默认 90，原先硬编码）
+        "crm_followup_recent_days",
         # V1.3 §7.3：查重规则参数（阈值、是否阻断、后缀清单）可在配置中调整
         "crm_dup_name_suffixes", "crm_dup_strip_brackets",
         "crm_dup_block_name", "crm_dup_block_tax_no",
@@ -172,6 +178,17 @@ def _crm_relation_values():
     }
 
 
+def _crm_deadline_values():
+    """阶段期限 / 停滞阈值 / 延期上限的当前生效值（默认值同源，模板不写数字）。
+
+    统一由 ``services.recycle_service.settings_snapshot()`` 提供：它就是回收候选
+    与看板读取配置的同一入口，避免设置页与实际判定口径漂移（AGENTS §2.7）。
+    """
+    from services import recycle_service
+
+    return recycle_service.settings_snapshot()
+
+
 def _render_settings(tab):
     from jobs.backup_job import list_backups
 
@@ -179,6 +196,7 @@ def _render_settings(tab):
     if tab == "crm":
         extra["dup"] = _crm_dup_values()
         extra["relation"] = _crm_relation_values()
+        extra["deadline"] = _crm_deadline_values()
     return render_template(
         f"settings_{tab}.html",
         s=_settings_values(),

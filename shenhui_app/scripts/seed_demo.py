@@ -265,7 +265,7 @@ def main():
                 customer_id=c.id, name="联系人%d" % (i + 1), position="项目负责人",
                 phone="138%08d" % (10000000 + i), is_primary=True))
 
-        # ---- 跟进（3 个客户故意长期未跟，触发 180 天预警）----
+        # ---- 跟进（3 个客户故意长期未跟，触发停滞预警；阈值见下方 crm_stale_days）----
         stale = {0: 210, 5: 195, 11: 240}
         for i, c in enumerate(customers):
             gap = stale.get(i, 12 + (i * 7) % 40)
@@ -382,7 +382,8 @@ def main():
         # ---- 打开 CRM 模式，销售一/二部为销售范围 ----
         set_setting("crm_enabled", "1")
         set_setting("crm_sales_depts", "%s,%s" % (depts["销售一部"].id, depts["销售二部"].id))
-        set_setting("crm_stale_days", "180")
+        # R5-3：停滞阈值基线默认 30 天（180 是意向阶段的回收候选期限，两者不是一回事）
+        set_setting("crm_stale_days", "30")
 
         db.session.commit()
 

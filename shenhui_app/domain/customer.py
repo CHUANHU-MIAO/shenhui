@@ -5,7 +5,7 @@
 - 跟进逾期判断：下次跟进日与今天的关系
 - 编号生成：给定已有编号集合 → 下一个编号（规则集中在此，查询由 repo 提供）
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 
 CUSTOMER_LEVELS = ("A", "B", "C")
@@ -32,6 +32,71 @@ ACTIVE_STAGES = (STAGE_DEFAULT, STAGE_INTENT, STAGE_DEAL)
 
 # R5-4：填写这些「已…」类进展时，提示是否升级为意向阶段（由填写人确认）。
 UPGRADE_KEYWORDS = ("已洽谈", "已报价", "已打样")
+
+# ---------------------------------------------------------------------------
+# V1.3 表 4-3 阶段默认停留期限（决定「回收候选」与「阶段超期」）
+#
+#   线索 90 天 ｜ 意向 180 天 ｜ 成交「复购周期 180 天」
+#
+# 三个值都是**配置项**（R1-12 / AGENTS §2.7 配置优先），默认值集中在这里，
+# 读取入口是 ``config.crm_stage_deadline_days(stage)``；本模块保持纯领域：
+# 不读 settings、不触库、不触 HTTP，只按传入的 ``deadline_days`` 算数。
+#
+# 期限起算点（表 5-3 触发条件原文）：
+#   * 线索 / 意向：「距**最后一次进展**达到期限仍无成交」→ 起算点 = last_followup_at；
+#   * 成交：「距**最近一次成交**超过复购周期」        → 起算点 = last_deal_date。
+# 起算点缺失时回退到建档时间（created_at），保证新档案也有期限口径。
+# ---------------------------------------------------------------------------
+
+# 阶段 → 系统设置键（设置页可维护，见 blueprints/settings.py 的 CRM 段）
+STAGE_DEADLINE_SETTING_KEYS = {
+    STAGE_DEFAULT: "crm_stage_lead_days",
+    STAGE_INTENT: "crm_stage_intent_days",
+    STAGE_DEAL: "crm_stage_deal_days",
+}
+
+# 阶段 → 基线默认期限（天），逐字取自表 4-3
+STAGE_DEADLINE_DEFAULTS = {
+    STAGE_DEFAULT: 90,
+    STAGE_INTENT: 180,
+    STAGE_DEAL: 180,
+}
+
+# 有期限的阶段（表 4-3 里「—」的流失/停业/无效不参与回收候选与超期判定）
+DEADLINE_STAGES = (STAGE_DEFAULT, STAGE_INTENT, STAGE_DEAL)
+
+# 表 4-3「到期动作」原文，供页面展示同一口径（不在模板里复制文案）
+STAGE_DEADLINE_ACTIONS = {
+    STAGE_DEFAULT: "提醒补充进展；仍无有效证据时提示判定为无效客户",
+    STAGE_INTENT: "进入回收候选，由部门经理复核",
+    STAGE_DEAL: "超期无新成交进入回收候选，须选择未继续成交原因",
+}
+
+# 回收候选触发类型（写入 customer_recycle_candidates.trigger_type）
+TRIGGER_LEAD_OVERDUE = "LEAD_OVERDUE"
+TRIGGER_INTENT_OVERDUE = "INTENT_OVERDUE"
+TRIGGER_DEAL_REPURCHASE = "DEAL_REPURCHASE_OVERDUE"
+
+RECYCLE_TRIGGER_LABELS = {
+    TRIGGER_LEAD_OVERDUE: "线索超期",
+    TRIGGER_INTENT_OVERDUE: "意向超期",
+    TRIGGER_DEAL_REPURCHASE: "成交后无新成交超复购周期",
+}
+
+# 复核结论（写入 customer_recycle_candidates.review_result）——§5.4 三选一
+REVIEW_PENDING = "pending"
+REVIEW_RELEASED = "released"
+REVIEW_EXTENDED = "extended"
+REVIEW_REASSIGNED = "reassigned"
+
+RECYCLE_DECISIONS = (REVIEW_RELEASED, REVIEW_EXTENDED, REVIEW_REASSIGNED)
+
+REVIEW_RESULT_LABELS = {
+    REVIEW_PENDING: "待复核",
+    REVIEW_RELEASED: "释放回公共池",
+    REVIEW_EXTENDED: "延长跟进",
+    REVIEW_REASSIGNED: "改派他人",
+}
 
 
 def normalize_stage(value, default=STAGE_DEFAULT):
@@ -71,6 +136,101 @@ def has_upgrade_signal(content) -> bool:
     """R5-4：进展内容是否命中「已洽谈/已报价/已打样」类升级信号。"""
     text = content or ""
     return any(word in text for word in UPGRADE_KEYWORDS)
+
+
+# ---------------------------------------------------------------------------
+# 表 4-3 阶段期限：剩余天数 / 是否超期（纯函数，回收候选与看板共用）
+# ---------------------------------------------------------------------------
+
+def _as_datetime(value):
+    """把 date / datetime / None 统一成 datetime（None 原样返回）。"""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
+    return None
+
+
+def stage_deadline_base(stage, *, last_followup_at=None, last_deal_date=None,
+                        created_at=None):
+    """期限起算点（表 5-3 触发口径）：成交看最近成交，其余看最近进展。
+
+    起算点缺失时依次回退：成交 → last_deal_date → created_at；
+    线索/意向 → last_followup_at → created_at。都没有则返回 ``None``
+    （调用方按"无期限口径"处理，不凭空造一个起算点）。
+    """
+    text = (stage or "").strip()
+    if text == STAGE_DEAL:
+        return _as_datetime(last_deal_date) or _as_datetime(created_at)
+    if text in (STAGE_DEFAULT, STAGE_INTENT):
+        return _as_datetime(last_followup_at) or _as_datetime(created_at)
+    return None
+
+
+def recycle_trigger_type(stage):
+    """阶段 → 回收候选触发类型编码；无期限阶段返回 None。"""
+    return {
+        STAGE_DEFAULT: TRIGGER_LEAD_OVERDUE,
+        STAGE_INTENT: TRIGGER_INTENT_OVERDUE,
+        STAGE_DEAL: TRIGGER_DEAL_REPURCHASE,
+    }.get((stage or "").strip())
+
+
+def stage_deadline_status(stage, deadline_days, *, last_followup_at=None,
+                          last_deal_date=None, created_at=None, today=None):
+    """算一个客户的阶段期限状态（回收候选与看板的**唯一**口径）。
+
+    返回字典：
+        ``stage``          阶段原文
+        ``has_deadline``   该阶段是否在表 4-3 的期限表内（且配置了正数期限）
+        ``base``           起算点 datetime（缺失为 None，此时不判超期）
+        ``deadline``       起算点 + 期限天数的 datetime
+        ``remaining_days`` 剩余天数（已超期为负数）
+        ``overdue``        是否超期（``remaining_days < 0``）
+        ``trigger_type``   回收候选触发编码（仅超期时有值）
+        ``action``         表 4-3「到期动作」原文
+    """
+    text = (stage or "").strip()
+    result = {
+        "stage": text,
+        "has_deadline": False,
+        "base": None,
+        "deadline": None,
+        "remaining_days": None,
+        "overdue": False,
+        "trigger_type": None,
+        "action": STAGE_DEADLINE_ACTIONS.get(text),
+    }
+    if text not in DEADLINE_STAGES:
+        return result
+    try:
+        days = int(deadline_days)
+    except (TypeError, ValueError):
+        return result
+    if days <= 0:
+        return result
+
+    base = stage_deadline_base(
+        text, last_followup_at=last_followup_at,
+        last_deal_date=last_deal_date, created_at=created_at)
+    result["has_deadline"] = True
+    if base is None:
+        return result
+
+    deadline = base + timedelta(days=days)
+    today = today or date.today()
+    now = _as_datetime(today) or datetime.now()
+    remaining = (deadline.date() - now.date()).days
+    result.update(
+        base=base,
+        deadline=deadline,
+        remaining_days=remaining,
+        overdue=remaining < 0,
+        trigger_type=recycle_trigger_type(text) if remaining < 0 else None,
+    )
+    return result
 
 
 def normalize_level(level, default="B"):

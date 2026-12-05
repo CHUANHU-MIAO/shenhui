@@ -1,10 +1,12 @@
-"""客户进展与健康度：进展天数、180 天停滞预警、健康度规则评分。
+"""客户进展与健康度：进展天数、停滞预警（R5-3 默认 30 天，可配置）、健康度规则评分。
 
 健康度是「规则算出来的」，AI 只把结果翻译成建议，不编造数据、不碰金额。
+所有天数口径（停滞阈值、跟进频次窗口）都来自 ``config`` 的配置项，
+页面与模板不得写死数字（AGENTS §2.7 配置优先）。
 """
-from datetime import date
+from datetime import date, timedelta
 
-from config import crm_stale_days
+from config import crm_followup_recent_days, crm_stale_days
 from models import Customer, CustomerFollowup
 from utils.customer_scope import visible_customer_query
 
@@ -40,12 +42,17 @@ def is_stale(customer, today=None):
 
 
 def refresh_last_followup(customer):
-    """新增/作废跟进后刷新冗余列。"""
-    rows = CustomerFollowup.query.filter_by(
-        customer_id=customer.id, status="active"
-    ).all()
-    dates = [r.follow_date for r in rows if r.follow_date]
-    customer.last_followup_date = max(dates) if dates else None
+    """兼容包装（D71）：委托给 ``customer_service.refresh_last_followup_times``。
+
+    该列（``last_followup_at``）的**唯一维护入口**是
+    ``services.customer_service.refresh_last_followup_times``（新增/更正/作废进展
+    三处调用点）。本函数原先只写旧列 ``last_followup_date``，与 §5.7「以进展记录
+    最大时间为准」不一致；W5a 起已无调用方，保留原名只为不破坏潜在旧调用方，
+    逻辑一律委托过去（改一处即可，不复制第二份口径）。
+    """
+    from services import customer_service
+
+    return customer_service.refresh_last_followup_times(customer)
 
 
 def stale_board(user):
@@ -94,11 +101,12 @@ def health_score(customer, today=None):
     else:
         fresh = 4
 
-    # 2. 跟进频次（25）：近 90 天进展条数
+    # 2. 跟进频次（25）：近 N 天进展条数（D58：窗口从硬编码 90 改为配置项）
+    window = crm_followup_recent_days()
     recent = CustomerFollowup.query.filter(
         CustomerFollowup.customer_id == customer.id,
         CustomerFollowup.status == "active",
-        CustomerFollowup.follow_date >= date.fromordinal(today.toordinal() - 90),
+        CustomerFollowup.follow_date >= today - timedelta(days=window),
     ).count()
     freq = min(25, recent * 6)
 

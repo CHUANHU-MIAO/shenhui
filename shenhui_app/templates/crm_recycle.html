@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}回收候选复核{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>回收候选复核</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>回收候选复核</h1>
+    <div class="sub">
+      按阶段期限
+      （{% for stage, days, _action in deadline_hints %}{{ stage }} {{ days }} 天{% if not loop.last %} / {% endif %}{% endfor %}，
+      可在系统设置调整）由定时任务批量算出，
+      <b>候选不等于释放</b>：系统只做提示与待办，任何释放都必须有人工动作（V1.3 §5.4）。
+      <div class="muted small" style="margin-top:4px">
+        注意：进展停滞阈值（{{ stale_days }} 天，见「进展看板」）与阶段期限是两个口径，不要混用（R5-3 / 表 4-3）。
+      </div>
+    </div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
+    <a class="btn ghost" href="{{ url_for('crm.board') }}">进展看板</a>
+  </div>
+</div>
+
+<form method="get" class="fbar" role="search" aria-label="回收候选筛选">
+  <div class="fb-i">
+    <select name="status">
+      {% for code, label in status_items %}
+      <option value="{{ code }}" {{ 'selected' if status == code }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn sm" type="submit">筛选</button>
+  <a class="btn ghost sm" href="{{ url_for('crm.recycle_list') }}">重置</a>
+  <span class="muted small" style="margin-left:8px">
+    数据范围：{% if role == 'gm' %}全公司{% else %}本部门{% endif %}；
+    员工无复核权限（服务端强制）。
+  </span>
+</form>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+  <table class="has-act">
+    <thead><tr>
+      <th style="width:120px">客户编号</th>
+      <th style="min-width:220px">企业名称</th>
+      <th style="width:90px">阶段</th>
+      <th style="width:130px">触发原因</th>
+      <th style="width:110px">期限</th>
+      <th style="width:100px">超期</th>
+      <th style="width:110px">结论</th>
+      <th class="right" style="width:300px">复核（三选一）</th>
+    </tr></thead>
+    <tbody>
+    {% for item in rows %}
+      {% set c = item.customer %}
+      {% set st = item.status %}
+      <tr>
+        <td>{{ c.customer_no }}</td>
+        <td>
+          <b>{{ c.name }}</b>
+          {% if c.release_reason %}<span class="muted small">（{{ c.release_reason }}）</span>{% endif %}
+        </td>
+        <td>{{ c.stage }}</td>
+        <td>{{ item.trigger_label }}</td>
+        <td>{% if st and st.deadline %}{{ st.deadline.strftime('%Y-%m-%d') }}{% else %}—{% endif %}</td>
+        <td>
+          {% if st and st.remaining_days is not none %}
+            {{ -st.remaining_days }} 天
+          {% else %}—{% endif %}
+        </td>
+        <td>{{ item.result_label }}{% if item.row.new_deadline %}<div class="muted small">
+          延期至 {{ item.row.new_deadline.strftime('%Y-%m-%d') }}</div>{% endif %}</td>
+        <td class="right">
+          {% if item.row.review_result == 'pending' %}
+          <form method="post" action="{{ url_for('crm.recycle_review', candidate_id=item.row.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <select name="decision" aria-label="复核结论" required>
+              <option value="">复核结论…</option>
+              <option value="released">释放回池</option>
+              <option value="extended">延长跟进（最长 {{ extend_max_days }} 天，只可续一次）</option>
+              <option value="reassigned">改派他人</option>
+            </select>
+            <select name="release_reason" aria-label="释放原因">
+              <option value="">释放原因（选「释放回池」时必填）</option>
+              {% for r in release_reasons %}
+              <option value="{{ r.code }}">{{ r.name }}（{{ r.scenario }}）</option>
+              {% endfor %}
+            </select>
+            <select name="target_user_id" aria-label="改派接收人">
+              <option value="">接收人（选「改派他人」时必填）</option>
+              {% for u in users %}<option value="{{ u.id }}">{{ u.real_name }}</option>{% endfor %}
+            </select>
+            <select name="transfer_reason" aria-label="改派原因">
+              <option value="WORKLOAD">改派原因（默认 工作负荷调整）</option>
+              {% for t in transfer_reasons %}<option value="{{ t.code }}">{{ t.name }}</option>{% endfor %}
+            </select>
+            <input name="extend_days" type="number" min="1" max="{{ extend_max_days }}"
+                   placeholder="延长天数（≤{{ extend_max_days }}）" aria-label="延长天数">
+            <input name="reason" placeholder="复核理由（必填）" required aria-label="复核理由">
+            <button class="btn sm" type="submit"
+                    onclick="return confirm('确认提交复核结论？释放/改派会立即变更客户归属。')">提交复核</button>
+          </form>
+          {% else %}
+          <span class="muted small">
+            已复核{% if item.row.reviewer_name %}（{{ item.row.reviewer_name }}{% if item.row.reviewed_at %}
+            {{ item.row.reviewed_at.strftime('%Y-%m-%d') }}{% endif %}）{% endif %}
+          </span>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>当前没有该状态的回收候选</p></td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>复核规则（V1.3 §5.4 / 表 5-3）</h2>
+  <ul class="muted small" style="line-height:1.9">
+    <li><b>候选≠释放</b>：候选只代表"系统认为该客户超期"，生成候选不改动客户的池状态与主负责人。</li>
+    <li><b>释放回池</b>：必须选择表 5-4 的释放原因字典编码；释放后主负责人与协办关系清空并写归属变更流水。</li>
+    <li><b>延长跟进</b>：只写候选表的新期限（最长 {{ extend_max_days }} 天），客户阶段与归属不变；<b>只可续一次</b>。</li>
+    <li><b>改派他人</b>：走移交（含归属变更流水）；部门经理限本部门，跨部门改派仅总经理可操作。</li>
+    <li>复核结论生成站内待办（邮件提醒通道留 W6）；复核人、结论、理由与新期限/接收人全程留痕。</li>
+  </ul>
+</div>
+{% endblock %}

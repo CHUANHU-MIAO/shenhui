@@ -212,15 +212,60 @@ def crm_sales_dept_ids():
     return ids
 
 
-def crm_stale_days():
-    """进展停滞阈值天数，默认 180，可在系统设置调整。"""
+# V1.3 R5-3：进展停滞阈值「默认 30 天，可配置」。
+# 注意与表 4-3 的**阶段期限**（线索 90 / 意向 180 / 成交复购 180）区分开：
+# 180 是「意向阶段进入回收候选」的期限，不是停滞阈值（D23 曾把两者混为一谈）。
+CRM_STALE_DAYS_DEFAULT = 30
+# D58：健康度「跟进频次」的近 N 天窗口（原先硬编码 90，违反 AGENTS §2.7）。
+CRM_FOLLOWUP_RECENT_DAYS_DEFAULT = 90
+# §5.4 复核环节：「延长跟进最长 180 天且只可续一次」——上限可配置。
+CRM_RECYCLE_EXTEND_MAX_DAYS_DEFAULT = 180
+
+
+def _positive_int_setting(key, default):
+    """读一个正整数系统设置：未配置/非法/非正数一律 fail-safe 回默认值。
+
+    阈值类参数统一走这里，避免每个 key 各写一遍解析（AGENTS §2.7 配置优先）。
+    """
     try:
         from models import get_setting
-        value = get_setting("crm_stale_days", "180")
-        days = int(value)
-        return days if days > 0 else 180
+        value = get_setting(key, str(default))
+        days = int(str(value).strip())
+        return days if days > 0 else default
     except Exception:
-        return 180
+        return default
+
+
+def crm_stale_days():
+    """R5-3 进展停滞阈值天数：默认 30，可在系统设置 ``crm_stale_days`` 调整。"""
+    return _positive_int_setting("crm_stale_days", CRM_STALE_DAYS_DEFAULT)
+
+
+def crm_followup_recent_days():
+    """健康度「跟进频次」统计窗口天数（默认 90，设置键 ``crm_followup_recent_days``）。"""
+    return _positive_int_setting(
+        "crm_followup_recent_days", CRM_FOLLOWUP_RECENT_DAYS_DEFAULT)
+
+
+def crm_recycle_extend_max_days():
+    """回收候选「延长跟进」单次最长天数（默认 180，键 ``crm_recycle_extend_max_days``）。"""
+    return _positive_int_setting(
+        "crm_recycle_extend_max_days", CRM_RECYCLE_EXTEND_MAX_DAYS_DEFAULT)
+
+
+def crm_stage_deadline_days(stage):
+    """V1.3 表 4-3 阶段默认停留期限（天）：线索 90 / 意向 180 / 成交复购 180。
+
+    三个值都是**配置项**（键见 ``domain.customer.STAGE_DEADLINE_SETTING_KEYS``），
+    未配置取基线默认值；不在期限表内的阶段（流失/停业/无效）返回 ``None``。
+    非法值 fail-safe 回默认（与停滞阈值同一口径）。
+    """
+    from domain.customer import STAGE_DEADLINE_DEFAULTS, STAGE_DEADLINE_SETTING_KEYS
+
+    key = STAGE_DEADLINE_SETTING_KEYS.get((stage or "").strip())
+    if key is None:
+        return None
+    return _positive_int_setting(key, STAGE_DEADLINE_DEFAULTS[(stage or "").strip()])
 
 
 def ensure_dirs():

@@ -35,8 +35,31 @@
       </select></div>
       <div class="field"><label>状态</label><select name="status">
         {% for t in ['合作中','潜在客户','已终止'] %}<option value="{{ t }}" {{ 'selected' if get('status','合作中')==t }}>{{ t }}</option>{% endfor %}</select></div>
-      <div class="field"><label>客户阶段</label><select name="stage">
-        {% for s in stages %}<option value="{{ s }}" {{ 'selected' if get('stage','线索')==s }}>{{ s }}</option>{% endfor %}</select></div>
+      {% if customer %}
+      {# D68：阶段变更统一走客户详情页的「阶段变更」入口 —— R1-6 的成交日期/判定依据、
+         R1-13 的经理确认与原因校验都在那里闭环。通用编辑页只做只读展示，
+         避免"填了会被服务端拒绝"的不自洽 UX（AGENTS §2.3：真正的权限仍在服务端）。 #}
+      <div class="field"><label>客户阶段</label>
+        <input value="{{ get('stage','线索') }}" disabled
+               title="阶段变更请到客户详情页的「阶段变更」入口（V1.3 R1-5/R1-6/R1-13）">
+      </div>
+      {% else %}
+      {% set stage_now = get('stage','线索') %}
+      <div class="field"><label>客户阶段</label>
+        <select name="stage" id="stageSelect" data-deal-evidence>
+          {% for s in stages %}<option value="{{ s }}" {{ 'selected' if stage_now==s }}>{{ s }}</option>{% endfor %}</select></div>
+      {# D69：建档即选「成交」时必须同时给出成交日期与判定依据（R1-6，服务端强制）。
+         控件只在阶段为「成交」时显示（服务端按提交值渲染初态，JS 负责切换），
+         否则"选成交必被拒"的 UX 不自洽。 #}
+      <div class="field" id="dealDateField"{% if stage_now != '成交' %} style="display:none"{% endif %}>
+        <label>成交日期 <span class="req">*</span></label>
+        <input type="date" name="deal_date" value="{{ get('deal_date') }}">
+      </div>
+      <div class="field" id="dealBasisField"{% if stage_now != '成交' %} style="display:none"{% endif %}>
+        <label>成交判定依据 <span class="req">*</span></label>
+        <input name="basis" value="{{ get('basis') }}" placeholder="如：已签约／已实际下单（合同号或订单号）">
+      </div>
+      {% endif %}
     </div>
   </div>
 
@@ -176,6 +199,25 @@
     <span class="muted small">保存后可在详情页补充跟进记录与联系人</span>
   </div>
 </form>
+
+{# D69：只在**建档态**存在阶段下拉（编辑态是只读展示）。选「成交」时展开成交日期与
+   判定依据两个控件；服务端仍独立强制校验（R1-6），前端显隐只影响观感。 #}
+<script>
+(function () {
+  'use strict';
+  var select = document.getElementById('stageSelect');
+  if (!select) return;
+  var dateField = document.getElementById('dealDateField');
+  var basisField = document.getElementById('dealBasisField');
+  function sync() {
+    var isDeal = select.value === '成交';
+    if (dateField) dateField.style.display = isDeal ? '' : 'none';
+    if (basisField) basisField.style.display = isDeal ? '' : 'none';
+  }
+  select.addEventListener('change', sync);
+  sync();
+})();
+</script>
 
 {# ================= §13 客户关联关系（F7-1 / F7-2 / R7-1~R7-3 / R7-6） =================
    入口只在已建档的编辑页出现；下拉框按名称/税号检索，数据源

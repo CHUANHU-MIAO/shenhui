@@ -11,6 +11,9 @@
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
+    {% if can_review_recycle() %}
+    <a class="btn ghost" href="{{ url_for('crm.recycle_list') }}">回收候选复核</a>
+    {% endif %}
     <a class="btn" href="{{ url_for('customers.list_customers') }}">私有客户</a>
   </div>
 </div>

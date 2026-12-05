@@ -13,13 +13,16 @@ from sqlalchemy import or_
 
 from config import crm_enabled
 from decorators import module_permission
+from domain import customer as customer_rules
 from domain import customer_pool as pool_rules
+from domain.context import MANAGER
 from extensions import db
 from models import Customer, CustomerClaim, CustomerCoOwner, User
 from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
 from services import customer_transfer_service as flow
 from services import customer_health_service as health
+from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.customer_scope import (can_approve_claim, can_release_or_lock,
@@ -57,6 +60,16 @@ def _tpl_can_manage_coowners(customer, user=None):
 @bp.app_template_global("coowner_quota")
 def _tpl_coowner_quota():
     return coowners.MAX_ACTIVE_COOWNERS
+
+
+@bp.app_template_global("can_review_recycle")
+def _tpl_can_review_recycle():
+    """模板显隐：能否进入「回收候选复核」（员工一律不可见）。
+
+    纯观感，真正的权限判定在 ``recycle_service.can_review_list`` /
+    ``can_review_customer`` 服务端强制（AGENTS §2.3）。
+    """
+    return recycle.can_review_list(build_permission_context(current_user))
 
 
 # -------------------------------------------------------------- 公共客户池
@@ -346,6 +359,92 @@ def release(cid):
     return redirect(url_for("customers.list_customers"))
 
 
+# -------------------------------------------------------------- 回收候选复核
+
+# 复核列表页的分页/展示口径
+RECYCLE_STATUSES = (
+    customer_rules.REVIEW_PENDING,
+    customer_rules.REVIEW_EXTENDED,
+    customer_rules.REVIEW_REASSIGNED,
+    customer_rules.REVIEW_RELEASED,
+)
+
+
+def _recycle_candidates(ctx):
+    """改派接收人下拉：总经理可全公司，部门经理限本部门（服务端另有二次校验）。"""
+    users = repo.active_users()
+    if ctx.role == MANAGER:
+        users = [u for u in users if u.dept_id == ctx.dept_id]
+    return users
+
+
+@bp.route("/crm/recycle")
+@login_required
+@module_permission("customer", "view")
+def recycle_list():
+    """回收候选复核（V1.3 权限表 line 384：员工禁止 / 部门经理本部门 / 总经理允许）。
+
+    列表只读；释放、延长、改派三个动作都在候选行上闭环（§5.6），
+    复核之前客户状态一律不变（§5.4「候选≠释放」）。
+    """
+    _guard()
+    ctx = build_permission_context(current_user)
+    if not recycle.can_review_list(ctx):
+        abort(403)
+    status = (request.args.get("status") or customer_rules.REVIEW_PENDING).strip()
+    if status not in RECYCLE_STATUSES:
+        status = customer_rules.REVIEW_PENDING
+    rows = recycle.list_rows(ctx=ctx, status=status)
+    return render_template(
+        "crm_recycle.html",
+        rows=rows,
+        status=status,
+        status_items=[(code, customer_rules.REVIEW_RESULT_LABELS[code])
+                      for code in RECYCLE_STATUSES],
+        release_reasons=pool_rules.reason_display_items(),
+        transfer_reasons=pool_rules.transfer_reason_items(),
+        extend_max_days=recycle.extend_max_days(),
+        stale_days=recycle.stale_days(),
+        deadline_hints=[(stage, recycle.deadline_days(stage),
+                         customer_rules.STAGE_DEADLINE_ACTIONS[stage])
+                        for stage in customer_rules.DEADLINE_STAGES],
+        users=_recycle_candidates(ctx),
+        role=role_of(current_user),
+    )
+
+
+@bp.route("/crm/recycle/<int:candidate_id>/review", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def recycle_review(candidate_id):
+    """二次复核三选一：释放回池 / 延长跟进 / 改派他人（§5.4）。
+
+    权限、必填、状态机与闭环全部在 ``services/recycle_service.review`` 服务端强制；
+    本层只接参数、转发 403、flash 结果（AGENTS §2.2）。
+    """
+    _guard()
+    decision = (request.form.get("decision") or "").strip()
+    target_id = request.form.get("target_user_id", type=int)
+    target = db.session.get(User, target_id) if target_id else None
+    try:
+        recycle.review(
+            candidate_id, decision, actor=current_user,
+            reason=request.form.get("reason", ""),
+            release_reason=request.form.get("release_reason", ""),
+            extend_days=request.form.get("extend_days"),
+            target_user=target,
+            transfer_reason=request.form.get("transfer_reason", ""),
+        )
+    except recycle.RecyclePermissionError:
+        abort(403)
+    except recycle.RecycleError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"复核已闭环：{customer_rules.REVIEW_RESULT_LABELS.get(decision, decision)}",
+              "success")
+    return redirect(url_for("crm.recycle_list", status=""))
+
+
 # -------------------------------------------------------------- 协办人（表 3-2）
 
 @bp.route("/crm/customers/<int:cid>/coowners/add", methods=["POST"])
@@ -430,7 +529,9 @@ def assistant_page():
     """智能体入口：只在该账号可见范围回答问题。"""
     _guard()
     from services import ai_gateway
-    return render_template("crm_assistant.html", ready=ai_gateway.available())
+    # 示例问题里的天数取系统配置（R5-3 默认 30），不在模板里写死数字（D58）
+    return render_template("crm_assistant.html", ready=ai_gateway.available(),
+                           stale_days=recycle.stale_days())
 
 
 @bp.route("/crm/assistant/message", methods=["POST"])

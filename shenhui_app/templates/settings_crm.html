@@ -23,11 +23,57 @@
       </div>
       <div class="field"><label>进展停滞阈值（天）</label>
         <input name="crm_stale_days" type="number" min="1" max="3650"
-               value="{{ s.crm_stale_days or 180 }}">
+               value="{{ s.crm_stale_days or deadline.stale_days }}">
       </div>
     </div>
     <p class="muted small">
       客户在超过该天数没有新增进展记录时，会在「进展看板」标记为停滞，并提示上级关注。
+      V1.3 R5-3 基线默认 <b>{{ deadline.stale_days }}</b> 天，留空或填非法值都会回落到该默认值。
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>阶段期限与回收候选（V1.3 表 4-3 / §5.4）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      「阶段默认停留期限」决定<b>回收候选</b>由定时任务算出与「阶段超期」提示：
+      线索到期提醒补充进展、意向到期进入回收候选、成交按复购周期判定。
+      三项都是配置项（AGENTS §2.7：不得硬编码在页面或函数里），留空表示使用基线默认值。
+    </p>
+    <div class="form-grid cols-3">
+      <div class="field"><label>线索阶段期限（天）</label>
+        <input name="crm_stage_lead_days" type="number" min="1" max="3650"
+               value="{{ s.crm_stage_lead_days or deadline.lead_days }}"
+               placeholder="{{ deadline.lead_days }}">
+        <div class="muted small" style="margin-top:4px">到期动作：提醒补充进展；仍无有效证据时提示判定为无效客户。</div>
+      </div>
+      <div class="field"><label>意向阶段期限（天）</label>
+        <input name="crm_stage_intent_days" type="number" min="1" max="3650"
+               value="{{ s.crm_stage_intent_days or deadline.intent_days }}"
+               placeholder="{{ deadline.intent_days }}">
+        <div class="muted small" style="margin-top:4px">到期动作：进入回收候选，由部门经理复核。</div>
+      </div>
+      <div class="field"><label>成交复购周期（天）</label>
+        <input name="crm_stage_deal_days" type="number" min="1" max="3650"
+               value="{{ s.crm_stage_deal_days or deadline.deal_days }}"
+               placeholder="{{ deadline.deal_days }}">
+        <div class="muted small" style="margin-top:4px">超期无新成交进入回收候选，须选择未继续成交原因。</div>
+      </div>
+      <div class="field"><label>复核「延长跟进」单次最长天数</label>
+        <input name="crm_recycle_extend_max_days" type="number" min="1" max="3650"
+               value="{{ s.crm_recycle_extend_max_days or deadline.extend_max_days }}"
+               placeholder="{{ deadline.extend_max_days }}">
+        <div class="muted small" style="margin-top:4px">§5.4：延长跟进最长该天数且只可续一次。</div>
+      </div>
+      <div class="field"><label>健康度跟进频次窗口（天）</label>
+        <input name="crm_followup_recent_days" type="number" min="1" max="3650"
+               value="{{ s.crm_followup_recent_days or deadline.followup_recent_days }}"
+               placeholder="{{ deadline.followup_recent_days }}">
+        <div class="muted small" style="margin-top:4px">健康度「跟进频次」统计近 N 天的有效进展条数。</div>
+      </div>
+    </div>
+    <p class="muted small">
+      回收候选由定时任务（<code>jobs/recycle_job.py</code>）每日批量写入候选表；
+      <b>候选不等于释放</b>，释放、延长、改派三选一都在「回收候选复核」页由人工提交。
     </p>
   </div>
 
@@ -136,6 +182,7 @@
         <tr><td>查重</td><td>企业=名称（去括号/空格/后缀后归一）+ 税号 + 公共池与已删除档案 → 阻断；联系电话、地址相似度 → 提示并需填写主体关系说明；录入、批量导入、认领三个入口共用同一校验</td></tr>
         <tr><td>关联关系</td><td>一条记录双向生效；建立/解除：同一主负责人的两客户→该主负责人，同部门不同主负责人→部门经理，跨部门→总经理，其余 403；详情另走一次对方客户的数据范围校验</td></tr>
         <tr><td>进展记录</td><td>不限条数自由填写；超阈值未更新进入停滞列表</td></tr>
+        <tr><td>回收候选</td><td>按阶段期限由定时任务批量生成；复核三选一（释放回池／延长跟进／改派他人）；员工禁止复核、部门经理限本部门、总经理允许；候选不等于释放，客户状态只在复核结论确认后才变更</td></tr>
       </tbody>
     </table>
   </div>
