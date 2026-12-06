@@ -312,6 +312,12 @@ def transfer(cid):
     if target is None or target not in candidates:
         flash("接收人无效或不在授权范围", "error")
         return redirect(url_for("crm.transfer", cid=cid))
+    # R3-3 / §2.3：上面那次 can_transfer 发生在解析 target **之前**（GET 也要渲染
+    # 表单），所以 can_transfer 的「目标部门」分支当时无目标可判、形同虚设；而
+    # 候选人过滤只对部门经理生效，持 customer.transfer 授权的员工可把客户交给
+    # 其它部门的人，D66 起还会连归属部门一起搬走。这里在落库前按目标再判一次。
+    if not can_transfer(customer, build_permission_context(current_user), target=target):
+        abort(403)
     # 二次确认：表单必须带 confirm=1，防止误触/越权直接调用
     if request.form.get("confirm") != "1":
         flash("未确认移交，未做任何变更", "error")

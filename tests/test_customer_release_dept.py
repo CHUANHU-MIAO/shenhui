@@ -293,6 +293,11 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
         self.assertEqual(fresh.owner_id, staff_b.id)
         self.assertEqual(fresh.dept_id, self.dept_b.id,
                          "归属部门必须跟认领人所在部门一致")
+        # R3-3/§2.6：归属变更要留痕，且流水里要能看到落到哪个部门
+        log = self.transfers(c.id, flow.ACTION_CLAIM)[-1]
+        self.assertEqual(log.to_user_id, staff_b.id)
+        self.assertEqual(log.to_dept_id, self.dept_b.id,
+                         "认领通过的流水必须记录归属部门（D66 补强）")
 
     def test_05_approval_does_not_inherit_legacy_dept(self):
         """历史残留行（public 但带 dept_id）不能被"洗白"成有效归属。"""
@@ -405,6 +410,52 @@ class TestUnlockClearsLegacyDept(ReleaseDeptBase):
                          "解锁后原部门经理不得按残留 dept_id 命中")
         self.assertIn(fresh.id, self.visible_ids(self.user("u_manager_a"),
                                                  include_public=True))
+
+
+class TestLockAndHandoverKeepInvariant(ReleaseDeptBase):
+    """验证项 5：其余会把非私有客户写一遍的路径也不得留下 dept_id。"""
+
+    def test_11_lock_clears_legacy_dept(self):
+        """锁定是公共池的子状态：锁定动作本身也要清历史残留部门。"""
+        gm = self.user("u_gm")
+        c = self.customer("L001", NO + "锁定前带部门客户",
+                          status=pool_rules.PUBLIC, dept=self.dept_a)
+        self.assertEqual(self.fresh(c.id).dept_id, self.dept_a.id, "前置：残留部门")
+
+        flow.lock(c, actor=gm, reason="RISK")
+        fresh = self.fresh(c.id)
+        self.assertEqual(fresh.pool_status, pool_rules.LOCKED)
+        self.assertIsNone(fresh.dept_id, "锁定客户同样无归属，不得带 dept_id")
+
+    def test_12_handover_customers_scope_ignores_non_private_rows(self):
+        """离职交接的客户分支只动私有客户，不能把 public 脏行改成新部门。"""
+        from services import handover_service
+
+        staff_a = self.user("u_staff_a")
+        staff_b = self.user("u_staff_b")
+        private = self.customer("H001", NO + "交接私有客户", owner=staff_a)
+        # 造一条「public 但仍有 owner/dept」的历史脏行（正常服务层不会产生）
+        dirty = Customer(customer_no=NO + "H002", name=NO + "交接脏行",
+                         std_name=NO + "交接脏行", owner_id=staff_a.id,
+                         owner_name=staff_a.real_name,
+                         dept_id=self.dept_a.id,
+                         pool_status=pool_rules.PUBLIC)
+        db.session.add(dirty)
+        db.session.commit()
+        dirty_id = dirty.id
+
+        moved = handover_service.apply(staff_a, staff_b,
+                                       ["customers"], actor=self.user("u_gm"))
+        self.assertEqual(moved["customers"], 1, "只应交接真正的私有客户")
+
+        fresh_private = self.fresh(private.id)
+        self.assertEqual(fresh_private.owner_id, staff_b.id)
+        self.assertEqual(fresh_private.dept_id, self.dept_b.id)
+        dirty_fresh = self.fresh(dirty_id)
+        self.assertEqual(dirty_fresh.owner_id, staff_a.id,
+                         "非私有脏行不得被交接")
+        self.assertEqual(dirty_fresh.dept_id, self.dept_a.id,
+                         "非私有脏行不得被改写部门（D66 不变量）")
 
 
 if __name__ == "__main__":

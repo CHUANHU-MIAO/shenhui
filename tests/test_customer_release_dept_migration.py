@@ -14,6 +14,7 @@
 """
 import importlib.util
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -102,6 +103,36 @@ class TestMigrationContract(unittest.TestCase):
         for forbidden in ("unique=True", "create_index", "create_unique_constraint"):
             self.assertNotIn(forbidden, source,
                              f"0007 应是纯数据修订，不应出现 {forbidden}")
+
+    def test_06_stamp_anchor_chain_is_data_only(self):
+        """锚点之后到 head 必须是**纯数据修订**。
+
+        create_all / 旧 init_db 建的库结构已等于 head，只能「stamp 锚点 +
+        upgrade head」；若链尾出现 DDL revision，这条路径会在已有列上重复 DDL
+        （DuplicateColumn），必须把锚点前移。本测试就是那个提醒。
+        """
+        anchor = versioning.STAMP_ANCHOR_REVISION
+        head = self.script.get_revision(versioning.HEAD_REVISION)
+        self.assertEqual(head.down_revision, anchor,
+                         "当前 head 的直接父 revision 就是锚点（0006）")
+
+        chain, current = [], head
+        while current is not None and current.revision != anchor:
+            chain.append(current)
+            current = self.script.get_revision(current.down_revision)
+        self.assertTrue(chain, "锚点必须早于 head，否则 stamp 路径无事可做")
+
+        ddl_call = re.compile(
+            r"op\.(add_column|drop_column|alter_column|create_index|drop_index"
+            r"|create_table|drop_table|create_foreign_key|create_unique_constraint"
+            r"|create_check_constraint|execute)\s*\(")
+        for rev in chain:
+            source = Path(rev.module.__file__).read_text(encoding="utf-8")
+            hits = sorted(set(ddl_call.findall(source)))
+            self.assertFalse(
+                hits,
+                f"{rev.revision} 在锚点之后含 DDL 调用 {hits}："
+                "链尾出现 DDL 时不能再用 stamp 锚点，必须前移 STAMP_ANCHOR_REVISION")
 
 
 # ---------------------------------------------------------------- 真实升级
@@ -298,6 +329,31 @@ class TestMigration0007Data(unittest.TestCase):
         report = self.at_head()
         self.assertIn("已在 head", report.message)
         self.assertIsNone(self.fresh(row_pk).dept_id)
+
+    def test_14_stamp_path_also_runs_data_migration(self):
+        """create_all 库（无 alembic_version）走 stamp 路径时也必须执行 0007。
+
+        这正是 D12 支持的第二种旧库：结构等于 head，但 `stamp head` 只写版本号、
+        不跑 upgrade()。若 stamp 到 head，0007 的数据清理会被永久跳过（D66 补强
+        的真实缺陷）。这里删掉版本表模拟该场景，断言 prepare_database() 仍清掉残留。
+        """
+        dept = db.session.get(Dept, self.dept_id)
+        row = self.make("E001", NO + "create_all 残留客户",
+                        pool_status=pool_rules.PUBLIC, dept=dept)
+        row_pk = row.id
+        db.session.remove()
+
+        with db.engine.begin() as connection:
+            connection.execute(text("DROP TABLE alembic_version"))
+        self.assertIsNone(self.current_revision(), "前置：库变成未版本化")
+
+        report = versioning.prepare_database()
+
+        self.assertEqual(report.action, "stamp_head")
+        self.assertEqual(report.previous_revision, None)
+        self.assertEqual(self.current_revision(), versioning.HEAD_REVISION)
+        self.assertIsNone(self.fresh(row_pk).dept_id,
+                          "stamp 路径不得跳过 0007 的数据清理")
 
 
 if __name__ == "__main__":

@@ -42,11 +42,14 @@
 
 downgrade 说明（AGENTS §6.6）
 ---------------------------
-本 revision **没有可自动执行的数据回滚**：被清掉的部门值只剩在
-``customer_transfers.from_dept_id`` 里，而新口径下公共池/锁定客户本就不该有部门，
-把旧值无条件写回等于复活缺陷。因此 ``downgrade()`` 是**显式空操作**——不删列、
-不改数据，只说明这一事实，避免后人误以为降级能恢复数据。确需精确还原某一批时，
-按下面的口径人工回填（同一客户多次释放取最近一条 ``release`` 流水）::
+本 revision **没有可自动执行的数据回滚**：结构不变，被清掉的部门值**大部分**留在
+``customer_transfers.from_dept_id``——但那只有走过 ``release`` / ``batch_release``
+的行才有（这两条路径显式把原部门写进流水）。``lock`` 路径的流水不记部门，演示数据
+（``scripts/seed_demo.py``）与 ``handover_service`` 也不写归属流水，**这些行无法从
+流水还原**。加上新口径下公共池/锁定客户本就不该有部门，把旧值无条件写回等于复活
+缺陷，因此 ``downgrade()`` 是**显式空操作**——不删列、不改数据，只说明这一事实。
+确需还原某一批时，按下面的口径人工回填（同一客户多次释放取最近一条 ``release``
+流水，且只能覆盖有该流水的行）::
 
     UPDATE customers c
        SET dept_id = t.from_dept_id
@@ -116,6 +119,10 @@ $$;
 
 def upgrade() -> None:
     bind = op.get_bind()
+
+    # 只锁命中行（pool_status 有索引），但仍先给一个锁等待上限：公共池行多时
+    # 在线割接不应无限期排队。锁超时会让整个 revision 回滚，可重入重试。
+    bind.execute(sa.text("SET LOCAL lock_timeout = '5s'"))
 
     stale = bind.execute(sa.text(COUNT_STALE_DEPT_SQL)).scalar_one()
     if stale:

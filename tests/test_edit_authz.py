@@ -395,6 +395,58 @@ class EditAuthzBase(unittest.TestCase):
         self.assertIn(OWNERSHIP_HINT, resp.get_data(as_text=True))
         self.assertEqual(self.fresh(c.id).owner_id, u["u_owner"].id)
 
+    # ------------------------------------- 9. 移交的目标部门授权（D82）
+    #
+    # 路由原先只在解析 target **之前**调 can_transfer(customer, ctx)，因此
+    # can_transfer 里「目标部门」那条校验（customer_scope.py）形同虚设；候选人
+    # 过滤又只对部门经理生效。持 customer.transfer 授权的员工于是可以把客户交给
+    # 其它部门的人 —— D66 之后还会连归属部门一起搬过去（越权 + 跨部门）。
+
+    def test_09_grant_holder_cannot_transfer_to_other_dept(self):
+        from domain.context import PermissionCode
+        from models import PermissionGrant
+
+        u = self.users()
+        owner, gm = u["u_owner"], u["u_gm"]     # gm 属于 d2，作为跨部门接收人
+        grant = PermissionGrant.query.filter_by(
+            subject_type="user", subject_id=owner.id,
+            permission_code=PermissionCode.CUSTOMER_TRANSFER).first()
+        if grant is None:
+            grant = PermissionGrant(
+                subject_type="user", subject_id=owner.id,
+                permission_code=PermissionCode.CUSTOMER_TRANSFER, enabled=True)
+            db.session.add(grant)
+            db.session.commit()
+        try:
+            c = self.customer("E010", owner)
+            client = self._login("u_owner")
+            resp = client.post(f"/crm/customers/{c.id}/transfer", data={
+                "to_user_id": str(gm.id), "confirm": "1",
+                "reason": "OTHER", "note": "D82 跨部门越权",
+            }, follow_redirects=False)
+            self.assertEqual(resp.status_code, 403,
+                             "跨部门移交必须被目标部门校验拦下")
+            fresh = self.fresh(c.id)
+            self.assertEqual(fresh.owner_id, owner.id, "越权移交不得落库")
+            self.assertEqual(fresh.dept_id, self.d1.id,
+                             "越权移交不得改写归属部门")
+            self.assertEqual(self.transfers(c.id), 0, "被拒请求不得产生流水")
+
+            # 同部门目标仍然放行（收口不能把正常路径一起挡掉）
+            resp = client.post(f"/crm/customers/{c.id}/transfer", data={
+                "to_user_id": str(u["u_target"].id), "confirm": "1",
+                "reason": "OTHER", "note": "D82 同部门正常移交",
+            }, follow_redirects=False)
+            self.assertIn(resp.status_code, (302, 200))
+            fresh = self.fresh(c.id)
+            self.assertEqual(fresh.owner_id, u["u_target"].id,
+                             "同部门移交必须仍然可用")
+            self.assertEqual(fresh.dept_id, self.d1.id)
+        finally:
+            if grant.id is not None:
+                db.session.delete(db.session.get(PermissionGrant, grant.id))
+                db.session.commit()
+
 
 
 if __name__ == "__main__":

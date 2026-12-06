@@ -60,20 +60,39 @@ class PoolMaskingTest(unittest.TestCase):
                                address="D63详细地址", remark="D63内部备注",
                                tax_no="D63SECRET", release_reason="NO_DEMAND")
                 db.session.add(pub)
+            # 每次运行都把池客户复位到 D66 口径（public 无归属），
+            # 否则历史运行留下的 dept_id 会跨次污染用例。
+            pub.pool_status = "public"
+            pub.owner_id = None
+            pub.dept_id = None
             own = Customer.query.filter_by(customer_no="D63-OWN").first()
             if own is None:
                 own = Customer(customer_no="D63-OWN", name="D63自有客户",
                                std_name="D63自有客户", owner_id=u.id, dept_id=dept.id,
                                pool_status="private", stage="线索", address="D63自有地址")
                 db.session.add(own)
+            # 超管账号：验证「公共池完整档案对任何角色都不开放」在编辑表单上同样成立
+            # （超管在 _scope_allowed 里直通，只有 §5.1 闸门能挡）
+            super_role = Role.query.filter_by(name="超级管理员").first()
+            if super_role is None:
+                super_role = Role(name="超级管理员")
+                db.session.add(super_role)
+                db.session.flush()
+            sup = User.query.filter_by(username="d63_super").first()
+            if sup is None:
+                sup = User(username="d63_super", real_name="D63超管", dept_id=dept.id,
+                           role_id=super_role.id, password_hash="x", status="启用",
+                           must_change_password=False)
+                db.session.add(sup)
             db.session.commit()
+            cls.super_id = sup.id
             cls.pub_id, cls.own_id = pub.id, own.id
             cls.user_id, cls.dept_id = u.id, dept.id
 
-    def _client(self):
+    def _client(self, uid=None):
         c = self.app.test_client()
         with c.session_transaction() as s:
-            s["_user_id"] = str(self.user_id)
+            s["_user_id"] = str(uid or self.user_id)
             s["_fresh"] = True
         return c
 
@@ -142,13 +161,16 @@ class PoolMaskingTest(unittest.TestCase):
 
         原缺口：can_edit_customer 只判归属，持 customer.edit.all 授权的
         员工或原归属部门的经理都能渲染完整表单（释放不清 dept_id → D66）。
+        现在编辑路由与详情共用 §5.1 闸门：CRM 模式下 302 回公共池列表
+        （与详情一致），非 CRM 模式 403 —— 两种都算「拒绝」。
         """
         c = self._client()
         r = c.get(f"/customers/{self.pub_id}/edit", follow_redirects=False)
-        self.assertEqual(r.status_code, 403)
-        body = r.get_data(as_text=True)
+        self.assertIn(r.status_code, (302, 403))
+        body = c.get(f"/customers/{self.pub_id}/edit",
+                     follow_redirects=True).get_data(as_text=True)
         for needle in ("D63详细地址", "D63内部备注", "D63SECRET"):
-            self.assertNotIn(needle, body)
+            self.assertNotIn(needle, body, f"响应体不得含 {needle}")
 
     def test_edit_form_denied_even_with_edit_all_grant(self):
         """持 customer.edit.all 授权也不能编辑公共池客户（否则绕过 §5.1）。"""
@@ -163,14 +185,41 @@ class PoolMaskingTest(unittest.TestCase):
             self.assertFalse(can_edit_customer(pub, ctx))
 
     def test_edit_form_denied_for_manager_of_original_dept(self):
-        """释放保留了原部门，原部门经理也不得编辑公共池客户（D66 的后果面）。"""
+        """即便公共池客户残留了 dept_id（历史数据/导入异常），原部门经理也不得编辑。
+
+        D66 之后释放会清 `dept_id`，所以这里**手工造**出残留态，验证
+        `can_edit_customer` 的「公共池一律不可编辑」短路是**不依赖数据自洽**的
+        纵深防御；用例结束必须复原，否则会在库里留下 public+dept 的假数据，
+        让「非私有客户无归属部门」这条不变量在测试库层面失真。
+        """
         with self.app.app_context():
             pub = db.session.get(Customer, self.pub_id)
-            pub.dept_id = self.dept_id           # 模拟"释放后保留 dept_id"
+            self.assertIsNone(pub.dept_id, "前置：D66 之后公共池客户本就没有部门")
+            pub.dept_id = self.dept_id           # 模拟历史残留
             db.session.commit()
-            ctx = PermissionContext.build(user_id=self.user_id,
-                                          dept_id=self.dept_id, role=MANAGER)
-            self.assertFalse(can_edit_customer(pub, ctx))
+            try:
+                ctx = PermissionContext.build(user_id=self.user_id,
+                                              dept_id=self.dept_id, role=MANAGER)
+                self.assertFalse(can_edit_customer(pub, ctx))
+            finally:
+                pub.dept_id = None
+                db.session.commit()
+
+    def test_edit_form_of_public_customer_denied_for_super_admin(self):
+        """超管也不能经编辑表单拿到公共池客户完整档案。
+
+        D63/D66 之间的一道残余路径：`_scope_allowed` 对超管直通（D42 未收口），
+        而编辑表单会渲染税号/地址/备注 —— 只有 §5.1 的 `can_view_full_archive`
+        闸门能挡住。口径必须与详情页一致（"任何角色都不开放"）。
+        """
+        c = self._client(self.super_id)
+        r = c.get(f"/customers/{self.pub_id}/edit", follow_redirects=False)
+        self.assertIn(r.status_code, (302, 403),
+                      "超管打开公共池客户编辑表单必须被拒")
+        body = c.get(f"/customers/{self.pub_id}/edit",
+                     follow_redirects=True).get_data(as_text=True)
+        for needle in ("D63详细地址", "D63内部备注", "D63SECRET"):
+            self.assertNotIn(needle, body, f"响应体不得含 {needle}")
 
     def test_transfer_page_of_public_customer_is_denied(self):
         """移交页会渲染归属/部门/协办，属完整档案，读路径必须挡。"""

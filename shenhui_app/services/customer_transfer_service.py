@@ -282,6 +282,10 @@ def lock(customer, actor=None, reason=""):
     if customer is None:
         return _fail("客户不存在")
     _set_status(customer, pool_rules.LOCKED)
+    # D66：锁定只能来自公共池（状态机里 private → locked 非法），锁定态同样「无归属」。
+    # 正常路径上公共池客户的 dept_id 已为空，这里清的是 0007 之前的历史残留，
+    # 否则「锁定客户带部门」会与 release/unlock 的同口径自相矛盾。
+    customer.dept_id = None
     _log(customer, ACTION_LOCK, customer.owner, None, actor, reason_code)
     write_log("锁定公共客户", "客户", customer.customer_no,
               reason_code or pool_rules.POOL_STATUS_LABELS[pool_rules.LOCKED],
@@ -424,8 +428,10 @@ def approve_claim(claim_row, approved, actor=None, opinion=""):
         customer.dept_id = claimant.dept_id
         customer.claim_status = pool_rules.CLAIM_STATUS_NONE
         customer.release_reason = None
+        # R3-3 / AGENTS §2.6：归属变更必须留痕——认领通过把客户从「无归属」变成
+        # 「认领人持有」，to_dept_id 一并写进流水，便于按部门回溯归属（D66 补强）。
         _log(customer, ACTION_CLAIM, None, claimant, actor, "", "manual",
-             "认领审批通过")
+             "认领审批通过", None, customer.dept_id)
         msg = "认领通过，客户已转为私有"
     else:
         customer.claim_status = pool_rules.CLAIM_STATUS_NONE

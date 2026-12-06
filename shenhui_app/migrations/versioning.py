@@ -6,8 +6,19 @@
 库的来源                真实结构                    正确动作
 ======================  ==========================  ==========================
 真实 pre-V1.3 发布版    = 0001（无 std_name 列）    stamp 0001 → upgrade head
-旧 init_db（create_all） = head（已含 V1.3 全部列）  stamp head，不做任何 DDL
+旧 init_db（create_all） = head（已含 V1.3 全部列）  stamp 到 STAMP_ANCHOR → upgrade head
 ======================  ==========================  ==========================
+
+**为什么 create_all 库也要 upgrade 一次**（D66 补强）：``stamp head`` 只写版本号，
+不执行任何 revision 的 ``upgrade()``。从 0007 起迁移链里出现**纯数据修订**
+（0007 清公共池残留的 ``dept_id``），这类修订在 create_all 库上必须照样执行，
+否则「结构已到 head」的库会永久跳过数据清理。因此这类库先 stamp 到
+:data:`STAMP_ANCHOR_REVISION`（最后一个只做 DDL 的 revision），再 ``upgrade head``：
+0006→head 之间只有纯数据修订，重跑它们对结构无害。
+守卫测试 ``tests/test_customer_release_dept_migration.py`` 会扫描
+``STAMP_ANCHOR_REVISION`` 之后的 revision 里是否出现 DDL —— 一旦有人在链尾加
+DDL revision，该测试立刻变红，提醒把锚点前移（不能直接对 create_all 库跑 DDL，
+否则 ``DuplicateColumn``）。
 
 因此本模块先探测 ``customers.std_name`` 是否存在，再决定走哪条分支；
 探测不出唯一结论时抛 :class:`SchemaStateError`，由调用方拒绝启动，
@@ -31,6 +42,13 @@ CUSTOMER_POOL_REVISION = "0004_customer_pool_semantics"
 CUSTOMER_NAME_KEY_REVISION = "0005_customer_name_key"
 CUSTOMER_FOLLOWUP_REVISION = "0006_customer_followup_v13"
 HEAD_REVISION = "0007_customer_release_dept"
+
+# create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
+# 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
+# （D66 的 0007 就是纯数据修订）。所以锚点之后到 head 的 revision 必须是纯数据
+# 修订，才能安全地「stamp 锚点 + upgrade head」。链尾一旦出现 DDL revision，
+# 守卫测试会红，届时需把锚点前移到该 revision 之前（见模块 docstring）。
+STAMP_ANCHOR_REVISION = CUSTOMER_FOLLOWUP_REVISION
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
 # "真实结构"并没有到 head，不能把版本号直接标成 head。
@@ -206,7 +224,9 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                 _require_full_metadata(probe)
                 return (
                     "stamp_head",
-                    "customers 已含 std_name/V1.3 结构，直接 stamp 到 head，不做 DDL",
+                    "customers 已含 V1.3 结构：stamp 到 "
+                    f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
+                    "修订（无 DDL）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
                 return (
@@ -289,7 +309,11 @@ def _run_action(config, action: str) -> None:
     from alembic import command
 
     if action == "stamp_head":
-        command.stamp(config, HEAD_REVISION)
+        # 见模块 docstring：stamp 只写版本号、不跑 upgrade()，而 anchoring 之后
+        # 的 revision（当前是 0007）是纯数据修订，必须真正执行。因此先 stamp 到
+        # 锚点，再 upgrade head —— 只跑纯数据修订，不重复 DDL。
+        command.stamp(config, STAMP_ANCHOR_REVISION)
+        command.upgrade(config, "head")
     elif action == "stamp_baseline_then_upgrade":
         command.stamp(config, BASELINE_REVISION)
         command.upgrade(config, "head")

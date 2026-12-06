@@ -515,6 +515,16 @@ def render_detail(customer, **extra):
 def edit_customer(cid):
     from models import Customer
     customer = customer_visible_or_404(cid)
+    # V1.3 §5.1：公共池客户在认领形成归属前不提供完整档案。编辑表单会渲染
+    # 税号/地址/备注等完整字段，因此与详情/移交/阶段/导出同一道闸门。
+    # 此前只有本路由漏了这道闸：非超管靠 can_edit_customer 的「公共池一律
+    # 不可编辑」被挡，但超管在 _scope_allowed 里直通（D42 未收口），于是
+    # 仍能打开/提交公共池客户的完整表单（D63 的残余路径，D66 补强时收口）。
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        flash(PUBLIC_DETAIL_DENIED_MESSAGE, "error")
+        if crm_mode():
+            return redirect(url_for("crm.public_pool"))
+        abort(403)
     # D41 核心修复：范围级编辑授权（协办人 / 跨部门经理一律 403），
     # 必须在读取表单与任何落库之前判定。
     require_edit_scope(customer)

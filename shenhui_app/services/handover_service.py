@@ -53,7 +53,14 @@ def apply(from_user, to_user, scopes, actor):
         moved["contracts"] = len(rows)
 
     if "customers" in scopes:
-        rows = Customer.query.filter_by(owner_id=from_user.id).all()
+        # D66 不变量：只有私有客户才有归属部门。这里必须显式过滤池状态与软删，
+        # 否则历史上「public + owner」的脏行会被顺手改成新部门，把残留又造回来。
+        # 逐条流水（R3-3/AGENTS §2.6）仍属 W6 的离职批量移交改造（D75），本处不加。
+        rows = Customer.query.filter(
+            Customer.owner_id == from_user.id,
+            Customer.pool_status == "private",
+            Customer.is_deleted.is_(False),
+        ).all()
         for row in rows:
             row.owner_id = to_user.id
             row.owner_name = name
