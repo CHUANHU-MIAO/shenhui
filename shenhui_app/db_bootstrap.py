@@ -78,7 +78,13 @@ def ensure_database_exists(uri=None):
     engine = create_engine(
         _maintenance_url(url),
         isolation_level="AUTOCOMMIT",
-        connect_args={"connect_timeout": CONNECT_TIMEOUT},
+        connect_args={
+            "connect_timeout": CONNECT_TIMEOUT,
+            # gssencmode=disable：libpq 默认先做 GSS 加密协商，个别 Windows 环境
+            # 会在这一步卡到超时（表现为 connection timeout expired）。本系统用
+            # trust/scram，不需要 GSS（D93 现场排查项）。
+            "gssencmode": os.environ.get("SHENHUI_DB_GSSENCMODE", "disable"),
+        },
     )
     try:
         try:

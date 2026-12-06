@@ -95,6 +95,22 @@ if errorlevel 1 (
 ) else (
   echo [3/5] 数据库已在运行
 )
+
+rem pg_ctl -w 只保证进程起来了，不保证端口真能连（曾出现"服务器已启动"但端口不通）。
+rem 这里再等最多 20 秒，用 pg_isready 确认 TCP 真的可连接。
+set /a PG_TRIES=0
+:pg_wait
+"%PG_BIN%\pg_isready.exe" -h 127.0.0.1 -p %PG_PORT% -q -t 1 >nul 2>nul
+if not errorlevel 1 goto :pg_ready
+set /a PG_TRIES+=1
+if %PG_TRIES% geq 12 (
+  echo [3/5] [警告] 端口 %PG_PORT% 仍不可连接，数据库日志尾部：
+  powershell -NoProfile -Command "if (Test-Path '%PG_HOME%\pg.log') { Get-Content -Tail 15 '%PG_HOME%\pg.log' } else { Write-Host '没有找到 %PG_HOME%\pg.log' }"
+  goto :pg_ready
+)
+ping -n 2 127.0.0.1 >nul
+goto :pg_wait
+
 :pg_ready
 
 rem ---- 4. 数据库结构与初始化（库不存在时由 check_db / init-db 自动建库，D93）----
@@ -102,7 +118,9 @@ echo [4/5] 检查数据库结构...
 "%PYEXE%" scripts\check_db.py
 if errorlevel 2 (
   echo.
-  echo [错误] 数据库不可用，请按上面的提示处理后重试。
+  echo [错误] 数据库不可用。正在收集诊断信息（把下面整段发回即可定位）...
+  echo.
+  "%PYEXE%" scripts\doctor.py
   goto :fail
 )
 if errorlevel 1 (

@@ -355,8 +355,13 @@ Config.SQLALCHEMY_ENGINE_OPTIONS = {
     "pool_recycle": 1800,
     # 连接超时：主机不可达/防火墙丢包时不要让启动脚本无限卡住（D93）。
     # 默认 5 秒，可用 SHENHUI_DB_CONNECT_TIMEOUT 覆盖。
+    # gssencmode=disable：libpq 默认先尝试 GSS 加密协商，某些 Windows 环境
+    # （无域、SSPI 异常或安全软件拦截）会在这一步一直等到超时，表现成
+    # 「connection timeout expired」；本系统都用 trust/scram 密码认证，
+    # 不需要 GSS 加密。需要时可用 SHENHUI_DB_GSSENCMODE=prefer 恢复。
     "connect_args": {
-        "connect_timeout": int(os.environ.get("SHENHUI_DB_CONNECT_TIMEOUT", "5") or 5)
+        "connect_timeout": int(os.environ.get("SHENHUI_DB_CONNECT_TIMEOUT", "5") or 5),
+        "gssencmode": os.environ.get("SHENHUI_DB_GSSENCMODE", "disable"),
     },
 }
 
