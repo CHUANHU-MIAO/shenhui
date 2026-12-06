@@ -199,9 +199,21 @@ def main():
           "<没有针对 postgres 的规则>")
     print("--- 第三方安全软件 / 代理与 TUN 进程（都可能拦回环）：")
     print(run(ps + ["Get-Process | Where-Object { $_.ProcessName -match "
-                    "'360|hr|huorong|qqpcmgr|kxetray|avp|mcafee|symantec|norton|eset|kav|"
-                    "clash|verge|v2ray|sing-box|singbox|proxifier|netch|tun2socks|nekoray|hiddify' } | "
+                    "'360|hr|hips|huorong|qqpcmgr|kxetray|avp|mcafee|symantec|norton|eset|kav|"
+                    "clash|verge|mihomo|v2ray|sing-box|singbox|proxifier|netch|tun2socks|nekoray|hiddify|"
+                    "atrust|sangfor|tianqing|qianxin|asiainfo' } | "
                     "Select-Object -ExpandProperty ProcessName -Unique"]) or "<未发现>")
+    print("--- 所有非 Windows 目录的常驻进程（最能暴露安全/管控软件，取前 40 个）：")
+    print(run(ps + ["Get-Process | Where-Object { $_.Path -and $_.Path -notlike 'C:\\Windows\\*' } | "
+                    "Sort-Object ProcessName -Unique | Select-Object -First 40 | "
+                    "ForEach-Object { '{0}  ←  {1}' -f $_.ProcessName, $_.Path }"]) or "<无>")
+    print("--- 代理/虚拟网卡相关的服务（Running 且名字可疑）：")
+    print(run(["sc", "query", "type=", "service", "state=", "all"]) and
+          "\n".join(line for line in run(["sc", "query", "type=", "service", "state=", "all"])
+                    .splitlines()
+                    if any(key in line.lower() for key in
+                           ("clash", "verge", "tun", "tap", "vpn", "proxy", "wintun")))
+          or "<无>")
     print("--- 路由表里的 TUN/虚拟网卡（有的话代理软件可能在劫持 TCP）：")
     routes = run(["route", "print", "-4"]) if os.name == "nt" else ""
     print(routes[:1200] or "<无>")
