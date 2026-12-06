@@ -756,18 +756,26 @@ class TestReleasedAndClosed(RelationBase):
         self.assertIsNotNone(self.fresh(d.id).owner_id, "标停业不改归属")
 
     def test_release_side_removal_recomputes_by_current_ownership(self):
-        """对方释放到公共池后，归属为空的客户不再满足「同一主负责人」；
-        同部门经理（部门未随释放清空）仍可解除（R7-4 按当前归属实时重算）。"""
+        """对方释放到公共池后归属为空 → 按 R7-4 只剩总经理可解除。
+
+        D66 起释放会清 ``dept_id``（公共池 = 无归属，V1.3 §5.1），因此「同部门
+        经理」这一档不再成立：对方已不属于任何部门，按当前归属实时重算即落入
+        「跨部门」情形，只有总经理能解除。这正是 R7-4/表 13-3「按当前归属重算、
+        不读缓存」的字面含义，也与 D66 修正掉的是同一种越权（原部门经理仍能
+        按残留 dept_id 管到公共池客户）。
+        """
         u = self.users()
         a = self.customer("S05", "W4C释放解除主", owner=u["a"])
         b = self.customer("S06", "W4C释放解除从", owner=u["a"])
         row = self.make(a, b, "释放后解除")
         flow.release(self.fresh(b.id), u["mgr1"], reason="CAPACITY", note="释放")
         db.session.expire_all()
-        with self.assertRaises(relations.RelationPermissionError):
-            relations.remove_relation(row, u["a"])
+        self.assertIsNone(self.fresh(b.id).dept_id, "D66：释放后归属部门必须为空")
+        for who in ("a", "mgr1"):
+            with self.assertRaises(relations.RelationPermissionError):
+                relations.remove_relation(row, u[who])
         self.assertEqual(self.relation_count(a.id), 1)
-        relations.remove_relation(row, u["mgr1"])
+        relations.remove_relation(row, u["gm"])
         self.assertEqual(self.relation_count(a.id), 0)
 
 

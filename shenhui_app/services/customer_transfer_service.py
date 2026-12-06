@@ -215,9 +215,11 @@ def transfer(customer, to_user, actor=None, reason="", note="", source="manual",
     old_dept_id = customer.dept_id
     customer.owner_id = to_user.id
     customer.owner_name = to_user.real_name
-    # 跨部门移交时同步部门，保证新持有人的数据范围能覆盖
-    if to_user.dept_id:
-        customer.dept_id = to_user.dept_id
+    # 跨部门移交时同步部门，保证新持有人的数据范围能覆盖。R3-3（V1.3:511/662）
+    # 要求「主负责人与归属部门同事务更新」，因此**无条件**取接收人部门：
+    # 接收人没有部门时归属部门随之为空（最小可见：只有本人/总经理能看到），
+    # 不能沿用原部门——那会让原部门经理继续管辖别人的客户（D66 同类）。
+    customer.dept_id = to_user.dept_id
     # 私有客户不再挂释放原因（§5.6 三字段共同表达池内状态）
     customer.release_reason = None
     cleared = _clear_coowners(customer, actor) if clear_coowners else 0
@@ -250,6 +252,10 @@ def release(customer, actor=None, reason="", note="", source="manual"):
     old_dept_id = customer.dept_id
     customer.owner_id = None
     customer.owner_name = None
+    # D66：释放即回到「无归属」——归属部门一起清，否则会出现「无主负责人却有归属部门」，
+    # 且原部门经理仍能按 dept_id 匹配到该客户（与 §5.1「公共池仅开放名称与地区」相悖）。
+    # 原部门已在下面写进 customer_transfers.from_dept_id，审计不丢。
+    customer.dept_id = None
     customer.claim_status = pool_rules.CLAIM_STATUS_NONE
     customer.release_reason = reason_code
     cleared = _clear_coowners(customer, actor)
@@ -294,6 +300,10 @@ def unlock(customer, actor=None, reason=""):
     if customer.pool_status != pool_rules.LOCKED:
         return _fail("该客户未被总经理锁定")
     _set_status(customer, pool_rules.PUBLIC)
+    # D66：解锁回到公共池 = 仍无归属，归属部门一起清。锁定客户在状态机里只能来自
+    # 公共池（private → locked 非法），正常路径上 dept_id 本就为空；这里清的是
+    # 0007 之前的历史残留，避免「解锁后又出现 public + 有部门」。
+    customer.dept_id = None
     _log(customer, ACTION_UNLOCK, None, None, actor, reason_code)
     write_log("解锁公共客户", "客户", customer.customer_no,
               reason_code or "解除锁定", operator=user_name(_actor_id(actor)))
@@ -408,7 +418,10 @@ def approve_claim(claim_row, approved, actor=None, opinion=""):
         _set_status(customer, pool_rules.PRIVATE)
         customer.owner_id = claimant.id
         customer.owner_name = claimant.real_name
-        customer.dept_id = claimant.dept_id or customer.dept_id
+        # 归属部门取**认领人**所在部门。此前写成 `claimant.dept_id or customer.dept_id`，
+        # 在「释放保留 dept_id」的旧口径下，认领人没有部门时会静默继承原部门，
+        # 造成「主负责人是他、归属部门却是原部门」的不一致（D66 的连带缺陷）。
+        customer.dept_id = claimant.dept_id
         customer.claim_status = pool_rules.CLAIM_STATUS_NONE
         customer.release_reason = None
         _log(customer, ACTION_CLAIM, None, claimant, actor, "", "manual",
@@ -465,6 +478,8 @@ def batch_release(from_user, actor=None, reason="", note="", customer_ids=None):
         old_dept_id = customer.dept_id
         customer.owner_id = None
         customer.owner_name = None
+        # D66：与单条 release 同口径——释放即无归属，部门一并清（原值写入归属流水）
+        customer.dept_id = None
         customer.claim_status = pool_rules.CLAIM_STATUS_NONE
         customer.release_reason = reason_code
         customer.pool_status = pool_rules.PUBLIC
@@ -505,8 +520,8 @@ def batch_transfer(from_user, to_user, actor=None, reason="离职批量移交",
         old_dept_id = customer.dept_id
         customer.owner_id = to_user.id
         customer.owner_name = to_user.real_name
-        if to_user.dept_id:
-            customer.dept_id = to_user.dept_id
+        # R3-3 同口径（与单条 transfer 一致）：归属部门无条件取接收人部门
+        customer.dept_id = to_user.dept_id
         customer.release_reason = None
         _log(customer, ACTION_TRANSFER, from_user_obj, to_user, actor, reason,
              "manual", note or "离职批量移交", old_dept_id, customer.dept_id)

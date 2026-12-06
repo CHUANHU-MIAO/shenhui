@@ -170,8 +170,10 @@ def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
     # 不得编辑其主数据 —— 否则「仅开放名称与地区」会被编辑表单绕开（表单会渲染
     # 税号/地址/备注）。这一条同时挡住两条实测可达的路径：
     #   * 持 customer.edit.all 授权的员工（下方第 2 个分支）
-    #   * 原归属部门的部门经理（下方第 3 个分支按 dept_id 匹配；而释放并不清
-    #     dept_id，见 D66）
+    #   * 原归属部门的部门经理（下方第 3 个分支按 dept_id 匹配）
+    # D66 已让释放真正清空 dept_id（含 0007 数据修订），因此经理分支本就不会再
+    # 命中公共池客户；这里的显式短路仍然保留 —— 它是唯一不依赖数据自洽的防线
+    # （导入 / 历史残留 / 未来新增的释放路径都可能绕过服务层），属纵深防御。
     # 口径与 can_view_full_archive 的 PUBLIC_ARCHIVE_ALLOWED_ROLES 保持一致；
     # 若日后放开该白名单，这里也要一起放开。
     if is_public_pool_customer(customer):

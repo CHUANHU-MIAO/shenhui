@@ -1,0 +1,304 @@
+"""0007 迁移专项测试：非私有客户不得带归属部门（D66 的存量数据修订）。
+
+本文件只做两件事：
+
+1. **迁移契约**（不连库也能跑）：revision 链、alembic_version 列长度约束、
+   NO_OWNER_POOL_STATUSES 与 domain.customer_pool 同值、清理/计数/校验三处谓词
+   逐字同源。
+2. **真实升级**：把库退到 0006，按旧口径造出「public/locked 带 dept_id」的残留行，
+   再走 versioning.prepare_database() 升到 head，断言数据被收敛、私有行不受影响、
+   downgrade 是显式空操作（不恢复数据）、fail-closed 校验真的会拦。
+
+为什么单独一个库：本文件会执行 alembic downgrade，与别的测试共享库会互相影响
+（D25 的隔离原则）。库名 runtime_d66_migration。
+"""
+import importlib.util
+import os
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_d66_migration")
+os.environ["SHENHUI_CRM_ENABLED"] = "1"
+sys.path.insert(0, str(ROOT / "shenhui_app"))
+
+from alembic import command  # noqa: E402
+from alembic.script import ScriptDirectory  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.exc import DBAPIError  # noqa: E402
+
+from app import create_app, init_db  # noqa: E402
+from domain import customer_pool as pool_rules  # noqa: E402
+from extensions import db  # noqa: E402
+from migrations import versioning  # noqa: E402
+from models import Customer, CustomerTransfer, Dept, Role, User  # noqa: E402
+
+NO = "D66M-"
+PREVIOUS_REVISION = "0006_customer_followup_v13"
+REVISION_FILE = (versioning.MIGRATIONS_DIR / "versions"
+                 / "0007_customer_release_dept.py")
+
+
+def _load_revision_module():
+    """按文件路径加载 revision 模块（versions/ 不是 package，不走 import）。"""
+    spec = importlib.util.spec_from_file_location("rev0007", REVISION_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _migration_script():
+    return ScriptDirectory.from_config(versioning._alembic_config())
+
+
+# ---------------------------------------------------------------- 契约（不连库）
+
+class TestMigrationContract(unittest.TestCase):
+    """迁移常量与 revision 链的守卫：改口径漏改一处就红。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rev = _load_revision_module()
+        cls.script = _migration_script()
+
+    def test_01_no_owner_statuses_match_domain(self):
+        self.assertEqual(
+            set(self.rev.NO_OWNER_POOL_STATUSES),
+            {pool_rules.PUBLIC, pool_rules.LOCKED},
+            "0007 的「无归属」池状态集合必须与 domain.customer_pool 同值")
+        self.assertNotIn(pool_rules.PRIVATE, self.rev.NO_OWNER_POOL_STATUSES,
+                         "私有客户有归属部门，绝不能进清理范围")
+        for status in self.rev.NO_OWNER_POOL_STATUSES:
+            self.assertIn(status, pool_rules.POOL_STATUSES)
+
+    def test_02_predicate_is_shared_verbatim(self):
+        predicate = "pool_status IN ('public', 'locked') AND dept_id IS NOT NULL"
+        self.assertIn(predicate, self.rev.CLEAR_STALE_DEPT_SQL)
+        self.assertIn(predicate, self.rev.COUNT_STALE_DEPT_SQL)
+        self.assertIn(predicate, self.rev.POST_VALIDATE_SQL,
+                      "校验谓词必须与清理谓词逐字同源，否则校验形同虚设")
+
+    def test_03_revision_chain_points_at_previous(self):
+        self.assertEqual(self.rev.revision, versioning.HEAD_REVISION,
+                         "versioning.HEAD_REVISION 必须等于 0007 的 revision id")
+        self.assertEqual(self.rev.down_revision, PREVIOUS_REVISION)
+        heads = self.script.get_heads()
+        self.assertEqual(len(heads), 1, f"迁移链出现多 head：{heads}")
+        self.assertEqual(heads[0], self.rev.revision)
+
+    def test_04_revision_ids_fit_alembic_version_column(self):
+        """alembic_version.version_num 是 VARCHAR(32)，超长会在 stamp 时炸。"""
+        too_long = [rev.revision for rev in self.script.walk_revisions()
+                    if len(rev.revision) > 32]
+        self.assertFalse(too_long, f"revision id 超过 32 字符：{too_long}")
+
+    def test_05_migration_adds_no_unique_index(self):
+        """纯数据修订：不应出现建索引/唯一约束语句。"""
+        source = REVISION_FILE.read_text(encoding="utf-8")
+        for forbidden in ("unique=True", "create_index", "create_unique_constraint"):
+            self.assertNotIn(forbidden, source,
+                             f"0007 应是纯数据修订，不应出现 {forbidden}")
+
+
+# ---------------------------------------------------------------- 真实升级
+
+class TestMigration0007Data(unittest.TestCase):
+    """在真实 PostgreSQL 上退到 0006 → 造残留数据 → 升到 head。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app()
+        cls.app.config["WTF_CSRF_ENABLED"] = False
+        cls.app.config["TESTING"] = True
+        cls._ctx = cls.app.app_context()
+        cls._ctx.push()
+        try:
+            init_db()
+            cls._seed()
+        except Exception:
+            db.session.remove()
+            cls._ctx.pop()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        db.session.remove()
+        cls._ctx.pop()
+
+    @classmethod
+    def _seed(cls):
+        cls._clean()
+        role = Role.query.filter_by(name=NO + "员工").first()
+        if not role:
+            role = Role(name=NO + "员工")
+            db.session.add(role)
+            db.session.commit()
+        cls.dept = Dept.query.filter_by(name=NO + "销售部").first()
+        if not cls.dept:
+            cls.dept = Dept(name=NO + "销售部", sort=73)
+            db.session.add(cls.dept)
+            db.session.commit()
+        cls.user = User.query.filter_by(username="d66m_staff").first()
+        if not cls.user:
+            cls.user = User(username="d66m_staff", real_name=NO + "员工",
+                            password_hash="x", must_change_password=False)
+            db.session.add(cls.user)
+        cls.user.role_id = role.id
+        cls.user.dept_id = cls.dept.id
+        cls.user.status = "启用"
+        db.session.commit()
+        # 只保留纯 ID：用例里会 db.session.remove()，ORM 对象届时会脱管，
+        # 访问 self.dept.id 会抛 DetachedInstanceError（D11 的同类坑）。
+        cls.role_id = role.id
+        cls.dept_id = cls.dept.id
+        cls.user_id = cls.user.id
+
+    @classmethod
+    def _clean(cls):
+        ids = [c.id for c in Customer.query.filter(
+            Customer.customer_no.like(NO + "%")).all()]
+        if ids:
+            CustomerTransfer.query.filter(
+                CustomerTransfer.customer_id.in_(ids)).delete(synchronize_session=False)
+            Customer.query.filter(Customer.id.in_(ids)).delete(synchronize_session=False)
+        db.session.commit()
+
+    def setUp(self):
+        db.session.rollback()
+        self._clean()
+        self.at_head()
+
+    # ------------------------------------------------------------ 助手
+    def current_revision(self):
+        with db.engine.connect() as connection:
+            return versioning._read_revision(connection)
+
+    def downgrade_to_previous(self):
+        command.downgrade(versioning._alembic_config(), PREVIOUS_REVISION)
+        db.session.remove()
+        self.assertEqual(self.current_revision(), PREVIOUS_REVISION,
+                         "前置：库必须停在 0006 才能造出旧口径残留行")
+
+    def at_head(self):
+        report = versioning.prepare_database()
+        self.assertEqual(self.current_revision(), versioning.HEAD_REVISION)
+        return report
+
+    def make(self, no, name, *, pool_status, dept=None, owner=None, deleted=False):
+        row = Customer.query.filter_by(customer_no=NO + no).first()
+        if not row:
+            row = Customer(customer_no=NO + no, name=name, std_name=name)
+            db.session.add(row)
+        row.name = name
+        row.std_name = name
+        row.pool_status = pool_status
+        row.dept_id = dept.id if dept is not None else None
+        row.owner_id = owner.id if owner is not None else None
+        row.owner_name = owner.real_name if owner is not None else None
+        row.is_deleted = deleted
+        db.session.commit()
+        return db.session.get(Customer, row.id)
+
+    def fresh(self, cid):
+        db.session.expire_all()
+        return db.session.get(Customer, cid)
+
+    # ------------------------------------------------------------ 用例
+    def test_10_upgrade_clears_only_non_private_dept(self):
+        staff = db.session.get(User, self.user_id)
+        dept = db.session.get(Dept, self.dept_id)
+        # 先记成纯 ID：下面 db.session.remove() 之后 ORM 对象会脱管且属性已过期，
+        # 再访问 dept.id 就会抛 DetachedInstanceError。
+        dept_pk, staff_pk = self.dept_id, self.user_id
+        public_row = self.make("A001", NO + "公共池带部门",
+                               pool_status=pool_rules.PUBLIC, dept=dept)
+        locked_row = self.make("A002", NO + "锁定带部门",
+                               pool_status=pool_rules.LOCKED, dept=dept)
+        private_row = self.make("A003", NO + "私有带部门",
+                                pool_status=pool_rules.PRIVATE, dept=dept,
+                                owner=staff)
+        clean_public = self.make("A004", NO + "公共池无部门",
+                                 pool_status=pool_rules.PUBLIC)
+        deleted_public = self.make("A005", NO + "已删除公共池带部门",
+                                   pool_status=pool_rules.PUBLIC, dept=dept,
+                                   deleted=True)
+        public_pk = public_row.id
+        locked_pk = locked_row.id
+        private_pk = private_row.id
+        clean_pk = clean_public.id
+        deleted_pk = deleted_public.id
+        db.session.remove()
+
+        self.downgrade_to_previous()
+        report = self.at_head()
+
+        self.assertEqual(report.action, "upgrade")
+        self.assertIn("0007", report.message,
+                      "versioning 必须把 0006 → head 的分支说清楚")
+        self.assertIsNone(self.fresh(public_pk).dept_id,
+                          "public 残留部门必须清空")
+        self.assertIsNone(self.fresh(locked_pk).dept_id,
+                          "locked 是公共池子状态，同样不得带部门")
+        self.assertIsNone(self.fresh(deleted_pk).dept_id,
+                          "已逻辑删除的 public 行同样清理（原值在归属流水里）")
+        self.assertEqual(self.fresh(private_pk).dept_id, dept_pk,
+                         "私有客户的归属部门绝不能动")
+        self.assertIsNone(self.fresh(clean_pk).dept_id)
+        self.assertEqual(self.fresh(private_pk).owner_id, staff_pk,
+                         "清理不得改写主负责人")
+
+    def test_11_downgrade_is_noop_and_keeps_cleared_data(self):
+        dept = db.session.get(Dept, self.dept_id)
+        row = self.make("B001", NO + "降级验证客户",
+                        pool_status=pool_rules.PUBLIC, dept=dept)
+        row_pk = row.id
+        db.session.remove()
+        self.downgrade_to_previous()
+        self.at_head()
+        self.assertIsNone(self.fresh(row_pk).dept_id)
+
+        # downgrade 是显式空操作：结构不变、数据不回填（回填等于复活缺陷）
+        self.downgrade_to_previous()
+        self.assertIsNone(self.fresh(row_pk).dept_id,
+                          "downgrade 不得把部门写回去")
+        self.at_head()
+
+    def test_12_post_validate_fails_closed_on_violation(self):
+        dept = db.session.get(Dept, self.dept_id)
+        row = self.make("C001", NO + "校验拦截客户",
+                        pool_status=pool_rules.PUBLIC, dept=dept)
+        row_pk, dept_pk = row.id, self.dept_id
+        db.session.remove()
+
+        rev = _load_revision_module()
+        with self.assertRaises(DBAPIError) as ctx:
+            with db.engine.begin() as connection:
+                connection.execute(text(rev.POST_VALIDATE_SQL))
+        self.assertIn("23514", str(ctx.exception),
+                      "校验失败必须是 check_violation，且整事务回滚")
+        self.assertEqual(self.fresh(row_pk).dept_id, dept_pk,
+                         "fail-closed：宁可失败，不静默放过")
+
+    def test_13_upgrade_is_idempotent(self):
+        dept = db.session.get(Dept, self.dept_id)
+        row = self.make("D001", NO + "幂等验证客户",
+                        pool_status=pool_rules.PUBLIC, dept=dept)
+        row_pk = row.id
+        db.session.remove()
+
+        self.downgrade_to_previous()
+        self.at_head()
+        self.assertIsNone(self.fresh(row_pk).dept_id,
+                          "第一次升级必须清掉残留部门")
+        # 再跑一次（已在 head）：幂等，无副作用
+        report = self.at_head()
+        self.assertIn("已在 head", report.message)
+        self.assertIsNone(self.fresh(row_pk).dept_id)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

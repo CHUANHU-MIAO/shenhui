@@ -105,14 +105,20 @@ class UiSkeletonTest(unittest.TestCase):
                         name=name, type=ctype, status="合作中",
                         region="河北省 邯郸市", dept_id=dept.id,
                         owner_id=main.id, owner_name=main.real_name))
-            if not Contract.query.filter_by(contract_no="HT-UI-0001").first():
-                db.session.add(Contract(
-                    contract_no="HT-UI-0001", name="界面测试合同", type="销售合同",
-                    amount=Decimal("10000.00"), status="active",
-                    dept_id=dept.id, owner_id=main.id, owner_name=main.real_name,
-                    end_date=today - timedelta(days=40),      # 落进 1-30 天桶
-                    sign_date=today - timedelta(days=60),
-                ))
+            # 合同行是幂等 upsert，但**相对日期必须每次运行重算**：
+            # 若只在首次创建时算一次，第二天账龄就 +1，`test_06` 断言「40 天」
+            # 会隔日必红（D81，2026-12-06 实际踩到：库里是 12-05 建的 41 天行）。
+            contract = Contract.query.filter_by(contract_no="HT-UI-0001").first()
+            if contract is None:
+                contract = Contract(contract_no="HT-UI-0001", name="界面测试合同",
+                                    type="销售合同", amount=Decimal("10000.00"),
+                                    status="active")
+                db.session.add(contract)
+            contract.dept_id = dept.id
+            contract.owner_id = main.id
+            contract.owner_name = main.real_name
+            contract.end_date = today - timedelta(days=40)   # 账龄 40 天 → 31-60 天桶
+            contract.sign_date = today - timedelta(days=60)
             db.session.commit()
             cls.main_id = main.id
             cls.blind_id = blind.id
