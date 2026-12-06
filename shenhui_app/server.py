@@ -49,7 +49,7 @@ def db_label():
 def print_banner(port, engine):
     line = "=" * 62
     print("\n" + line)
-    print("  金方砖综合业务管理平台  已启动")
+    print("  申辉精化综合业务管理平台  已启动")
     print("-" * 62)
     print(f"  本机访问：    http://127.0.0.1:{port}")
     for ip in lan_addresses():

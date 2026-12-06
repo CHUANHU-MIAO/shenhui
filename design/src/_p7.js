@@ -50,7 +50,7 @@ function route() {
   $('#pg').innerHTML = p.render();
   const pb = $('#pback');
   if (pb) pb.style.display = p.bare ? 'inline-flex' : 'none';
-  document.title = (p.title || '') + ' · 金方砖综合业务管理平台';
+  document.title = (p.title || '') + ' · 申辉精化综合业务管理平台';
   window.scrollTo(0, 0);
   closeDrawer();
   const dm = qs.match(/drawer=([\w-]+)/);

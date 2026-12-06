@@ -92,7 +92,7 @@ def build_mail_body(group, today=None):
     today = today or date.today()
     lines = [f"{i['window']} | {i['title']} | {i['detail']}" for i in group]
     return (
-        f"{get_setting('unit_name', '金方砖')} 到期提醒\n\n"
+        f"{get_setting('unit_name', '申辉精化')} 到期提醒\n\n"
         f"以下 {len(group)} 项进入提醒窗口，请及时处理：\n\n"
         + "\n".join(lines)
         + "\n\n本邮件由综合业务管理平台自动发送。"

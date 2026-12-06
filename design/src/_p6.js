@@ -195,7 +195,7 @@ def('settings', {
       card('基本设置',
         '<div class="form" style="gap:14px"><div class="grid2">' +
         field('单位名称', '<input class="ipt" value="河北鑫奥工程咨询有限公司">') +
-        field('系统名称', '<input class="ipt" value="金方砖综合业务管理平台">') +
+        field('系统名称', '<input class="ipt" value="申辉精化综合业务管理平台">') +
         field('附件大小上限（MB）', '<input class="ipt" value="50">') +
         field('默认数据范围', '<select class="ipt"><option>本部门 + 本人</option><option>全公司</option></select>') +
         '</div></div>') +
@@ -225,7 +225,7 @@ def('login', {
   render() {
     return '<div class="lwrap"><div class="lbrand"><div class="lbin">' +
       '<div class="flex aic gap8" style="margin-bottom:40px"><span class="mk" style="width:34px;height:34px;border-radius:9px;background:rgba(255,255,255,.14);display:grid;place-items:center;font-weight:700">金</span>' +
-      '<div><b style="font-size:15px">金方砖</b><div class="tiny" style="color:rgba(255,255,255,.5)">综合业务管理平台</div></div></div>' +
+      '<div><b style="font-size:15px">申辉精化</b><div class="tiny" style="color:rgba(255,255,255,.5)">综合业务管理平台</div></div></div>' +
       '<h1 style="color:#fff;font-size:26px;line-height:1.45;font-weight:600;letter-spacing:-.01em">合同、客户、时效<br>一处登记，处处一致</h1>' +
       '<p style="color:rgba(255,255,255,.6);font-size:13.5px;margin-top:14px;line-height:1.8">主数据同源 · 到期自动提醒 · 金额精确到分<br>数据留存本地，内网专机部署</p>' +
       '<div style="margin-top:44px;display:flex;gap:24px">' +

@@ -283,7 +283,7 @@ def render_schema_sql(dialect_name="postgresql"):
     dialect = _dialect_for(dialect_name)
 
     lines = [
-        f"-- 金方砖综合业务管理平台 · {dialect.name} 建表脚本（由 models.py 渲染）",
+        f"-- 申辉精化综合业务管理平台 · {dialect.name} 建表脚本（由 models.py 渲染）",
         "-- 生成命令：flask --app shenhui_app/app.py dump-schema [--output 路径]",
         "-- 表结构以 Alembic 迁移为准；本文件仅用于人工比对。",
         "",
@@ -394,7 +394,7 @@ def init_db():
     seed_department_permissions()
 
     defaults = {
-        "unit_name": "金方砖",
+        "unit_name": "申辉精化",
         "system_name": "综合业务管理平台",
         "remind_w1": "10",
         "remind_w2": "3",

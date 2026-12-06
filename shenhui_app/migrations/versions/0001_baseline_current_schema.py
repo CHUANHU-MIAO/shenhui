@@ -19,7 +19,7 @@ depends_on: Union[str, Sequence[str], None] = None
 BASELINE_TABLES = ['account_subjects', 'custom_fields', 'depts', 'dict_items', 'external_id_map', 'invoices', 'materials', 'op_logs', 'reminder_logs', 'roles', 'settings', 'sync_checkpoint', 'sync_log', 'custom_field_values', 'employees', 'permissions', 'users', 'ai_conversations', 'attachments', 'customers', 'expiry_items', 'ledger_entries', 'sample_mails', 'suppliers', 'ai_actions', 'contracts', 'customer_claims', 'customer_contacts', 'customer_followups', 'customer_transfers', 'file_shares', 'party_links', 'contract_status_logs', 'invoice_contracts', 'payments']
 BASELINE_VIEWS = ['v_contract_finance', 'v_customer_summary']
 
-BASELINE_SQL = r"""-- 金方砖综合业务管理平台 · postgresql 建表脚本（由 models.py 自动生成）
+BASELINE_SQL = r"""-- 申辉精化综合业务管理平台 · postgresql 建表脚本（由 models.py 自动生成）
 -- 初始化时执行：python app.py init-db（会自动建表并写入本文件）
 
 -- table: account_subjects

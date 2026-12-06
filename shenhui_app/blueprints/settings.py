@@ -270,7 +270,7 @@ def _sync_schtasks(remind_at, backup_at):
     if platform.system() != "Windows":
         return "（非 Windows 环境，计划任务未同步）"
     notes = []
-    for task, value in (("金方砖平台-每日提醒", remind_at), ("金方砖平台-每日备份", backup_at)):
+    for task, value in (("申辉精化平台-每日提醒", remind_at), ("申辉精化平台-每日备份", backup_at)):
         if not value:
             continue
         if not _valid_hhmm(value):
@@ -365,7 +365,7 @@ def test_mail():
     if not recipient:
         flash("请填写测试收件人", "error")
         return redirect(url_for("settings.settings_page"))
-    ok, message = send_mail("测试邮件", "这是一封来自金方砖综合业务管理平台的测试邮件。", recipient)
+    ok, message = send_mail("测试邮件", "这是一封来自申辉精化综合业务管理平台的测试邮件。", recipient)
     write_log("测试邮件", "系统设置", recipient, message, result="成功" if ok else "失败")
     db.session.commit()
     flash(message, "success" if ok else "error")

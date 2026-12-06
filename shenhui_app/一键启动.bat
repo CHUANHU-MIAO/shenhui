@@ -3,12 +3,12 @@ chcp 936 >nul
 rem Python 3.15 默认 UTF-8 模式，控制台是 GBK：强制 Python 输出用 GBK，避免中文乱码
 set "PYTHONIOENCODING=gbk"
 setlocal EnableExtensions
-title 申辉综合业务管理平台
+title 申辉精化综合业务管理平台
 
 cd /d "%~dp0"
 
 echo ==============================================================
-echo   申辉综合业务管理平台 · 一键启动
+echo   申辉精化综合业务管理平台 · 一键启动
 echo ==============================================================
 echo.
 

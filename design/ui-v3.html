@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>金方砖综合业务管理平台 · 界面方案 V3</title>
+<title>申辉精化综合业务管理平台 · 界面方案 V3</title>
 <style>
 /* =====================================================================
-   金方砖综合业务管理平台 · 界面系统 V3
+   申辉精化综合业务管理平台 · 界面系统 V3
    基调：中性深灰蓝 + 单一强调色（靛蓝）。状态色仅作小面积语义标记。
    原则：结构靠留白与 1px 细线分层，不靠阴影与色块；数字等宽对齐。
    ===================================================================== */
@@ -811,7 +811,7 @@ input[type="checkbox"],input[type="radio"],input[type="range"]{accent-color:var(
   <aside class="sb">
     <div class="brand">
       <span class="mk">金</span>
-      <span class="tx"><b>金方砖</b><em>综合业务管理平台</em></span>
+      <span class="tx"><b>申辉精化</b><em>综合业务管理平台</em></span>
     </div>
     <nav class="nv" id="nv"></nav>
     <div class="sfoot">
@@ -998,7 +998,7 @@ const D = {
     { no: 'HT-2026-0031', name: '河北中联造价软件年度服务', party: '河北中联软件科技有限公司', type: '采购', amount: 18600, sign: '2026-06-10', end: '2027-06-09', st: '履行中', owner: '王振', dept: '综合部', days: 190 },
     { no: 'HT-2026-0029', name: '邯郸市丛台区老旧小区改造 可行性研究', party: '邯郸市丛台区住房和城乡建设局', type: '销售', amount: 208000, sign: '2026-05-19', end: '2026-11-18', st: '已到期', owner: '张宁', dept: '工程咨询部', days: -13 },
     { no: 'HT-2026-0025', name: '峰峰矿区矿山生态修复 项目建议书', party: '邯郸市峰峰矿区自然资源和规划局', type: '销售', amount: 76000, sign: '2026-04-22', end: '2026-10-21', st: '已完成', owner: '李静', dept: '工程咨询部', days: -41 },
-    { no: 'HT-2026-0018', name: '邯郸市金方砖网络科技 信息化咨询服务', party: '邯郸市金方砖网络科技有限责任公司', type: '销售', amount: 64000, sign: '2026-03-11', end: '2027-03-10', st: '履行中', owner: '马立亚', dept: '工程咨询部', days: 100 },
+    { no: 'HT-2026-0018', name: '邯郸市申辉精化网络科技 信息化咨询服务', party: '申辉精化', type: '销售', amount: 64000, sign: '2026-03-11', end: '2027-03-10', st: '履行中', owner: '马立亚', dept: '工程咨询部', days: 100 },
     { no: 'HT-2026-0012', name: '石家庄华信图文 图文印制框架协议', party: '石家庄华信图文制作有限公司', type: '采购', amount: 32000, sign: '2026-02-18', end: '2027-02-17', st: '履行中', owner: '王振', dept: '综合部', days: 78 },
     { no: 'HT-2026-0007', name: '邱县城乡供水一体化工程 可行性研究', party: '邱县水利局', type: '销售', amount: 142000, sign: '2026-01-09', end: '2026-07-08', st: '已完成', owner: '张宁', dept: '工程咨询部', days: -146 },
     { no: 'HT-2026-0042', name: '魏县城区排水防涝专项规划 编制', party: '魏县住房和城乡建设局', type: '销售', amount: 88000, sign: '—', end: '2027-06-30', st: '草稿', owner: '张宁', dept: '工程咨询部', days: 211 }
@@ -1011,7 +1011,7 @@ const D = {
     { no: 'KH-2026-0025', name: '涉县经济开发区管理委员会', code: '11130426MB1D000033', ind: '政府机关', region: '河北省 邯郸市 涉县', lv: 'A', owner: '马立亚', cnt: 1 },
     { no: 'KH-2026-0022', name: '邯郸市永年区农业农村局', code: '11130429MB1E000021', ind: '政府机关', region: '河北省 邯郸市 永年区', lv: 'B', owner: '李静', cnt: 1 },
     { no: 'KH-2026-0019', name: '邯郸市丛台区住房和城乡建设局', code: '11130402MB1F000018', ind: '政府机关', region: '河北省 邯郸市 丛台区', lv: 'B', owner: '张宁', cnt: 1 },
-    { no: 'KH-2026-0014', name: '邯郸市金方砖网络科技有限责任公司', code: '91130403MA0AXXXX7Y', ind: '信息技术', region: '河北省 邯郸市 丛台区', lv: 'C', owner: '马立亚', cnt: 1 }
+    { no: 'KH-2026-0014', name: '申辉精化', code: '91130403MA0AXXXX7Y', ind: '信息技术', region: '河北省 邯郸市 丛台区', lv: 'C', owner: '马立亚', cnt: 1 }
   ],
   suppliers: [
     { no: 'GYS-2026-0008', name: '河北中联软件科技有限公司', code: '91130108MA0EXXXX3C', ind: '软件服务', region: '河北省 石家庄市 裕华区', lv: 'A', owner: '王振', cnt: 1 },
@@ -2100,7 +2100,7 @@ def('settings', {
       card('基本设置',
         '<div class="form" style="gap:14px"><div class="grid2">' +
         field('单位名称', '<input class="ipt" value="河北鑫奥工程咨询有限公司">') +
-        field('系统名称', '<input class="ipt" value="金方砖综合业务管理平台">') +
+        field('系统名称', '<input class="ipt" value="申辉精化综合业务管理平台">') +
         field('附件大小上限（MB）', '<input class="ipt" value="50">') +
         field('默认数据范围', '<select class="ipt"><option>本部门 + 本人</option><option>全公司</option></select>') +
         '</div></div>') +
@@ -2130,7 +2130,7 @@ def('login', {
   render() {
     return '<div class="lwrap"><div class="lbrand"><div class="lbin">' +
       '<div class="flex aic gap8" style="margin-bottom:40px"><span class="mk" style="width:34px;height:34px;border-radius:9px;background:rgba(255,255,255,.14);display:grid;place-items:center;font-weight:700">金</span>' +
-      '<div><b style="font-size:15px">金方砖</b><div class="tiny" style="color:rgba(255,255,255,.5)">综合业务管理平台</div></div></div>' +
+      '<div><b style="font-size:15px">申辉精化</b><div class="tiny" style="color:rgba(255,255,255,.5)">综合业务管理平台</div></div></div>' +
       '<h1 style="color:#fff;font-size:26px;line-height:1.45;font-weight:600;letter-spacing:-.01em">合同、客户、时效<br>一处登记，处处一致</h1>' +
       '<p style="color:rgba(255,255,255,.6);font-size:13.5px;margin-top:14px;line-height:1.8">主数据同源 · 到期自动提醒 · 金额精确到分<br>数据留存本地，内网专机部署</p>' +
       '<div style="margin-top:44px;display:flex;gap:24px">' +
@@ -2421,7 +2421,7 @@ function route() {
   $('#pg').innerHTML = p.render();
   const pb = $('#pback');
   if (pb) pb.style.display = p.bare ? 'inline-flex' : 'none';
-  document.title = (p.title || '') + ' · 金方砖综合业务管理平台';
+  document.title = (p.title || '') + ' · 申辉精化综合业务管理平台';
   window.scrollTo(0, 0);
   closeDrawer();
   const dm = qs.match(/drawer=([\w-]+)/);

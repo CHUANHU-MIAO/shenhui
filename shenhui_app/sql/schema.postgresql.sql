@@ -1,4 +1,4 @@
--- 金方砖综合业务管理平台 · postgresql 建表脚本（由 models.py 自动生成）
+-- 申辉精化综合业务管理平台 · postgresql 建表脚本（由 models.py 自动生成）
 -- 初始化时执行：python app.py init-db（会自动建表并写入本文件）
 
 -- table: account_subjects

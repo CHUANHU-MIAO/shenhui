@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {# 页面内直接 fetch 的 POST 从这里取 CSRF 令牌；异步换页不刷新 head，同一会话内令牌保持有效 #}
   <meta name="csrf-token" content="{{ csrf_token() }}">
-  <title>{% block title %}工作台{% endblock %} · 金方砖综合业务管理平台</title>
+  <title>{% block title %}工作台{% endblock %} · 申辉精化综合业务管理平台</title>
   <link rel="stylesheet" href="{{ asset_url('css/theme.css') }}">
   <script src="{{ asset_url('js/searchable-select.js') }}" defer></script>
   <script>
@@ -30,7 +30,7 @@
 <div class="layout">
   <input type="checkbox" id="navtoggle" class="navtoggle" aria-hidden="true" tabindex="-1">
   <aside class="sidebar">
-    <div class="brand">金方砖<span>综合业务管理平台</span></div>
+    <div class="brand">申辉精化<span>综合业务管理平台</span></div>
     <nav>
       <div class="group">业务模块</div>
       <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}">

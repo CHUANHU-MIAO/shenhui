@@ -52,8 +52,9 @@ class NameMatchTest(unittest.TestCase):
         self.assertFalse(masterdata.same_party_name("中建", "中建八局"))
 
     def test_containment_matches_when_long_enough(self):
+        # 简称至少 6 个字才做包含匹配（「河北申辉精化」是 6 字）
         self.assertTrue(masterdata.same_party_name(
-            "邯郸市金方砖网络科技有限责任公司", "邯郸市金方砖网络科技"))
+            "河北申辉精化有限公司", "河北申辉精化"))
 
     def test_split_multiple_parties(self):
         self.assertEqual(
