@@ -199,9 +199,15 @@ def _require_full_metadata(probe: SchemaProbe) -> None:
     missing_indexes = probe.missing_head_indexes
     if missing_indexes:
         raise SchemaStateError(
-            "customers 已有 std_name，但缺少 head（0003/0004）的唯一索引："
+            "customers 已有 std_name，但缺少 head 要求的唯一索引："
             + ", ".join(missing_indexes)
-            + "。结构并未真正到达 head，拒绝 stamp head。"
+            + "。这通常是**旧的 create_all 库**：索引后来才加进模型的 __table_args__，"
+            "而 create_all 只建缺失的表、不会给已存在的表补索引，于是结构永久落后。"
+            "这类库不能直接 stamp head（会跳过后续 revision 的 DDL 与数据修订），"
+            "正确做法：确认缺失索引由哪一版建立，stamp 到它的**前一版**再 upgrade head，"
+            "例如 `python -m alembic stamp 0003_customer_integrity` + "
+            "`python -m alembic upgrade head`（本地主库 shenhui 就是「结构停在 0003」这种）。"
+            "迁移前先 pg_dump 备份，详见 docs/PostgreSQL部署.md §五。"
         )
 
 

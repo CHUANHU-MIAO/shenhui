@@ -135,6 +135,86 @@ class TestMigrationContract(unittest.TestCase):
                 "链尾出现 DDL 时不能再用 stamp 锚点，必须前移 STAMP_ANCHOR_REVISION")
 
 
+class TestPlanMigrationDecision(unittest.TestCase):
+    """``plan_migration`` / ``_require_full_metadata`` 的纯决策测试（不连库）。
+
+    覆盖 2026-12-06 那次真实启动失败：主库是旧 create_all 库，结构停在 0003
+    （缺 0004 的 ux_customer_claims_pending），却先被判「结构正常」再被
+    启动自检拒绝。这里把「什么库走哪条分支」「缺索引时给什么提示」钉住。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import models  # noqa: F401  —— 加载 metadata 供 full-metadata 分支使用
+
+        cls.script = _migration_script()
+        cls.all_tables = set(db.metadata.tables)
+
+    def probe(self, *, revision, has_std_name=True, indexes=None, app_tables=None,
+              metadata_tables=None):
+        from migrations.versioning import SchemaProbe
+
+        return SchemaProbe(
+            revision=revision,
+            app_tables=app_tables if app_tables is not None else set(self.all_tables),
+            metadata_tables=(metadata_tables if metadata_tables is not None
+                             else set(self.all_tables)),
+            has_customers=True,
+            has_std_name=has_std_name,
+            indexes=set(indexes) if indexes is not None else set(),
+        )
+
+    def test_01_create_all_library_stamps_anchor_then_upgrades(self):
+        from migrations import versioning
+
+        probe = self.probe(revision=None, indexes=versioning.HEAD_INDEXES)
+        action, reason = versioning.plan_migration(probe, self.script)
+        self.assertEqual(action, "stamp_head")
+        self.assertIn(versioning.STAMP_ANCHOR_REVISION, reason)
+        self.assertIn("upgrade head", reason)
+
+    def test_02_missing_head_index_is_rejected_with_actionable_hint(self):
+        from migrations import versioning
+
+        # 真实场景：0004 建立的唯一索引不在库上（旧 create_all 库）
+        indexes = [name for name in versioning.HEAD_INDEXES
+                   if name != "ux_customer_claims_pending"]
+        probe = self.probe(revision=None, indexes=indexes)
+        with self.assertRaises(versioning.SchemaStateError) as ctx:
+            versioning.plan_migration(probe, self.script)
+        message = str(ctx.exception)
+        self.assertIn("ux_customer_claims_pending", message)
+        self.assertIn("alembic stamp", message,
+                      "提示必须给出可执行的修复命令，而不是只说“拒绝”")
+
+    def test_03_versioned_head_with_missing_index_is_rejected(self):
+        from migrations import versioning
+
+        indexes = [name for name in versioning.HEAD_INDEXES
+                   if name != "ux_customer_claims_pending"]
+        probe = self.probe(revision=versioning.HEAD_REVISION, indexes=indexes)
+        with self.assertRaises(versioning.SchemaStateError):
+            versioning.plan_migration(probe, self.script)
+
+    def test_04_previous_revision_upgrades_to_head(self):
+        from migrations import versioning
+
+        probe = self.probe(revision=versioning.CUSTOMER_FOLLOWUP_REVISION,
+                           indexes=versioning.HEAD_INDEXES)
+        action, reason = versioning.plan_migration(probe, self.script)
+        self.assertEqual(action, "upgrade")
+        self.assertIn("0007", reason)
+
+    def test_05_head_without_std_name_is_refused(self):
+        """没有 std_name 但有版本号 = 结构落后于版本，必须拒绝（不能反向 DDL）。"""
+        from migrations import versioning
+
+        probe = self.probe(revision=versioning.HEAD_REVISION, has_std_name=False,
+                           indexes=versioning.HEAD_INDEXES)
+        with self.assertRaises(versioning.SchemaStateError):
+            versioning.plan_migration(probe, self.script)
+
+
 # ---------------------------------------------------------------- 真实升级
 
 class TestMigration0007Data(unittest.TestCase):

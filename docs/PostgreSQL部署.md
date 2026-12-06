@@ -88,29 +88,59 @@ python app.py
 应用内的「设置 → 备份」统一使用 `pg_dump`（`system.dump`），附件依旧增量归档。
 恢复前会自动做一次快照。**服务器需安装 `postgresql-client`**，否则备份任务会提示找不到 `pg_dump`。
 
-## 五、Alembic 迁移流程（两种"旧库"必须分开处理）
+## 五、Alembic 迁移流程（三种"旧库"必须分开处理）
 
-> 代码实现：`shenhui_app/migrations/versioning.py`。启动自检、`init-db`、
-> 部署脚本共用同一份探测逻辑，下面的规则与代码逐分支对应。
+> 代码实现：`shenhui_app/migrations/versioning.py`。启动自检（`server.py`）、
+> `init-db`、部署脚本、以及启动前的 `scripts/check_db.py` **共用同一份**探测与
+> 判定口径（D89：早前 `check_db.py` 只数表，会先说"结构正常"再由启动自检拒绝，
+> 两处结论自相矛盾，已统一）。
 
-先备份，再执行：
+**先备份**，再执行：
 
 ```bash
-flask --app shenhui_app/app.py db-upgrade
+pg_dump -U postgres -Fc -f ~/shenhui-$(date +%Y%m%d-%H%M).dump shenhui
+python -m alembic current        # 看当前版本（无表 = 未版本化）
+python -m alembic upgrade head   # 走自动判定；幂等，可重复执行
 ```
 
-`db-upgrade` 先只读探测 `customers` 是否存在 `std_name` 列与
-`alembic_version`，再决定动作；幂等，可重复执行。
+`upgrade head` 前会只读探测 `customers` 是否有 `std_name` 列、业务表与
+`HEAD_INDEXES` 的唯一索引是否齐全、`alembic_version` 是否有值，再决定动作：
 
 | 探测到的库 | 判定依据 | 实际动作 |
 | --- | --- | --- |
-| 空库 | 无 `customers`、无任何业务表、无版本 | `upgrade head`（建 0001→0002→0003） |
-| 空库但 `alembic_version` 残留 | 无业务表，版本表仍在 | `stamp base` → `upgrade head` |
-| **旧 `init_db`（`create_all`）库** | `customers` **有** `std_name`，版本为空或 `0001` | 校验业务表与 0003 唯一索引齐全后 **`stamp 0003_customer_integrity`**（不执行任何 DDL，故不会再报 `DuplicateColumn`） |
-| **真实 pre-V1.3 发布版** | `customers` **无** `std_name`，版本为空或 `0001` | `stamp 0001_baseline_current_schema` → `upgrade head`（0002 加列/回填，0003 审计后建唯一索引） |
-| 已版本化的 0002 库 | 版本 = `0002_customer_core_v13` | `upgrade head` 执行 0003 |
-| 已版本化的 0003 库 | 版本 = `0003_customer_integrity` | 仅幂等校验（`upgrade head` 无操作） |
-| 无法判定 | `customers` 缺失但存在其它业务表；版本与结构互相矛盾；`alembic_version` 多行或版本号不在本仓库迁移链 | **抛错并拒绝启动/返回非零退出码**，不静默建表 |
+| 空库 | 无 `customers`、无业务表、无版本 | `upgrade head`（0001→head 全建，含视图） |
+| 空库但版本表残留 | 无业务表，版本表仍在 | `stamp base` → `upgrade head` |
+| **旧 `init_db`（`create_all`）库** | `customers` **有** `std_name`，版本为空或 `0001`，且业务表 + `HEAD_INDEXES` 齐全 | **`stamp 0006_customer_followup_v13` → `upgrade head`**：只重跑链尾的**纯数据修订**（0007），不重复 DDL |
+| **真实 pre-V1.3 发布版** | `customers` **无** `std_name`，版本为空或 `0001` | `stamp 0001_baseline_current_schema` → `upgrade head`（0002 加列/回填 … 0007） |
+| 已版本化的 0002/0003/0004/0005/0006 库 | 版本号匹配迁移链 | `upgrade head`（只跑后续 revision） |
+| 已在 head | 版本 = `0007_customer_release_dept` | 幂等校验（`upgrade head` 无操作） |
+| 无法判定 | `customers` 缺失但存在其它业务表；版本与结构互相矛盾；`alembic_version` 多行或版本号不在迁移链；**有 `std_name` 但缺 `HEAD_INDEXES` 里的唯一索引** | **抛错并拒绝启动/返回非零退出码**，不静默建表 |
+
+### 5.1 特例：`create_all` 库缺索引（"结构停在 0003"）
+
+`create_all` 只建**缺失的表**，不会给已存在的表补索引/列。如果模型后来才把某个
+索引写进 `__table_args__`，这种库会永久缺它，于是被判「结构并未真正到达 head」而
+拒绝启动（2026-12-06 本地主库 `shenhui` 就是这样：缺 0004 的
+`ux_customer_claims_pending`，同时缺 0006 的 4 个 `customer_followups` 列）。
+
+**不能**对这类库 `stamp head`（会跳过后续 DDL 与数据修订）。正确做法是
+stamp 到「缺失内容由哪一版建立」的**前一版**，再 upgrade：
+
+```bash
+# 例：缺 0004 建立的 ux_customer_claims_pending → 结构等同 0003
+python -m alembic stamp 0003_customer_integrity
+python -m alembic upgrade head     # 依次执行 0004/0005/0006/0007
+```
+
+判断"停在 0003"的依据（只读自查）：
+
+```sql
+select indexname from pg_indexes where schemaname='public'
+ and indexname in ('ux_customers_std_name_active','ux_customers_tax_no_active',
+                   'ux_customer_co_owners_active','ux_customer_relations_active_pair',
+                   'ux_customer_claims_pending');
+-- 前 4 个在、最后一个缺 ⇒ 停在 0003
+```
 
 迁移完成后 `init-db` 只做幂等播种，不建表：
 
