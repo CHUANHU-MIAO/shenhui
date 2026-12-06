@@ -22,5 +22,5 @@ echo "8000       Flask 业务进程，只监听 127.0.0.1"
 echo "5005       项目管理系统 PMS，不要动"
 echo "5001/3000  其它现有服务，不要动"
 echo
-echo "第一阶段：WEBSITE=0 DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh"
-echo "第二阶段：DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh jinfangzhuan.cn"
+echo "业务系统部署：DEMO_PORT=8081 sudo -E bash deploy/install_ubuntu.sh"
+echo "官网静态站：见独立仓库 guanwang-jfz 的 README"
