@@ -99,6 +99,12 @@ if errorlevel 1 (
   echo       数据库结构正常
 )
 
+rem ---- 4.5 交付范围（V1.3 §1.3 一期边界）----
+rem 只交付客户维护闭环；合同/时效/供应商/统一文件库/AI 助手关闭。
+rem 源码与数据都保留，客户加购后删掉对应 key 重启即可恢复。
+rem 与 deploy/start.sh、deploy/shenhui.service 保持一致。
+set "SHENHUI_OFF_MODULES=contract,expiry,supplier,file_library,assistant"
+
 rem ---- 5. 启动服务；延迟打开浏览器 ----
 set "PORT=%SHENHUI_PORT%"
 if "%PORT%"=="" set "PORT=8000"

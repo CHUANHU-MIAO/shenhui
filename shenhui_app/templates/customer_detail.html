@@ -285,7 +285,7 @@
           {% if atts %}
           <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
             {% for a in atts %}
-            <a class="badge" href="{{ url_for('contracts.attachment_download', aid=a.id) }}" title="{{ a.original_name }}">{{ a.original_name|truncate(18, True) }}</a>
+            <a class="badge" href="{{ url_for('attachments.download', aid=a.id) }}" title="{{ a.original_name }}">{{ a.original_name|truncate(18, True) }}</a>
             {% endfor %}
           </div>
           {% endif %}
@@ -365,6 +365,10 @@
       {% endif %}
     </div>
 
+    {# V1.3 §1.3：一期边界外的能力「不在客户档案上建立引用关系」。
+       合同模块交付时关闭（docs/交付范围-V1.3.md），这里整块不渲染，
+       既避免死链，也避免把范围外数据挂到客户档案上。 #}
+    {% if module_enabled('contract') %}
     <div class="card">
       <h2>关联合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
       {% for c in contracts %}
@@ -383,13 +387,14 @@
       </div>
       {% endfor %}
     </div>
+    {% endif %}
 
     <div class="card">
       <h2>客户资料附件 <span class="muted small">{{ attachments|length }} 份</span></h2>
       {% for a in attachments %}
       <div class="file">
         <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
-        <div class="fn"><b><a href="{{ url_for('contracts.attachment_download', aid=a.id) }}">{{ a.original_name }}</a></b><span>{{ (a.size/1024)|round(1) }} KB</span></div>
+        <div class="fn"><b><a href="{{ url_for('attachments.download', aid=a.id) }}">{{ a.original_name }}</a></b><span>{{ (a.size/1024)|round(1) }} KB</span></div>
       </div>
       {% else %}<div class="muted small">暂无附件</div>{% endfor %}
       {% if can_attach_scope %}

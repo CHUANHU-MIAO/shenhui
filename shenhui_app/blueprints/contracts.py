@@ -36,9 +36,8 @@ from utils.dateutil_cn import parse_cn_date
 from utils.export import export_contracts_xlsx
 from utils.scope import apply_scope, get_scoped_or_404
 from utils.attachments import (
-    save_attachment, save_attachment_from_path, save_form_files, download_attachment,
-    preview_attachment, soft_delete_attachment, attachments_for, clean_filename,
-    allowed_file, max_size_bytes, get_upload_dir, resolve_path,
+    save_attachment, save_attachment_from_path, save_form_files, attachments_for,
+    clean_filename, allowed_file, max_size_bytes, get_upload_dir, resolve_path,
 )
 
 bp = Blueprint("contracts", __name__)
@@ -202,24 +201,10 @@ def void_contract(cid):
 
 
 # ---------------------------------------------------------------- 附件（跨模块通用）
-
-BIZ_MODELS = {"contract": Contract, "expiry": ExpiryItem, "customer": Customer}
-
-
-def attachment_guard(att, action="view"):
-    # 跟进附件挂在跟进记录上，可见性跟客户走（跟进记录本身没有部门字段）
-    if att.biz_type == "followup":
-        from models import CustomerFollowup
-        if not current_user.has_permission("customer", action):
-            abort(403)
-        follow = db.session.get(CustomerFollowup, att.biz_id) or abort(404)
-        get_scoped_or_404(Customer, follow.customer_id)
-        return att
-    biz_model = BIZ_MODELS.get(att.biz_type)
-    if biz_model is None or not current_user.has_permission(att.biz_type, action):
-        abort(403)
-    get_scoped_or_404(biz_model, att.biz_id)
-    return att
+#
+# 下载 / 预览 / 作废三个**通用**端点在 blueprints/attachments.py（D90）：
+# 它们同时服务客户、跟进、合同、时效、文件库，不能跟着 contract 模块的交付
+# 开关一起 404。本文件只保留"合同自己的"上传入口（下面这个）。
 
 
 @bp.route("/contracts/<int:cid>/attachment", methods=["POST"])
@@ -242,36 +227,6 @@ def upload_attachment(cid):
         db.session.rollback()
         flash(str(e), "error")
     return redirect(url_for("contracts.contract_detail", cid=cid))
-
-
-@bp.route("/attachment/<int:aid>/delete", methods=["POST"])
-@login_required
-def delete_attachment(aid):
-    att = db.session.get(Attachment, aid) or abort(404)
-    attachment_guard(att, "edit")
-    soft_delete_attachment(att)
-    write_log("作废附件", att.biz_type, att.biz_id, att.original_name)
-    db.session.commit()
-    flash("附件已移入回收站", "success")
-    return redirect(request.form.get("back") or "/")
-
-
-@bp.route("/attachment/<int:aid>/download")
-@login_required
-def attachment_download(aid):
-    att = db.session.get(Attachment, aid) or abort(404)
-    attachment_guard(att, "view")
-    write_log("下载附件", att.biz_type, att.biz_id, att.original_name)
-    db.session.commit()
-    return download_attachment(att)
-
-
-@bp.route("/attachment/<int:aid>/preview")
-@login_required
-def attachment_preview(aid):
-    att = db.session.get(Attachment, aid) or abort(404)
-    attachment_guard(att, "view")
-    return preview_attachment(att)
 
 
 # ---------------------------------------------------------------- AI 识别合同
@@ -437,8 +392,8 @@ def ai_recognize_status(job_id):
             apply_url=url_for("contracts.ai_recognize_apply", job_id=job_id),
         )
         if job["aid"]:
-            payload["preview_url"] = url_for("contracts.attachment_preview", aid=job["aid"])
-            payload["download_url"] = url_for("contracts.attachment_download", aid=job["aid"])
+            payload["preview_url"] = url_for("attachments.preview", aid=job["aid"])
+            payload["download_url"] = url_for("attachments.download", aid=job["aid"])
         else:
             payload["preview_url"] = url_for("contracts.ai_recognize_preview", job_id=job_id)
             payload["download_url"] = url_for(

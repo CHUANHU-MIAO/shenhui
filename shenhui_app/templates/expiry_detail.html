@@ -96,14 +96,14 @@
         <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
         <div class="fn">
           {% if previewable(a.original_name) %}
-          <b><a href="{{ url_for('contracts.attachment_preview', aid=a.id) }}" target="_blank">{{ a.original_name }}</a></b>
+          <b><a href="{{ url_for('attachments.preview', aid=a.id) }}" target="_blank">{{ a.original_name }}</a></b>
           {% else %}<b>{{ a.original_name }}</b>{% endif %}
           <span>{{ (a.size/1024)|round(1) }} KB</span>
         </div>
         <div class="fa">
-          <a class="btn ghost sm" href="{{ url_for('contracts.attachment_download', aid=a.id) }}">下载</a>
+          <a class="btn ghost sm" href="{{ url_for('attachments.download', aid=a.id) }}">下载</a>
           {% if current_user.has_permission('expiry','edit') %}
-          <form method="post" action="{{ url_for('contracts.delete_attachment', aid=a.id) }}">
+          <form method="post" action="{{ url_for('attachments.delete', aid=a.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="back" value="{{ request.path }}">
             <button class="btn danger sm" type="submit">作废</button>

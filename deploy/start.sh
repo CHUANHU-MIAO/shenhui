@@ -10,8 +10,10 @@ cd "$ROOT/shenhui_app"
 export SHENHUI_PORT="${SHENHUI_PORT:-8000}"
 export SHENHUI_HOST="${SHENHUI_HOST:-127.0.0.1}"
 export SHENHUI_DATA_DIR="${SHENHUI_DATA_DIR:-$ROOT/runtime}"
-# 交付裁剪（与 deploy/shenhui.service 保持一致）：统一文件库（AI 助手已交付）
+# 交付裁剪（V1.3 §1.3 一期边界，与 deploy/shenhui.service、一键启动.bat 一致）：
+# 只交付客户维护闭环；合同/时效/供应商/统一文件库/AI 助手关闭。
+# 源码与数据保留，客户加购后删掉对应 key 重启即可恢复。
 # 可关的 key：contract expiry customer supplier dept employee file_library assistant
-export SHENHUI_OFF_MODULES="${SHENHUI_OFF_MODULES:-file_library}"
+export SHENHUI_OFF_MODULES="${SHENHUI_OFF_MODULES:-contract,expiry,supplier,file_library,assistant}"
 
 exec python3 app.py

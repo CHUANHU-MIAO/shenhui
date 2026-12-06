@@ -70,12 +70,14 @@ def create_app(config_class=Config):
     from blueprints.search import bp as search_bp
     from blueprints.custom_fields import bp as custom_fields_bp
     from blueprints.crm import bp as crm_bp
+    # 通用附件端点（下载/预览/作废）：不随任何业务模块的交付开关关闭，见 D90
+    from blueprints.attachments import bp as attachments_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
-        custom_fields_bp, crm_bp,
+        custom_fields_bp, crm_bp, attachments_bp,
     ):
         app.register_blueprint(bp)
 

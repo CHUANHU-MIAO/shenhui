@@ -33,6 +33,8 @@
 </div>
 
 <div class="stats">
+  {# 交付裁剪（V1.3 §1.3）：关掉的模块不显示统计卡，避免"看不到模块却看到它的数字" #}
+  {% if module_enabled('contract') %}
   <div class="stat">
     <div class="top">
       <span class="label">在档合同</span>
@@ -49,6 +51,8 @@
     <div class="num">{{ todos|selectattr('type','equalto','合同')|list|length }}<span class="unit">条</span></div>
     <div class="sub">其中已过期 <b class="up">{{ ns.c_over }}</b> 条</div>
   </div>
+  {% endif %}
+  {% if module_enabled('expiry') %}
   <div class="stat v-ok">
     <div class="top">
       <span class="label">时效文件有效</span>
@@ -57,6 +61,7 @@
     <div class="num">{{ total_expiry }}<span class="unit">份</span></div>
     <div class="sub">紧急 <b>{{ ns.d3 }}</b> · 预警 <b>{{ ns.d10 }}</b></div>
   </div>
+  {% endif %}
   <div class="stat v-gold">
     <div class="top">
       <span class="label">客户档案</span>

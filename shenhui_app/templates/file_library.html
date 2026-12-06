@@ -34,7 +34,7 @@
     {% for f in files %}
       <tr>
         <td>
-          <a href="{{ url_for('contracts.attachment_download', aid=f.id) }}" target="_blank">{{ f.original_name }}</a>
+          <a href="{{ url_for('attachments.download', aid=f.id) }}" target="_blank">{{ f.original_name }}</a>
         </td>
         <td>{{ biz_types.get(f.biz_type, f.biz_type) }}</td>
         <td class="num">{{ (f.size / 1024)|round(1) if f.size else 0 }} KB</td>
