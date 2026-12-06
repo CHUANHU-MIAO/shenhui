@@ -1,5 +1,7 @@
 @echo off
 chcp 936 >nul
+rem Python 3.15 默认 UTF-8 模式，控制台是 GBK：强制 Python 输出用 GBK，避免中文乱码
+set "PYTHONIOENCODING=gbk"
 setlocal EnableExtensions
 title 申辉综合业务管理平台
 
@@ -95,23 +97,22 @@ if errorlevel 1 (
 )
 :pg_ready
 
-rem ---- 4. 数据库结构检查；缺表时自动建表并写初始数据 ----
+rem ---- 4. 数据库结构与初始化（库不存在时由 check_db / init-db 自动建库，D93）----
 echo [4/5] 检查数据库结构...
-"%PYEXE%" scripts\check_db.py >nul 2>nul
+"%PYEXE%" scripts\check_db.py
 if errorlevel 2 (
-  echo [错误] 连不上数据库，详细信息：
-  "%PYEXE%" scripts\check_db.py
+  echo.
+  echo [错误] 数据库不可用，请按上面的提示处理后重试。
   goto :fail
 )
 if errorlevel 1 (
-  echo       首次运行，正在建表并写入初始数据...
+  echo       正在初始化数据库（首次运行或结构待升级）...
   "%PYEXE%" app.py init-db
   if errorlevel 1 (
-    echo [错误] 数据库初始化失败。
+    echo.
+    echo [错误] 数据库初始化失败，请按上面的提示处理。
     goto :fail
   )
-) else (
-  echo       数据库结构正常
 )
 
 rem ---- 4.5 交付范围（V1.3 §1.3 一期边界）----

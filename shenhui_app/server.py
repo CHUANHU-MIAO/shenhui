@@ -68,6 +68,18 @@ def main():
     sys.path.insert(0, os.path.dirname(__file__))
     from app import create_app
     from cli.db_init import ensure_schema, init_db
+    from db_bootstrap import DatabaseBootstrapError, describe_target, ensure_database_exists
+
+    # 首次在新机器上运行：目标库可能还不存在（D93）。先建库，再把失败原因说清楚。
+    try:
+        state = ensure_database_exists()
+    except DatabaseBootstrapError as exc:
+        print("[数据库不可用] 已拒绝启动：", file=sys.stderr)
+        print(f"  目标：{describe_target()}", file=sys.stderr)
+        print(f"  {exc}", file=sys.stderr)
+        sys.exit(1)
+    if state == "created":
+        print(f"数据库已创建：{describe_target()}", flush=True)
 
     application = create_app()
 

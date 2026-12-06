@@ -32,10 +32,23 @@ def main():
         from sqlalchemy import inspect
 
         from app import create_app
+        from db_bootstrap import (DatabaseBootstrapError, describe_target,
+                                  ensure_database_exists)
         from extensions import db
     except Exception as exc:  # noqa: BLE001
         print("依赖导入失败：%s" % exc)
         return 2
+
+    # 目标库不存在时先建库（D93：新机器克隆后第一次运行就卡在
+    # database "shenhui" does not exist，界面上只显示"连不上数据库"）
+    print("目标数据库：%s" % describe_target())
+    try:
+        state = ensure_database_exists()
+    except DatabaseBootstrapError as exc:
+        print("数据库不可用：%s" % exc)
+        return 2
+    if state == "created":
+        print("已创建数据库（首次运行）")
 
     try:
         application = create_app()

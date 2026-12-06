@@ -353,6 +353,11 @@ Config.SQLALCHEMY_ENGINE_OPTIONS = {
     "pool_size": 10,
     "max_overflow": 20,
     "pool_recycle": 1800,
+    # 连接超时：主机不可达/防火墙丢包时不要让启动脚本无限卡住（D93）。
+    # 默认 5 秒，可用 SHENHUI_DB_CONNECT_TIMEOUT 覆盖。
+    "connect_args": {
+        "connect_timeout": int(os.environ.get("SHENHUI_DB_CONNECT_TIMEOUT", "5") or 5)
+    },
 }
 
 

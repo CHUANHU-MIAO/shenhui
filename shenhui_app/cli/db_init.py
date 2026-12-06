@@ -326,7 +326,11 @@ def init_db():
     """迁移到 head + 幂等播种（部门/角色/账号/权限/字典/设置）。
 
     不再建表、不再写仓库文件；结构变更全部由 Alembic 负责。
+    首次在新机器上运行时，目标库可能还不存在（D93）：先做一次建库自举。
     """
+    from db_bootstrap import ensure_database_exists
+
+    ensure_database_exists()
     ensure_dirs()
     report = ensure_schema()
 
