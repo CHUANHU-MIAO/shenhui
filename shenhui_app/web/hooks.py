@@ -10,6 +10,11 @@ from flask_login import current_user
 BLUEPRINT_MODULE = {
     "contracts": "contract",
     "expiry": "expiry",
+    # 应收/发票/回款没有独立权限行，权限挂在 contract 上（receivables.py 用
+    # module_permission("contract", ...)）。这里也映射到 contract，让"关合同"
+    # 时应收同样返回 404 而不是 403 —— 与其它已关闭模块口径一致（2026-12-06
+    # 用户确认：应收也关，不单独拆模块 key）。
+    "receivables": "contract",
     # custom_fields 是客户档案的扩展字段管理，跟着客户模块一起开关
     "customers": "customer",
     "custom_fields": "customer",

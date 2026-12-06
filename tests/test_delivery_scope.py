@@ -176,12 +176,22 @@ class TestDisabledModulesTakeEffect(DeliveryScopeBase):
             resp = c.get(path, follow_redirects=False)
             self.assertEqual(resp.status_code, 404, f"{path} 应 404，实际 {resp.status_code}")
 
-    def test_03_receivables_follows_contract_permission(self):
-        """应收挂在 contract 权限上：合同关闭后应收不可用（已知的连带影响）。"""
+    def test_03_receivables_closed_with_contract(self):
+        """应收/发票/回款没有独立开关：权限挂在 contract 上，关闭后连直达 URL 也 404。
+
+        用户 2026-12-06 确认：应收随合同一起关，不单独拆 `receivable` 模块 key。
+        这里同时证明 404 是**因为模块关闭**（临时打开开关后同路径不再 404）。
+        """
         c = self.client(self.admin_id)
-        resp = c.get("/receivables", follow_redirects=False)
-        self.assertIn(resp.status_code, (403, 404),
-                      f"应收应随 contract 一起关闭，实际 {resp.status_code}")
+        self.assertEqual(c.get("/receivables", follow_redirects=False).status_code, 404)
+
+        saved = os.environ.pop("SHENHUI_OFF_MODULES", None)
+        try:
+            code = c.get("/receivables", follow_redirects=False).status_code
+            self.assertNotEqual(code, 404, "开关打开后应收不应再是 404")
+        finally:
+            if saved is not None:
+                os.environ["SHENHUI_OFF_MODULES"] = saved
 
     def test_04_nav_has_no_dead_entry(self):
         body = self.client(self.admin_id).get("/").get_data(as_text=True)
