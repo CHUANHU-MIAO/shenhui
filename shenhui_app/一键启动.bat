@@ -58,6 +58,9 @@ rem   5) C:\Program Files\PostgreSQL\17 与 \16
 set "PG_HOME="
 set "PG_BIN="
 set "PG_DATA="
+rem 探测主机：默认回环；回环被系统过滤时可用 SHENHUI_PG_HOST 指定局域网 IP
+set "PG_HOST=%SHENHUI_PG_HOST%"
+if "%PG_HOST%"=="" set "PG_HOST=127.0.0.1"
 set "PG_PORT=%SHENHUI_PG_PORT%"
 if "%PG_PORT%"=="" set "PG_PORT=5432"
 
@@ -77,9 +80,9 @@ if not defined PG_BIN (
 )
 echo [3/5] PostgreSQL: %PG_BIN%
 
-"%PG_BIN%\pg_isready.exe" -h 127.0.0.1 -p %PG_PORT% -q >nul 2>nul
+"%PG_BIN%\pg_isready.exe" -h %PG_HOST% -p %PG_PORT% -q >nul 2>nul
 if errorlevel 1 (
-  echo [3/5] 数据库未运行，正在启动...
+  echo [3/5] 数据库未运行，正在启动...（探测地址 %PG_HOST%:%PG_PORT%）
   if not exist "%PG_DATA%\PG_VERSION" (
     echo [错误] 数据库目录不存在：%PG_DATA%
     echo        如数据库装在别处，请设置环境变量 SHENHUI_PG_HOME 指向该目录。
@@ -100,11 +103,11 @@ rem pg_ctl -w 只保证进程起来了，不保证端口真能连（曾出现"服务器已启动"但端口不通
 rem 这里再等最多 20 秒，用 pg_isready 确认 TCP 真的可连接。
 set /a PG_TRIES=0
 :pg_wait
-"%PG_BIN%\pg_isready.exe" -h 127.0.0.1 -p %PG_PORT% -q -t 1 >nul 2>nul
+"%PG_BIN%\pg_isready.exe" -h %PG_HOST% -p %PG_PORT% -q -t 1 >nul 2>nul
 if not errorlevel 1 goto :pg_ready
 set /a PG_TRIES+=1
 if %PG_TRIES% geq 12 (
-  echo [3/5] [警告] 端口 %PG_PORT% 仍不可连接，数据库日志尾部：
+  echo [3/5] [警告] %PG_HOST%:%PG_PORT% 仍不可连接，数据库日志尾部：
   powershell -NoProfile -Command "if (Test-Path '%PG_HOME%\pg.log') { Get-Content -Tail 15 '%PG_HOME%\pg.log' } else { Write-Host '没有找到 %PG_HOME%\pg.log' }"
   goto :pg_ready
 )
