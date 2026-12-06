@@ -313,6 +313,24 @@ def _test_database_name():
     return DEFAULT_PG_DB
 
 
+def _pg_host():
+    return (os.environ.get("SHENHUI_PG_HOST") or "").strip() or DEFAULT_PG_HOST
+
+
+def _pg_port():
+    """端口：允许用 SHENHUI_PG_PORT 覆盖（与一键启动/部署脚本启动 PG 时用的端口保持一致）。
+
+    2026-12-06（D95）：此前 `SHENHUI_PG_PORT` 只影响启动脚本给 pg_ctl 的 `-p`，
+    应用连接串仍是写死的 5432，于是"改端口启动"必然连不上。
+    """
+    raw = (os.environ.get("SHENHUI_PG_PORT") or "").strip()
+    return int(raw) if raw.isdigit() else DEFAULT_PG_PORT
+
+
+def _pg_user():
+    return (os.environ.get("SHENHUI_PG_USER") or "").strip() or DEFAULT_PG_USER
+
+
 def database_uri():
     """当前使用的数据库连接串：显式配置优先，否则连本机 PG。"""
     raw = os.environ.get("SHENHUI_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
@@ -320,8 +338,8 @@ def database_uri():
     if normalized:
         return normalized
     db = _test_database_name()
-    return (f"postgresql+psycopg://{DEFAULT_PG_USER}@{DEFAULT_PG_HOST}:"
-            f"{DEFAULT_PG_PORT}/{db}")
+    return (f"postgresql+psycopg://{_pg_user()}@{_pg_host()}:"
+            f"{_pg_port()}/{db}")
 
 
 def is_postgres(uri=None):

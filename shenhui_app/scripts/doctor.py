@@ -64,9 +64,20 @@ def find_pg():
 
 
 def run(cmd):
+    """执行外部命令并解码输出。
+
+    不能用 text=True：Windows 中文系统上这些命令行工具按 GBK 输出，而 Python 3.15
+    默认 UTF-8 模式会解码失败（曾导致 netstat / pg_isready 段全是异常栈，D95）。
+    """
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-        return (done.stdout + done.stderr).strip()
+        done = subprocess.run(cmd, capture_output=True, timeout=20)
+        out = (done.stdout or b"") + (done.stderr or b"")
+        for enc in ("gbk", "utf-8"):
+            try:
+                return out.decode(enc).strip()
+            except UnicodeDecodeError:
+                continue
+        return out.decode("gbk", errors="replace").strip()
     except Exception as exc:  # noqa: BLE001
         return f"<执行失败 {cmd[0]}: {exc}>"
 
@@ -122,13 +133,20 @@ def main():
     else:
         print("<没有数据目录，跳过>")
 
-    title("4. pg_isready")
+    title("4. pg_isready / psql 直连（用 PostgreSQL 自带客户端，绕开 Python）")
     if bin_dir:
         ready = bin_dir / ("pg_isready.exe" if os.name == "nt" else "pg_isready")
         for host in ("127.0.0.1", "localhost"):
-            print(f"{host}:{port} → {run([str(ready), '-h', host, '-p', str(port)])}")
+            print(f"pg_isready {host}:{port} → "
+                  f"{run([str(ready), '-h', host, '-p', str(port)])}")
+        psql = bin_dir / ("psql.exe" if os.name == "nt" else "psql")
+        if psql.exists():
+            print(f"psql 127.0.0.1:{port} → " + run([
+                str(psql), "-U", url.username or "postgres", "-h", "127.0.0.1",
+                "-p", str(port), "-d", "postgres", "-tAc", "select 1",
+            ]))
     else:
-        print("<没有 pg_isready，跳过>")
+        print("<没有 pg_isready / psql，跳过>")
 
     title("5. 端口监听（netstat）")
     if os.name == "nt":
@@ -156,7 +174,7 @@ def main():
     except Exception as exc:  # noqa: BLE001
         print(f"连接失败（{type(exc).__name__}）：{exc}")
 
-    title("7. TCP 复测（socket 直连）")
+    title("7. TCP 复测（socket 直连，纯 TCP 握手）")
     for host in ("127.0.0.1", "::1"):
         sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
         sock.settimeout(3)
@@ -168,7 +186,27 @@ def main():
         finally:
             sock.close()
 
-    title("8. 数据库日志尾部")
+    title("8. 防火墙与安全软件（回环超时最常见的元凶）")
+    ps = ["powershell", "-NoProfile", "-Command"]
+    print("--- 防火墙配置：")
+    print(run(ps + ["Get-NetFirewallProfile | ForEach-Object { "
+                    "'{0}: Enabled={1} DefaultInbound={2}' -f $_.Name, "
+                    "$_.Enabled, $_.DefaultInboundAction }"]))
+    print("--- 涉及 postgres 的防火墙规则（Action=Block 就是它拦的）：")
+    print(run(ps + ["Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*postgres*' } | "
+                    "ForEach-Object { $r = $_ | Get-NetFirewallRule; "
+                    "'{0} | {1} | {2} | {3}' -f $r.DisplayName, $r.Direction, $r.Action, $_.Program }"]) or
+          "<没有针对 postgres 的规则>")
+    print("--- 第三方安全软件 / 代理与 TUN 进程（都可能拦回环）：")
+    print(run(ps + ["Get-Process | Where-Object { $_.ProcessName -match "
+                    "'360|hr|huorong|qqpcmgr|kxetray|avp|mcafee|symantec|norton|eset|kav|"
+                    "clash|verge|v2ray|sing-box|singbox|proxifier|netch|tun2socks|nekoray|hiddify' } | "
+                    "Select-Object -ExpandProperty ProcessName -Unique"]) or "<未发现>")
+    print("--- 路由表里的 TUN/虚拟网卡（有的话代理软件可能在劫持 TCP）：")
+    routes = run(["route", "print", "-4"]) if os.name == "nt" else ""
+    print(routes[:1200] or "<无>")
+
+    title("9. 数据库日志尾部")
     if home:
         for log in (home / "pg.log", home / "logs" / "server.log"):
             if log.exists():
