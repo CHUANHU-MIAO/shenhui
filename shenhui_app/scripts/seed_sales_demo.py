@@ -104,8 +104,11 @@ def _apply_depts():
     db.session.commit()
     # 销售条线白名单 = 这三个部门（空值表示"不限制"）。设上之后，
     # 生产部/技术部等非销售部门的账号看不到公共池（V1.3 §3.1.3）。
+    # 同时打开 CRM 模式（crm_enabled=1）：公共池/认领审批/进展看板/客户关系
+    # 智能体都只在 CRM 模式下存在，关着时这些入口是 404。
     from models import set_setting
     set_setting("crm_sales_depts", ",".join(str(depts[name].id) for name in DEPT_NAMES))
+    set_setting("crm_enabled", "1")
     db.session.commit()
     return depts
 
@@ -411,6 +414,7 @@ def main():
         print("  部门：销售一部 / 销售二部 / 销售三部")
         print("  销售条线白名单已设为这三个部门（系统设置 → crm_sales_depts）：")
         print("    其它部门（综合部/生产部/技术部/工程部）的账号看不到客户数据与公共池")
+        print("  CRM 模式已打开（crm_enabled=1）：公共池 / 认领审批 / 进展看板可用")
         print("  账号：gm01（总经理）、mgr1..3（部门经理）、s1a/s1b、s2a/s2b、s3a/s3b（员工）")
         print("  客户：12 家私有 + 公共池（含 1 条待审批认领、1 家锁定、1 条已通过认领）")
 
