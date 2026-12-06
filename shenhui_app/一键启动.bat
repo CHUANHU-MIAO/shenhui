@@ -48,17 +48,32 @@ if errorlevel 1 (
 
 rem ---- 3. 数据库服务（本机 PostgreSQL 免安装包，随项目附带）----
 rem 说明：PostgreSQL 没有注册成 Windows 服务，机器重启后需要先拉起进程再启动本系统。
-set "PG_HOME=%SHENHUI_PG_HOME%"
-if "%PG_HOME%"=="" set "PG_HOME=E:\opc\pgsql"
-set "PG_BIN=%PG_HOME%\pg17bin\pgsql\bin"
-set "PG_DATA=%PG_HOME%\data"
+rem 找库顺序（环境变量 → 仓库上级目录的 pg → 常见安装盘），每种都试三种目录结构：
+rem   pgsql\bin  /  pg17bin\pgsql\bin  /  bin
+rem   1) %SHENHUI_PG_HOME%   2) <本脚本目录>\..\pg 与 \..\..\pg
+rem   3) D:\opc\shenhui\pg   4) E:\opc\pgsql
+rem   5) C:\Program Files\PostgreSQL\17 与 \16
+set "PG_HOME="
+set "PG_BIN="
+set "PG_DATA="
 set "PG_PORT=%SHENHUI_PG_PORT%"
 if "%PG_PORT%"=="" set "PG_PORT=5432"
 
-if not exist "%PG_BIN%\pg_ctl.exe" (
-  echo [3/5] 未找到本机 PostgreSQL，按外部数据库处理（跳过）
+call :find_pg "%SHENHUI_PG_HOME%"
+if not defined PG_BIN call :find_pg "%~dp0..\pg"
+if not defined PG_BIN call :find_pg "%~dp0..\..\pg"
+if not defined PG_BIN call :find_pg "D:\opc\shenhui\pg"
+if not defined PG_BIN call :find_pg "E:\opc\pgsql"
+if not defined PG_BIN call :find_pg "C:\Program Files\PostgreSQL\17"
+if not defined PG_BIN call :find_pg "C:\Program Files\PostgreSQL\16"
+if defined SHENHUI_PG_DATA set "PG_DATA=%SHENHUI_PG_DATA%"
+
+if not defined PG_BIN (
+  echo [3/5] 未找到本机 PostgreSQL 目录，按外部数据库处理（127.0.0.1:%PG_PORT%）
+  echo        若随后报"连不上数据库"，请设置 SHENHUI_PG_HOME 指向安装目录后重试。
   goto :pg_ready
 )
+echo [3/5] PostgreSQL: %PG_BIN%
 
 "%PG_BIN%\pg_isready.exe" -h 127.0.0.1 -p %PG_PORT% -q >nul 2>nul
 if errorlevel 1 (
@@ -140,3 +155,15 @@ echo   启动失败，请按上方提示处理后重试。
 echo ==============================================================
 pause
 exit /b 1
+
+:find_pg
+rem %~1 = 候选 PostgreSQL 根目录；命中则设置 PG_HOME / PG_BIN / PG_DATA
+if "%~1"=="" exit /b 0
+for %%L in ("%~1\pgsql\bin" "%~1\pg17bin\pgsql\bin" "%~1\bin") do (
+  if not defined PG_BIN if exist "%%~L\pg_ctl.exe" (
+    set "PG_HOME=%~f1"
+    set "PG_BIN=%%~fL"
+    set "PG_DATA=%~f1\data"
+  )
+)
+exit /b 0
