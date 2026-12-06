@@ -57,38 +57,48 @@ from utils.customer_scope import (can_edit_customer, customer_query,  # noqa: E4
 PASSWORD = "123456"
 DEPT_NAMES = ["销售一部", "销售二部", "销售三部"]
 
-# (用户名, 姓名, 角色, 部门名, 是否部门经理)
+# (工号, 姓名, 角色, 部门名, 是否部门经理)
+# 与系统约定一致：**工号即登录名**（见 services/people_ops_service.issue_account
+# 与 login.html「请使用工号登录」）。employee_no 与 username 用同一个值。
 USERS = [
-    ("gm01", "张总", GENERAL_MANAGER, "综合部", False),
-    ("mgr1", "李一", DEPT_MANAGER, "销售一部", True),
-    ("mgr2", "王二", DEPT_MANAGER, "销售二部", True),
-    ("mgr3", "赵三", DEPT_MANAGER, "销售三部", True),
-    ("s1a", "陈一", STAFF, "销售一部", False),
-    ("s1b", "孙二", STAFF, "销售一部", False),
-    ("s2a", "周三", STAFF, "销售二部", False),
-    ("s2b", "吴四", STAFF, "销售二部", False),
-    ("s3a", "郑五", STAFF, "销售三部", False),
-    ("s3b", "冯六", STAFF, "销售三部", False),
+    ("10001", "张总", GENERAL_MANAGER, "综合部", False),
+    ("10011", "李一", DEPT_MANAGER, "销售一部", True),
+    ("10012", "王二", DEPT_MANAGER, "销售二部", True),
+    ("10013", "赵三", DEPT_MANAGER, "销售三部", True),
+    ("10021", "陈一", STAFF, "销售一部", False),
+    ("10022", "孙二", STAFF, "销售一部", False),
+    ("10031", "周三", STAFF, "销售二部", False),
+    ("10032", "吴四", STAFF, "销售二部", False),
+    ("10041", "郑五", STAFF, "销售三部", False),
+    ("10042", "冯六", STAFF, "销售三部", False),
 ]
+
+# 早期示例数据用的是 gm01/s1a 这类短号（与"工号登录"约定不符），
+# 这里做一次幂等改名：短号 → 工号，已归属的客户/进展都不动（它们存的是 user_id）。
+LEGACY_USERNAMES = {
+    "gm01": "10001", "mgr1": "10011", "mgr2": "10012", "mgr3": "10013",
+    "s1a": "10021", "s1b": "10022", "s2a": "10031", "s2b": "10032",
+    "s3a": "10041", "s3b": "10042",
+}
 
 # (编号, 名称, 负责人账号, 阶段, 备注)  —— 12 家私有客户，每部门 4 家
 CUSTOMERS = [
-    ("001", "邯郸市恒达建材有限公司", "s1a", rules.STAGE_INTENT, "老客户，年底有复购计划"),
-    ("002", "河北宏远机械制造有限公司", "s1b", rules.STAGE_DEFAULT, ""),
-    ("003", "石家庄聚力环保科技有限公司", "s1a", rules.STAGE_DEAL, "已签年度框架协议"),
-    ("004", "邢台市新和商贸有限公司", "s1b", rules.STAGE_LOST, "价格未谈拢"),
-    ("005", "唐山市润丰钢铁贸易有限公司", "s2a", rules.STAGE_INTENT, "等招标结果"),
-    ("006", "保定市华信电气有限公司", "s2b", rules.STAGE_DEFAULT, ""),
-    ("007", "秦皇岛港城物流有限公司", "s2a", rules.STAGE_DEAL, "一期已验收"),
-    ("008", "沧州市泰德管道装备有限公司", "s2b", rules.STAGE_CLOSED, "客户已停产"),
-    ("009", "廊坊市金桥工程咨询有限公司", "s3a", rules.STAGE_INTENT, "方案已提交"),
-    ("010", "衡水市远大市政工程有限公司", "s3b", rules.STAGE_DEFAULT, ""),
-    ("011", "定州市龙腾钢结构有限公司", "s3a", rules.STAGE_INVALID, "非目标行业"),
-    ("012", "辛集市盛达纺织有限公司", "s3b", rules.STAGE_DEFAULT, ""),
+    ("001", "邯郸市恒达建材有限公司", "10021", rules.STAGE_INTENT, "老客户，年底有复购计划"),
+    ("002", "河北宏远机械制造有限公司", "10022", rules.STAGE_DEFAULT, ""),
+    ("003", "石家庄聚力环保科技有限公司", "10021", rules.STAGE_DEAL, "已签年度框架协议"),
+    ("004", "邢台市新和商贸有限公司", "10022", rules.STAGE_LOST, "价格未谈拢"),
+    ("005", "唐山市润丰钢铁贸易有限公司", "10031", rules.STAGE_INTENT, "等招标结果"),
+    ("006", "保定市华信电气有限公司", "10032", rules.STAGE_DEFAULT, ""),
+    ("007", "秦皇岛港城物流有限公司", "10031", rules.STAGE_DEAL, "一期已验收"),
+    ("008", "沧州市泰德管道装备有限公司", "10032", rules.STAGE_CLOSED, "客户已停产"),
+    ("009", "廊坊市金桥工程咨询有限公司", "10041", rules.STAGE_INTENT, "方案已提交"),
+    ("010", "衡水市远大市政工程有限公司", "10042", rules.STAGE_DEFAULT, ""),
+    ("011", "定州市龙腾钢结构有限公司", "10041", rules.STAGE_INVALID, "非目标行业"),
+    ("012", "辛集市盛达纺织有限公司", "10042", rules.STAGE_DEFAULT, ""),
 ]
 
 # 跨部门协办：让「员工看得见外部门客户」这条口径可验证
-COOWNERS = [("003", "s2a"), ("006", "s1a")]
+COOWNERS = [("003", "10031"), ("006", "10021")]
 
 
 def _apply_depts():
@@ -128,6 +138,31 @@ def _apply_permissions(depts):
     db.session.commit()
 
 
+def _rename_legacy_accounts():
+    """把早期示例数据的短号（gm01/s1a…）改名为工号，幂等。
+
+    系统约定是**工号即登录名**（login.html「请使用工号登录」、
+    people_ops_service.issue_account「登录名=工号」）。早期种子用了短号，
+    这里一次性纠正：只改 username / employee_no，归属关系存的是 user_id，
+    客户、进展、认领、流水一条都不动。
+    """
+    renamed = []
+    for old, new in LEGACY_USERNAMES.items():
+        if User.query.filter_by(username=new).first() is not None:
+            continue                        # 已经是工号，跳过
+        row = User.query.filter_by(username=old).first()
+        if row is None:
+            continue
+        row.username = new
+        emp = Employee.query.filter_by(employee_no=f"EMP-{old.upper()}").first()
+        if emp is not None and Employee.query.filter_by(employee_no=new).first() is None:
+            emp.employee_no = new
+        renamed.append(f"{old}→{new}")
+    if renamed:
+        db.session.commit()
+        print("已把早期示例账号改为工号登录：" + "、".join(renamed))
+
+
 def _apply_users(depts):
     users = {}
     for username, real_name, role_name, dept_name, is_manager in USERS:
@@ -150,10 +185,10 @@ def _apply_users(depts):
         row.must_change_password = False
         db.session.flush()
         users[username] = row
-        # 员工档案（与账号同名同部门，便于员工档案页也看到示例数据）
-        emp = Employee.query.filter_by(employee_no=f"EMP-{username.upper()}").first()
+        # 员工档案：工号与登录名同一个值（发账号时就是这么约定的）
+        emp = Employee.query.filter_by(employee_no=username).first()
         if emp is None:
-            emp = Employee(employee_no=f"EMP-{username.upper()}", name=real_name)
+            emp = Employee(employee_no=username, name=real_name)
             db.session.add(emp)
         emp.name = real_name
         emp.dept_id = row.dept_id
@@ -222,11 +257,11 @@ def _apply_followups(rows, users):
     """
     today = date.today()
     plan = [
-        ("001", "s1a", 5, "电话沟通，客户确认下周二到厂里看样机", "电话"),
-        ("001", "s1a", 40, "上门拜访，采购部反馈预算要到明年一季度", "拜访"),
-        ("005", "s2a", 12, "微信沟通，项目仍在评标阶段，等通知", "微信"),
-        ("009", "s3a", 3, "邮件发送方案修订版，客户已确认收到", "邮件"),
-        ("012", "s3b", 75, "电话回访，对方表示暂无采购计划", "电话"),
+        ("001", "10021", 5, "电话沟通，客户确认下周二到厂里看样机", "电话"),
+        ("001", "10021", 40, "上门拜访，采购部反馈预算要到明年一季度", "拜访"),
+        ("005", "10031", 12, "微信沟通，项目仍在评标阶段，等通知", "微信"),
+        ("009", "10041", 3, "邮件发送方案修订版，客户已确认收到", "邮件"),
+        ("012", "10042", 75, "电话回访，对方表示暂无采购计划", "电话"),
     ]
     touched = set()
     for no, username, days_ago, content, way in plan:
@@ -254,7 +289,7 @@ def _apply_followups(rows, users):
 
 def _apply_pool_and_claims(rows, users):
     """公共池 / 锁定 / 认领审批的示例（复用服务层，产生真实流水）。"""
-    gm = users["gm01"]
+    gm = users["10001"]
 
     # 1) 释放一家到公共池（走服务层：写归属流水 + 清 dept_id，D66 口径）
     released = rows["012"]
@@ -267,7 +302,7 @@ def _apply_pool_and_claims(rows, users):
     existing = CustomerClaim.query.filter_by(
         customer_id=pending_customer.id, status="pending").first()
     if existing is None and pending_customer.claim_status != pool_rules.CLAIM_STATUS_PENDING:
-        flow.claim(pending_customer, users["s2b"], actor=users["s2b"])
+        flow.claim(pending_customer, users["10032"], actor=users["10032"])
 
     # 3) 一家被总经理锁定（从公共池里挑）
     locked_customer = _ensure_public_customer(
@@ -280,7 +315,7 @@ def _apply_pool_and_claims(rows, users):
         "KH-DEMO-016", "张家口市坝上草原食品有限公司")
     if claimed.pool_status == pool_rules.PUBLIC and claimed.owner_id is None \
             and claimed.claim_status != pool_rules.CLAIM_STATUS_PENDING:
-        claim_row = flow.claim(claimed, users["s3a"], actor=users["s3a"])
+        claim_row = flow.claim(claimed, users["10041"], actor=users["10041"])
         if getattr(claim_row, "id", None) is not None:
             flow.approve_claim(claim_row, True, actor=gm)
 
@@ -317,8 +352,8 @@ def _matrix(users, rows):
         Customer.is_deleted.is_(False)).count()
 
     result = []
-    for username in ("admin", "gm01", "mgr1", "mgr2", "mgr3",
-                     "s1a", "s2a", "s3a"):
+    for username in ("admin", "10001", "10011", "10012", "10013",
+                     "10021", "10031", "10041"):
         user = User.query.filter_by(username=username).first()
         if user is None:
             continue
@@ -373,19 +408,19 @@ def _check(m):
 
     expect(by["admin"]["count"] == by["admin"]["all_private"],
            "超管应看到全部私有客户")
-    expect(by["gm01"]["count"] == by["gm01"]["all_private"],
+    expect(by["10001"]["count"] == by["10001"]["all_private"],
            "总经理应看到全部私有客户（不受本部门限制）")
-    expect(by["gm01"]["can_see_dept3_detail"], "总经理应能打开其它部门客户详情")
-    expect(by["gm01"]["can_edit_dept3"], "总经理应能编辑其它部门客户")
+    expect(by["10001"]["can_see_dept3_detail"], "总经理应能打开其它部门客户详情")
+    expect(by["10001"]["can_edit_dept3"], "总经理应能编辑其它部门客户")
     expect(by["admin"]["can_edit_dept3"] is False,
            "超管不参与业务操作，不应能编辑客户")
-    expect(by["mgr1"]["count"] <= 4, "一部经理只应看到本部门（最多 4 家）客户")
-    expect(by["mgr1"]["can_edit_dept3"] is False, "一部经理不应能编辑三部客户")
-    expect("006" in by["s1a"]["visible"],
+    expect(by["10011"]["count"] <= 4, "一部经理只应看到本部门（最多 4 家）客户")
+    expect(by["10011"]["can_edit_dept3"] is False, "一部经理不应能编辑三部客户")
+    expect("006" in by["10021"]["visible"],
            "员工应通过协办看到其它部门的客户（DEMO-006）")
-    expect("005" not in by["s1a"]["visible"],
+    expect("005" not in by["10021"]["visible"],
            "员工不应看到未协办、未负责的其它部门客户（DEMO-005）")
-    expect(by["s3a"]["can_edit_dept3"], "员工应能编辑自己负责的客户")
+    expect(by["10041"]["can_edit_dept3"], "员工应能编辑自己负责的客户")
     for r in m:
         expect(r["public_visible"], f"{r['username']} 应能看到公共池（销售条线）")
 
@@ -404,6 +439,7 @@ def main():
         init_db()
         depts = _apply_depts()
         _apply_permissions(depts)
+        _rename_legacy_accounts()
         users = _apply_users(depts)
         rows = _apply_customers(users)
         _apply_coowners(rows, users)
@@ -415,7 +451,8 @@ def main():
         print("  销售条线白名单已设为这三个部门（系统设置 → crm_sales_depts）：")
         print("    其它部门（综合部/生产部/技术部/工程部）的账号看不到客户数据与公共池")
         print("  CRM 模式已打开（crm_enabled=1）：公共池 / 认领审批 / 进展看板可用")
-        print("  账号：gm01（总经理）、mgr1..3（部门经理）、s1a/s1b、s2a/s2b、s3a/s3b（员工）")
+        print("  工号即登录名：10001（总经理）、10011~10013（部门经理）、"
+              "10021/10022、10031/10032、10041/10042（员工）")
         print("  客户：12 家私有 + 公共池（含 1 条待审批认领、1 家锁定、1 条已通过认领）")
 
         matrix = _matrix(users, rows)
