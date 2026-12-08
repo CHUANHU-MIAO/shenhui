@@ -24,15 +24,14 @@ from models import (SEGMENT_VALUES, Customer, CustomerClaim, CustomerCoOwner,
 from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
 from services import customer_transfer_service as flow
-from services import customer_health_service as health
+from services import crm_stats_service as crm_stats
 from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.customer_scope import (can_approve_claim, can_release_or_lock,
                                   can_transfer, crm_mode, in_scope,
                                   in_sales_scope, public_masked, public_query,
-                                  public_segment_scope_label, role_of,
-                                  visible_customer_query)
+                                  public_segment_scope_label, role_of)
 
 bp = Blueprint("crm", __name__)
 
@@ -620,23 +619,14 @@ def coowner_remove(cid, coowner_id):
 @login_required
 @module_permission("customer", "view")
 def board():
-    """进展看板：超管/总经理全量、经理本部门、员工仅自己。"""
+    """维护看板（V1.3 §8.3 表 8-2 / D55）：数据范围与口径全在服务层。
+
+    路由只做权限转发与响应组装：8 类指标的取数与聚合统一走
+    ``services.crm_stats_service.board_stats``（内部经统一数据范围函数
+    ``customer_query`` 取可见客户，AGENTS §2.4 / R5-6）。模板不写业务口径。
+    """
     _guard()
-    rows = health.stale_board(current_user)
-    visible = visible_customer_query(current_user).all()
-    healthy = [c for c in visible if not health.is_stale(c)]
-    return render_template(
-        "crm_board.html",
-        stale=rows, stale_count=len(rows),
-        healthy_count=len(healthy), total=len(visible),
-        role=role_of(current_user),
-        stale_days=_stale_threshold(),
-    )
-
-
-def _stale_threshold():
-    from config import crm_stale_days
-    return crm_stale_days()
+    return render_template("crm_board.html", **crm_stats.board_stats(current_user))
 
 
 # -------------------------------------------------------------- 客户关系智能体

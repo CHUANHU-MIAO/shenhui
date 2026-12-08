@@ -1,12 +1,15 @@
 {% extends "base.html" %}
-{% block title %}进展看板{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><b>进展看板</b>{% endblock %}
+{% block title %}维护看板{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>维护看板</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
-    <h1>客户进展看板</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家可见客户 · 超过 <b>{{ stale_days }}</b> 天无进展视为停滞 · 仅显示你权限范围内的客户</div>
+    <h1>客户维护看板</h1>
+    <div class="sub">
+      共 <b>{{ total }}</b> 家可见客户 · 超过 <b>{{ stale_days }}</b> 天无进展视为停滞 ·
+      数据范围：{{ scope_label }} · 本期口径 {{ overview.period_days }} 天
+    </div>
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">客户档案</a>
@@ -14,13 +17,212 @@
   </div>
 </div>
 
-<div class="stats" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px">
-  <div class="card" style="padding:16px"><div class="muted">可见客户</div><div style="font-size:28px;font-weight:600">{{ total }}</div></div>
-  <div class="card" style="padding:16px"><div class="muted">进展停滞</div><div style="font-size:28px;font-weight:600;color:var(--danger,#c0392b)">{{ stale_count }}</div></div>
-  <div class="card" style="padding:16px"><div class="muted">维护正常</div><div style="font-size:28px;font-weight:600;color:var(--accent)">{{ healthy_count }}</div></div>
+{# ---------------------------------------------------------- 概览卡片 #}
+<div class="stats">
+  <div class="stat">
+    <div class="label">可见客户</div>
+    <div class="num">{{ total }}</div>
+    <div class="sub">本期新增 <b>{{ overview.new_in_period }}</b> 家</div>
+  </div>
+  <div class="stat v-danger">
+    <div class="label">进展停滞</div>
+    <div class="num">{{ stale_count }}</div>
+    <div class="sub">阈值 {{ stale_days }} 天（可在系统设置调整）</div>
+  </div>
+  <div class="stat v-ok">
+    <div class="label">维护正常</div>
+    <div class="num">{{ healthy_count }}</div>
+    <div class="sub">含近期有进展或未超阈值</div>
+  </div>
+  <div class="stat v-gold">
+    <div class="label">本期释放</div>
+    <div class="num">{{ releases.count }}</div>
+    <div class="sub">按释放时点原部门统计（C5）</div>
+  </div>
 </div>
 
-<div class="card flush">
+{# ---------------------------------------------------------- 客户总量与新增 #}
+<div class="two-col">
+  <div class="card">
+    <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+      <b>客户总量与新增</b><span class="muted" style="margin-left:8px">按阶段 / 部门 / 时间段</span>
+    </div>
+    <div style="padding:14px 16px">
+      <div class="bar-row"><span>客户总量</span><div class="bar"><i style="width:100%"></i></div><div class="right"><b>{{ overview.total }}</b></div></div>
+      {% for b in overview.new_buckets %}
+      <div class="bar-row">
+        <span>{{ b.label }}</span>
+        <div class="bar"><i class="ok" style="width:{{ (b.count / overview.total * 100) | round | int if overview.total else 0 }}%"></i></div>
+        <div class="right"><b>{{ b.count }}</b></div>
+      </div>
+      {% endfor %}
+      <div class="muted" style="margin-top:10px">新增以建档日期为准（C2）</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+      <b>按部门</b>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>部门</th><th class="right">客户量</th><th class="right">本期新增</th></tr></thead>
+        <tbody>
+        {% for d in overview.by_dept %}
+          <tr><td>{{ d.label }}</td><td class="right">{{ d.total }}</td><td class="right">{{ d.new }}</td></tr>
+        {% else %}
+          <tr><td colspan="3" class="empty"><p>暂无客户</p></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{# ---------------------------------------------------------- 板块对比 #}
+<div class="card flush" style="margin-top:14px">
+  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+    <b>板块对比</b><span class="muted" style="margin-left:8px">国内 / 国外并列；未分类单列，不参与对比（C1）</span>
+  </div>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>板块</th><th class="right">客户量</th><th class="right">本期新增</th><th class="right">成交</th><th class="right">停滞</th></tr></thead>
+      <tbody>
+        {% for s in segments.rows %}
+        <tr>
+          <td><b>{{ s.label }}</b></td>
+          <td class="right">{{ s.total }}</td>
+          <td class="right">{{ s.new }}</td>
+          <td class="right">{{ s.deal }}</td>
+          <td class="right">{{ s.stale }}</td>
+        </tr>
+        {% endfor %}
+        <tr style="background:var(--canvas-2)">
+          <td><b>{{ segments.unclassified.label }}</b> <span class="badge">单列</span></td>
+          <td class="right">{{ segments.unclassified.total }}</td>
+          <td class="right">{{ segments.unclassified.new }}</td>
+          <td class="right">{{ segments.unclassified.deal }}</td>
+          <td class="right">{{ segments.unclassified.stale }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{# ---------------------------------------------------------- 阶段分布 #}
+<div class="card" style="margin-top:14px">
+  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+    <b>阶段分布</b><span class="muted" style="margin-left:8px">六阶段占比（R1-5）</span>
+  </div>
+  <div style="padding:14px 16px">
+    {% for st in stages %}
+    <div class="bar-row">
+      <span>{{ st.stage }}</span>
+      <div class="bar"><i style="width:{{ st.pct }}%"></i></div>
+      <div class="right"><b>{{ st.pct }}%</b></div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+{# ---------------------------------------------------------- 跟进频次 #}
+<div class="card" style="margin-top:14px">
+  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+    <b>跟进频次</b><span class="muted" style="margin-left:8px">只算有效进展；分母为当前有归属客户（C4）</span>
+  </div>
+  <div style="padding:14px 16px">
+    <div class="bar-row">
+      <span>人均周进展条数</span>
+      <div class="bar"><i class="ok" style="width:{{ [followups.per_capita_weekly * 20, 100] | min }}%"></i></div>
+      <div class="right"><b>{{ followups.per_capita_weekly }}</b></div>
+    </div>
+    <div class="muted">
+      近 {{ followups.week_days }} 天有效进展 {{ followups.records_in_window }} 条 ·
+      覆盖 {{ followups.customers }} 家有归属客户 / {{ followups.owners }} 名主负责人 ·
+      有效进展累计 {{ followups.valid_records }} 条
+    </div>
+    <div class="muted" style="margin-top:8px">
+      单客户平均跟进间隔：
+      <b>{{ followups.avg_interval_days if followups.avg_interval_days is not none else '—' }}</b>
+      {% if followups.avg_interval_days is not none %}天{% endif %}
+      （{{ followups.interval_customers }} 家有 2 条以上进展参与计算）
+    </div>
+  </div>
+</div>
+
+{# ---------------------------------------------------------- 回收与释放 #}
+<div class="two-col" style="margin-top:14px">
+  <div class="card">
+    <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+      <b>本期释放</b><span class="muted" style="margin-left:8px">原因分布（本期 {{ releases.period_days }} 天）</span>
+    </div>
+    <div style="padding:14px 16px">
+      {% set max_reason = releases.by_reason | map(attribute='count') | max if releases.by_reason else 0 %}
+      {% for r in releases.by_reason %}
+      <div class="bar-row">
+        <span>{{ r.label }}</span>
+        <div class="bar"><i class="danger" style="width:{{ (r.count / max_reason * 100) | round | int if max_reason else 0 }}%"></i></div>
+        <div class="right"><b>{{ r.count }}</b></div>
+      </div>
+      {% else %}
+      <p class="muted">本期没有释放记录</p>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+      <b>释放与回收明细</b>
+    </div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>维度</th><th>取值</th><th class="right">数量</th></tr></thead>
+        <tbody>
+          {% for d in releases.by_dept %}
+          <tr><td>原部门</td><td>{{ d.label }}</td><td class="right">{{ d.count }}</td></tr>
+          {% endfor %}
+          {% for r in releases.recycle %}
+          <tr><td>回收候选</td><td>{{ r.label }}</td><td class="right">{{ r.count }}</td></tr>
+          {% endfor %}
+          {% if not releases.by_dept and not releases.recycle %}
+          <tr><td colspan="3" class="empty"><p>暂无释放与回收记录</p></td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{# ---------------------------------------------------------- 认领转化 #}
+<div class="card" style="margin-top:14px">
+  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+    <b>认领转化</b><span class="muted" style="margin-left:8px">分母＝审批通过的认领单（C3）</span>
+  </div>
+  <div class="stats" style="grid-template-columns:repeat(5,minmax(0,1fr));padding:14px 16px">
+    <div class="stat"><div class="label">本期认领数</div><div class="num">{{ claims.count }}</div></div>
+    <div class="stat v-ok"><div class="label">审批通过</div><div class="num">{{ claims.approved }}</div></div>
+    <div class="stat"><div class="label">审批驳回</div><div class="num">{{ claims.rejected }}</div></div>
+    <div class="stat"><div class="label">待审批</div><div class="num">{{ claims.pending }}</div></div>
+    <div class="stat">
+      <div class="label">审批通过率</div>
+      <div class="num">{{ claims.approval_rate if claims.approval_rate is not none else '—' }}{% if claims.approval_rate is not none %}<small>%</small>{% endif %}</div>
+      <div class="sub">已出结论单数 {{ claims.approved + claims.rejected }}</div>
+    </div>
+  </div>
+  <div style="padding:0 16px 14px">
+    <div class="bar-row">
+      <span>认领后成交率</span>
+      <div class="bar" style="grid-column:span 1"><i class="gold" style="width:{{ claims.conversion_rate if claims.conversion_rate is not none else 0 }}%"></i></div>
+      <div class="right">
+        <b>{{ claims.conversion_rate if claims.conversion_rate is not none else '—' }}{% if claims.conversion_rate is not none %}%{% endif %}</b>
+      </div>
+    </div>
+    <div class="muted">审批通过 {{ claims.approved }} 单中，认领后阶段变为成交 {{ claims.conversion_deals }} 单</div>
+  </div>
+</div>
+
+{# ---------------------------------------------------------- 停滞客户清单 #}
+<div class="card flush" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)"><b>停滞客户（按天数倒序）</b></div>
   <div class="tbl-wrap tbl-scroll">
   <table class="has-act">
@@ -32,13 +234,13 @@
       <th class="right" style="width:100px">操作</th>
     </tr></thead>
     <tbody>
-    {% for c, days, last_date, note in stale %}
+    {% for row in stale %}
       <tr>
-        <td><b>{{ c.name }}</b></td>
-        <td><span class="badge" style="color:var(--danger,#c0392b)">{{ days }} 天</span></td>
-        <td>{{ last_date.strftime('%Y-%m-%d') if last_date else '建档至今' }}</td>
-        <td>{{ note or '—' }}</td>
-        <td class="right"><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">查看</a></td>
+        <td><b>{{ row.name }}</b></td>
+        <td><span class="badge danger">{{ row.days }} 天</span></td>
+        <td>{{ row.last_date.strftime('%Y-%m-%d') if row.last_date else '建档至今' }}</td>
+        <td>{{ row.note or '—' }}</td>
+        <td class="right"><a href="{{ url_for('customers.customer_detail', cid=row.id) }}">查看</a></td>
       </tr>
     {% else %}
       <tr><td colspan="5" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.5"/><path d="M8 12l3 3 5-6"/></svg><p>没有停滞客户，维护节奏良好</p></td></tr>
@@ -47,4 +249,10 @@
   </table>
   </div>
 </div>
+
+<div class="muted" style="margin-top:12px">
+  客户分布地图与图表（ECharts）属 P1（V1.3 表 8-2 的「客户分布地图」），本波尚未实现。
+  本页所有数字由服务层按登录人数据范围聚合，页面不重复计算口径（AGENTS §2.4 / R5-6）。
+</div>
+
 {% endblock %}
