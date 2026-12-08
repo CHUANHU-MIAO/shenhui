@@ -310,7 +310,7 @@ class TestHealth(CrmBase):
 
 class TestAgentIsolation(CrmBase):
     def test_agent_tools_isolated(self):
-        """智能体会话期间只暴露 CRM 工具，结束后恢复通用助手工具。"""
+        """智能体会话期间只暴露 CRM 白名单工具（V1.3 §12.3 的 6 个），结束后恢复。"""
         with self.app.app_context():
             u = self.users()
             from services import ai_gateway
@@ -322,8 +322,11 @@ class TestAgentIsolation(CrmBase):
             with agent._isolated_tools():
                 agent._register_tools()
                 names = set(ai_gateway.TOOLS)
-                self.assertIn("query_customers", names)
-                self.assertIn("customer_health", names)
+                # V1.3 §12.3 工具白名单：6 个工具，命名与基线逐条一致
+                self.assertEqual(names, {
+                    "search_customers", "get_customer_detail", "list_followups",
+                    "stats_by_dimension", "health_score", "create_todo",
+                })
                 self.assertNotIn("generic_tool", names)
             self.assertEqual(set(ai_gateway.TOOLS), before)
 
@@ -341,7 +344,7 @@ class TestAgentIsolation(CrmBase):
                 login_user(u["staff_a"])
                 with agent._isolated_tools():
                     agent._register_tools()
-                    result = ai_gateway.invoke_tool("query_customers", {})
+                    result = ai_gateway.invoke_tool("search_customers", {})
                     names = {x["名称"] for x in result["items"]}
                     self.assertIn("甲的客户", names)
                     self.assertNotIn("乙的客户", names)

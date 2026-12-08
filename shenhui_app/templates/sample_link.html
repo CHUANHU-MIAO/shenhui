@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}关联客户 · 样品快递{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('samples.list_samples') }}">样品快递台账</a><i>/</i><b>关联客户</b>{% endblock %}
+{% block content %}
+
+{# V1.3 L904-905：客户未匹配的记录由业务在台账中人工关联；
+   关联后回写 customer_id 与冗余名称，并写 op_logs（关键操作留痕，AGENTS §2.6）。 #}
+<div class="page-head">
+  <div>
+    <h1>关联客户</h1>
+    <div class="sub">
+      审批单号 <span class="mono">{{ row.process_instance_id }}</span>
+      · 表单客户名称：<b>{{ row.customer_name or '—' }}</b>
+      {% if row.customer_id %}· 当前已关联 #{{ row.customer_id }}{% else %}· 当前标记「未关联」{% endif %}
+    </div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('samples.list_samples', link_status='未关联') }}">返回未关联队列</a></div>
+</div>
+
+<div class="card">
+  <h2>记录内容</h2>
+  <div class="rel-row">
+    <div class="rr-b">
+      <b>{{ row.applicant_name or '—' }}{% if row.applicant_dept %} · {{ row.applicant_dept }}{% endif %}</b>
+      <div class="sub2">
+        收件人 {{ row.receiver or '—' }}{% if row.receiver_phone %} · {{ row.receiver_phone }}{% endif %}
+        {% if row.address %} · {{ row.address }}{% endif %}
+      </div>
+    </div>
+    <span class="badge {{ 'ok' if row.approval_status=='已通过' else 'warn' if row.approval_status=='审批中' else 'danger' if row.approval_status in ['已拒绝','已撤销','已终止'] else '' }}">{{ row.approval_status or '—' }}</span>
+  </div>
+  {% for it in row.items %}
+  <div class="sub2">{{ it.product_name or '（未填样品）' }}{% if it.qty is not none %} × {{ it.qty_label }}{% endif %}{% if it.unit %} {{ it.unit }}{% endif %}</div>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2>选择客户 <span class="muted small">仅列出你有权编辑的客户</span></h2>
+  <form method="get" class="fbar" role="search" aria-label="客户检索">
+    <div class="fb-i grow"><input name="q" value="{{ q }}" placeholder="客户名称 / 税号" aria-label="客户关键词"></div>
+    <button class="btn sm" type="submit">检索</button>
+  </form>
+
+  {% for c in candidates %}
+  <div class="rel-row">
+    <div class="rr-b">
+      <b>{{ c.name }}</b>
+      <div class="sub2">
+        {% if c.region %}{{ c.region }} · {% endif %}{{ c.customer_no }}
+        {% if c.stage %} · {{ c.stage }}{% endif %}
+        {% if c.tax_no %} · {{ c.tax_no }}{% endif %}
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('samples.link_sample', sid=row.id) }}" style="margin:0">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="customer_id" value="{{ c.id }}">
+      <button class="btn sm" type="submit">关联到该客户</button>
+    </form>
+  </div>
+  {% else %}
+  <div class="empty" style="padding:26px 10px">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/></svg>
+    <p>没有匹配的客户</p>
+    <span>换个关键词；只能关联「你可见且可编辑」的客户（主负责 / 本部门经理 / 总经理）</span>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

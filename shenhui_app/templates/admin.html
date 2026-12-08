@@ -9,6 +9,10 @@
     <div class="sub">权限按部门授予，部门内所有人继承 · 超级管理员不受矩阵限制</div>
   </div>
   <div class="act">
+    {% if is_super and grants_nav_home %}
+    <a class="btn ghost" href="{{ grants_nav_home }}">授权点下发</a>
+    {% endif %}
+    <a class="btn ghost" href="{{ url_for('admin.offboard') }}">离职处置</a>
     <a class="btn ghost" href="{{ url_for('handover.handover') }}">人员交接</a>
   </div>
 </div>
@@ -44,6 +48,7 @@
               </div><button class="btn sm mt8" type="submit">保存</button>
             </form>
             <div class="row-acts">
+              {% if is_super and grants_user_url %}<a class="btn link sm" href="{{ grants_user_url(u.id) }}">授权点</a>{% endif %}
               <form method="post" action="{{ url_for('admin.toggle_user', uid=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用账号' if u.status=='启用' else '启用账号' }}</button></form>
               <form method="post" action="{{ url_for('admin.reset_password', uid=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">重置密码</button></form>
               <form method="post" action="{{ url_for('admin.delete_user', uid=u.id) }}" onsubmit="return confirm('确认删除账号 {{ u.username }}？工号将释放，历史记录保留姓名。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除账号</button></form>
@@ -128,6 +133,19 @@
     按部门授权，部门内成员继承本部门权限；超级管理员不受限制。勾选在独立页面进行，日常停留在本页不会误触。
   </p>
 </div>
+
+{% if is_super and grants_nav_home %}
+<div class="card">
+  <div class="card-titlerow">
+    <h2>授权点下发 <span class="muted small">部门矩阵之上，按人追加/收回动作权限，可设有效期</span></h2>
+    <a class="btn sm" href="{{ grants_nav_home }}">下发授权点</a>
+  </div>
+  <p class="muted small" style="margin:-4px 0 0">
+    部门矩阵决定"这个部门能用哪些模块"，授权点决定"某个人此刻的动作范围"（如导出客户、跨部门移交、审批认领）。
+    只有超级管理员可下发；每次授予与撤销都写入操作日志。
+  </p>
+</div>
+{% endif %}
 
 <div class="card">
   <div class="card-titlerow">

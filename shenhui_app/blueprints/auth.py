@@ -19,11 +19,14 @@ def login():
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
         user = User.query.filter_by(username=username).first()
-        if user and user.status == "启用" and user.check_password(password):
+        if user and user.can_login and user.check_password(password):
             login_user(user)
             from flask import session
 
             session.permanent = True
+            # R6-1/D72：把登录时刻的会话纪元写进会话，后续 load_user 逐请求比对；
+            # 账号被停用/冻结/恢复（纪元自增）后，本 cookie 立刻失效。
+            session["_session_epoch"] = int(user.session_epoch or 0)
             write_log("登录", "用户", user.id, f"{username} 登录成功")
             db.session.commit()
             if user.must_change_password:

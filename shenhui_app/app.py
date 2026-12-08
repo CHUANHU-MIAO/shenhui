@@ -49,7 +49,29 @@ def create_app(config_class=Config):
 
     @login_manager.user_loader
     def load_user(user_id):
-        return db.session.get(User, int(user_id))
+        """回查账号状态与会话纪元：冻结/停用或纪元不符 → 会话立即失效（R6-1/D72）。
+
+        仅靠登录时的状态判断不够——账号在**已登录期间**被停用/冻结后，旧 cookie
+        仍会带着 ``_user_id`` 回来。这里每次请求都：
+        1. 回查 ``status``：非「启用」（在职）一律拒绝加载 → 已登录会话立刻失效；
+        2. 比对 ``session_epoch``：停用→恢复（或角色/授权复原）会自增纪元，旧会话
+           的纪元落后即失效，避免"改回启用后旧 cookie 复活"。
+        ``load_user`` 返回 None 时 Flask-Login 视为匿名，受保护路由被重定向到登录页。
+        """
+        from flask import has_request_context, session
+
+        user = db.session.get(User, int(user_id))
+        if user is None:
+            return None
+        if not user.can_login:
+            return None
+        if has_request_context():
+            stored = session.get("_session_epoch")
+            # 旧会话（本特性上线前签发、或测试直接注入的 _user_id）没有纪元标记：
+            # 不做纪元比对，但仍受上面的 status 校验保护。
+            if stored is not None and int(stored) != int(user.session_epoch or 0):
+                return None
+        return user
 
     # ---- 表现层：注册蓝图 ----
     from blueprints.auth import bp as auth_bp
@@ -70,6 +92,11 @@ def create_app(config_class=Config):
     from blueprints.search import bp as search_bp
     from blueprints.custom_fields import bp as custom_fields_bp
     from blueprints.crm import bp as crm_bp
+    # 样品快递台账（V1.3 §11 / P0-8）：独立蓝图，权限挂在 customer 模块上，
+    # 交付裁剪开关走 module_enabled('sample')（见 web/hooks.py::BLUEPRINT_MODULE）。
+    from blueprints.samples import bp as samples_bp
+    # 授权点下发（客户 2026-12-08 裁定 A1：由超管给其他参与人员授权）
+    from blueprints.grants import bp as grants_bp
     # 通用附件端点（下载/预览/作废）：不随任何业务模块的交付开关关闭，见 D90
     from blueprints.attachments import bp as attachments_bp
 
@@ -77,7 +104,7 @@ def create_app(config_class=Config):
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
-        custom_fields_bp, crm_bp, attachments_bp,
+        custom_fields_bp, crm_bp, samples_bp, grants_bp, attachments_bp,
     ):
         app.register_blueprint(bp)
 

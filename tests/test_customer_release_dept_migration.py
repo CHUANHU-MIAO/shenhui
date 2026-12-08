@@ -84,12 +84,15 @@ class TestMigrationContract(unittest.TestCase):
                       "校验谓词必须与清理谓词逐字同源，否则校验形同虚设")
 
     def test_03_revision_chain_points_at_previous(self):
-        self.assertEqual(self.rev.revision, versioning.HEAD_REVISION,
-                         "versioning.HEAD_REVISION 必须等于 0007 的 revision id")
+        # 0007 是链上的一个节点（不再假设它就是 head——0008 已在其后）。
+        self.assertEqual(self.rev.revision, "0007_customer_release_dept")
         self.assertEqual(self.rev.down_revision, PREVIOUS_REVISION)
         heads = self.script.get_heads()
         self.assertEqual(len(heads), 1, f"迁移链出现多 head：{heads}")
-        self.assertEqual(heads[0], self.rev.revision)
+        self.assertEqual(heads[0], versioning.HEAD_REVISION)
+        # 0007 仍然在 head 的祖先链上（被 0008 引用）。
+        chain = {r.revision for r in self.script.walk_revisions()}
+        self.assertIn(self.rev.revision, chain)
 
     def test_04_revision_ids_fit_alembic_version_column(self):
         """alembic_version.version_num 是 VARCHAR(32)，超长会在 stamp 时炸。"""
@@ -105,16 +108,18 @@ class TestMigrationContract(unittest.TestCase):
                              f"0007 应是纯数据修订，不应出现 {forbidden}")
 
     def test_06_stamp_anchor_chain_is_data_only(self):
-        """锚点之后到 head 必须是**纯数据修订**。
+        """锚点之后到 head 的每个 revision 必须「stamp 安全」。
 
         create_all / 旧 init_db 建的库结构已等于 head，只能「stamp 锚点 +
-        upgrade head」；若链尾出现 DDL revision，这条路径会在已有列上重复 DDL
-        （DuplicateColumn），必须把锚点前移。本测试就是那个提醒。
+        upgrade head」。因此锚点之后的 revision 要么是**纯数据修订**（无 DDL），
+        要么是**显式登记为幂等**的 DDL revision（``STAMP_SAFE_IDEMPOTENT_REVISIONS``
+        且源码里确实出现 ``IF NOT EXISTS``）。若链尾出现普通 DDL revision，这条
+        路径会在已有列上重复 DDL（DuplicateColumn），必须把锚点前移——但锚点也
+        不能越过 0007（否则永久跳过 0007 的数据清理，D85 回归），此时应把该 DDL
+        revision 改写成幂等并登记，而不是前移锚点。
         """
         anchor = versioning.STAMP_ANCHOR_REVISION
         head = self.script.get_revision(versioning.HEAD_REVISION)
-        self.assertEqual(head.down_revision, anchor,
-                         "当前 head 的直接父 revision 就是锚点（0006）")
 
         chain, current = [], head
         while current is not None and current.revision != anchor:
@@ -129,10 +134,16 @@ class TestMigrationContract(unittest.TestCase):
         for rev in chain:
             source = Path(rev.module.__file__).read_text(encoding="utf-8")
             hits = sorted(set(ddl_call.findall(source)))
-            self.assertFalse(
-                hits,
-                f"{rev.revision} 在锚点之后含 DDL 调用 {hits}："
-                "链尾出现 DDL 时不能再用 stamp 锚点，必须前移 STAMP_ANCHOR_REVISION")
+            if not hits:
+                continue  # 纯数据修订，天然可重入
+            self.assertIn(
+                rev.revision, versioning.STAMP_SAFE_IDEMPOTENT_REVISIONS,
+                f"{rev.revision} 在锚点之后含 DDL 调用 {hits}，但未登记为幂等："
+                "要么改成纯数据修订，要么写成 IF NOT EXISTS 并加入 "
+                "STAMP_SAFE_IDEMPOTENT_REVISIONS")
+            self.assertIn(
+                "IF NOT EXISTS", source,
+                f"{rev.revision} 登记为幂等 DDL，但源码没写 IF NOT EXISTS")
 
 
 class TestPlanMigrationDecision(unittest.TestCase):
@@ -289,6 +300,12 @@ class TestMigration0007Data(unittest.TestCase):
             return versioning._read_revision(connection)
 
     def downgrade_to_previous(self):
+        # 0008 的 downgrade 含真实 DDL（DROP TABLE / DROP COLUMN），需要表级排他锁。
+        # 先释放本会话可能残留的读事务（idle in transaction 会持 ACCESS SHARE 锁，
+        # 把 DDL 挡到锁超时），再执行 downgrade——这与文件既有的 db.session.remove()
+        # 惯用法一致，只是提前到 downgrade 之前。
+        db.session.rollback()
+        db.session.remove()
         command.downgrade(versioning._alembic_config(), PREVIOUS_REVISION)
         db.session.remove()
         self.assertEqual(self.current_revision(), PREVIOUS_REVISION,

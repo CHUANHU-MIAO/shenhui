@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}授权点下发 · {{ user.real_name }}{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><a href="{{ grants_nav_home }}">授权点下发</a><i>/</i><b>{{ user.real_name }}</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>{{ user.real_name }} <span class="muted" style="font-size:15px;font-weight:400">{{ user.username }}</span></h1>
+    <div class="sub">
+      {{ user.dept.name if user.dept else '未分配部门' }} · {{ user.role.name if user.role else '未分配角色' }} ·
+      当前生效 {{ effective|length }} 项授权点
+    </div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ grants_nav_home }}">返回账号清单</a>
+  </div>
+</div>
+
+{% if user.role and user.role.name == super_role %}
+<div class="flash error">该账号是超级管理员：本身拥有最高权限，且业务判定不读取其授权点（已自动拒绝向超管下发）。</div>
+{% endif %}
+
+{# ---------------------------------------------------------------- 当前授权点台账 #}
+<div class="card">
+  <div class="card-titlerow">
+    <h2>当前授权点 <span class="muted small">含已过期与已撤销，历史保留可再次授予</span></h2>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr>
+      <th style="width:220px">授权点</th><th style="width:90px">状态</th>
+      <th style="width:170px">有效期</th><th style="width:120px">操作人</th>
+      <th style="width:150px">最近更新</th><th style="width:88px"></th>
+    </tr></thead>
+    <tbody>
+      {% for row in rows %}<tr>
+        <td class="nowrap"><b>{{ row.label }}</b> <span class="muted small mono">{{ row.permission_code }}</span></td>
+        <td><span class="badge {{ 'ok' if row.effective else ('danger' if row.status=='已撤销' else '') }}">{{ row.status }}</span></td>
+        <td class="nowrap">{{ row.expire_text }}</td>
+        <td class="nowrap">{{ row.granted_by_name or '—' }}</td>
+        <td class="nowrap muted small">{{ row.updated_at.strftime('%Y-%m-%d %H:%M') if row.updated_at else '—' }}</td>
+        <td class="actions nowrap">
+          {% if row.enabled %}
+          <form method="post" action="{{ url_for('grants.revoke_code', uid=user.id) }}"
+                onsubmit="return confirm('确认撤销「{{ row.label }}」？该账号将立刻失去此项权限，操作写入日志。');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="permission_code" value="{{ row.permission_code }}">
+            <button class="btn link sm danger" type="submit">撤销</button>
+          </form>
+          {% else %}<span class="muted small">—</span>{% endif %}
+        </td>
+      </tr>{% else %}<tr><td colspan="6" class="muted small">该账号还没有任何授权点</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+{# ---------------------------------------------------------------- 勾选下发 #}
+<div class="card">
+  <div class="card-titlerow">
+    <h2>下发 / 续期 <span class="muted small">勾选即授予，取消勾选即撤销；有效期留空 = 长期有效</span></h2>
+  </div>
+  <form method="post" action="{{ url_for('grants.save_grants', uid=user.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="tbl-wrap"><table>
+      <thead><tr>
+        <th style="width:44px" class="pick">选</th>
+        <th style="width:300px">授权点</th>
+        <th style="width:170px">有效期（可留空）</th>
+        <th>备注（写入操作日志）</th>
+      </tr></thead>
+      <tbody>
+        {% set ns = namespace(group='') %}
+        {% for item in catalog %}
+          {% if item.group != ns.group %}
+            {% set ns.group = item.group %}
+            <tr><td colspan="4" class="muted small" style="background:var(--bg-2,#F4F6FA)"><b>{{ item.group }}</b></td></tr>
+          {% endif %}
+          <tr>
+            <td class="pick">
+              <input type="checkbox" name="permission_code" value="{{ item.code }}"
+                     id="pick_{{ loop.index }}" {{ 'checked' if item.code in effective }}>
+            </td>
+            <td>
+              <label for="pick_{{ loop.index }}" style="cursor:pointer">
+                <b>{{ item.label }}</b>
+              </label>
+              <div class="muted small mono">{{ item.code }}</div>
+            </td>
+            <td><input type="date" name="expire_{{ item.code }}" value="{{ expire_values.get(item.code, '') }}"></td>
+            <td><input type="text" name="note_{{ item.code }}" maxlength="120"
+                       placeholder="{{ '续期/备注（不改有效期可留空）' if item.code in effective else '为什么给这个人开这一项' }}"></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="fcatch" style="margin:16px -20px -18px">
+      <button class="btn" type="submit"
+              onclick="return confirm('按本次勾选保存 {{ user.real_name }} 的授权点？取消勾选的项会立刻撤销。');">
+        保存授权点
+      </button>
+      <div class="grow"></div>
+      <span class="muted small">只影响个人授权点；角色与部门层面的权限仍由「权限设置」的部门矩阵决定</span>
+    </div>
+  </form>
+</div>
+
+{# ---------------------------------------------------------------- 单行授予（不勾选也能续期单项） #}
+<details class="card addbox">
+  <summary><span class="plus">+</span>单独授予 / 续期一项</summary>
+  <form method="post" action="{{ url_for('grants.grant_code', uid=user.id) }}" class="mt8">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid cols-3">
+      <div class="field">
+        <label>授权点</label>
+        <select name="permission_code" required>
+          {% for item in catalog %}<option value="{{ item.code }}">{{ item.label }}（{{ item.code }}）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label>有效期（留空 = 长期有效）</label><input type="date" name="expires_at"></div>
+      <div class="field"><label>备注</label><input type="text" name="note" maxlength="120"></div>
+    </div>
+    <button class="btn sm mt8" type="submit">授予 / 续期</button>
+  </form>
+</details>
+
+{# ---------------------------------------------------------------- 操作流水 #}
+<div class="card">
+  <div class="card-titlerow">
+    <h2>授权操作日志 <span class="muted small">最近 {{ logs|length }} 条</span></h2>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr>
+      <th style="width:150px">时间</th><th style="width:110px">操作人</th>
+      <th style="width:110px">动作</th><th>明细</th>
+    </tr></thead>
+    <tbody>
+      {% for log in logs %}<tr>
+        <td class="nowrap muted small">{{ log.created_at.strftime('%Y-%m-%d %H:%M:%S') if log.created_at else '—' }}</td>
+        <td class="nowrap">{{ log.operator or '系统' }}</td>
+        <td class="nowrap">{{ log.action }}</td>
+        <td class="small">{{ log.detail }}</td>
+      </tr>{% else %}<tr><td colspan="4" class="muted small">还没有授权操作记录</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

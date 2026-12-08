@@ -28,6 +28,8 @@
 """
 from datetime import datetime, timedelta
 
+from dataclasses import dataclass, field
+
 from flask_login import current_user
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -67,6 +69,64 @@ def claim_cooldown_days() -> int:
 
 class TransferError(Exception):
     """流转用例失败：调用方转成 flash / 400，不暴露内部异常。"""
+
+
+@dataclass
+class BatchItemResult:
+    """批量交接的单条结果（R6-3/R6-4：成功/失败逐条可读）。"""
+
+    customer_id: int | None
+    customer_no: str | None
+    customer_name: str | None
+    action: str
+    ok: bool
+    reason: str = ""
+    to_user_id: int | None = None
+    to_user_name: str | None = None
+
+
+@dataclass
+class BatchOutcome:
+    """批量交接的汇总：``items`` 逐条 + 计数 + 失败单列。"""
+
+    to_user: object = None
+    items: list = field(default_factory=list)
+
+    @property
+    def ok_count(self) -> int:
+        return sum(1 for it in self.items if it.ok)
+
+    @property
+    def fail_count(self) -> int:
+        return sum(1 for it in self.items if not it.ok)
+
+    @property
+    def failures(self) -> list:
+        return [it for it in self.items if not it.ok]
+
+    def add(self, customer, *, ok, action, reason="", to_user=None):
+        target = to_user or self.to_user
+        self.items.append(BatchItemResult(
+            customer_id=getattr(customer, "id", None),
+            customer_no=getattr(customer, "customer_no", None),
+            customer_name=getattr(customer, "name", None),
+            action=action, ok=ok, reason=reason,
+            to_user_id=getattr(target, "id", None),
+            to_user_name=getattr(target, "real_name", None),
+        ))
+
+    def add_by_id(self, customer_id, *, ok, action, reason="", to_user=None):
+        """单条失败时客户对象可能已脱管，退化为按 ID 记录（名字尽量补）。"""
+        target = to_user or self.to_user
+        row = db.session.get(Customer, customer_id)
+        self.items.append(BatchItemResult(
+            customer_id=customer_id,
+            customer_no=getattr(row, "customer_no", None) if row else None,
+            customer_name=getattr(row, "name", None) if row else None,
+            action=action, ok=ok, reason=reason,
+            to_user_id=getattr(target, "id", None),
+            to_user_name=getattr(target, "real_name", None),
+        ))
 
 
 def _actor_id(actor=None):
@@ -162,6 +222,43 @@ def _require_dictionary_reason(value, dictionary, label):
     if code is None:
         raise TransferError(f"{label}原因必须是字典中的编码，收到 {value!r}")
     return code
+
+
+def validate_receiver_for_customer(customer, to_user):
+    """R6-3：逐条校验接收人是否可接管该客户。返回 ``None`` 表示通过，否则返回原因。
+
+    校验两条硬要求：
+    1. **在职**：接收人必须是「启用」账号（冻结/停用一律不可作为接收人，否则会把
+       客户交给一个登不进系统的人）；
+    2. **数据范围**：接收人必须能覆盖到这条客户。口径与移交一致——超管与总经理不受
+       部门限制；部门经理限本部门；员工只能接收「其本人部门」的客户（员工不能跨部门
+       接管他人客户）。部门按**客户当前归属部门**判定（客户归属部门即业务归属部门）。
+    """
+    if to_user is None or getattr(to_user, "id", None) is None:
+        return "接收人无效"
+    if not getattr(to_user, "can_login", True):
+        return f"接收人 {to_user.real_name or to_user.username} 账号非启用状态（冻结/停用），不可接收"
+    from domain.context import GM, MANAGER, SUPER, role_of
+
+    role = role_of(to_user)
+    if role in (SUPER, GM):
+        return None  # 超管/总经理不受部门限制
+    target_dept = getattr(to_user, "dept_id", None)
+    if target_dept is None:
+        return None  # 无部门接收人：归属部门随之为空，最小可见，不阻断
+    if role == MANAGER:
+        # 部门经理限本部门：客户的归属部门必须与他同部门
+        cust_dept = getattr(customer, "dept_id", None)
+        if cust_dept is not None and cust_dept != target_dept:
+            return (f"接收人 {to_user.real_name} 是部门经理，只能接收本部门客户"
+                    f"（该客户归属部门不同）")
+        return None
+    # 员工：只能接收本部门的客户（数据范围=本人主负责/协办，跨部门接收会看不到）
+    cust_dept = getattr(customer, "dept_id", None)
+    if cust_dept is not None and cust_dept != target_dept:
+        return (f"接收人 {to_user.real_name} 的数据范围不含该客户"
+                f"（客户归属部门与接收人部门不一致）")
+    return None
 
 
 def _last_rejected_decision_at(customer_id, claimant_id):
@@ -462,46 +559,12 @@ def batch_release(from_user, actor=None, reason="", note="", customer_ids=None):
     """批量释放某人名下全部私有客户到公共池（离职一键释放）。
 
     R2-8：原因必填且必须是表 5-4 编码（#10：去掉旧的硬编码「离职批量释放」）。
-    批量事务边界与逐条失败明细（清单 #28/#29）属 W6，本波保持单事务。
+    返回释放条数（兼容旧调用方）；需要逐条明细时用
+    :func:`batch_release_detailed`（R6-4：统一释放原因、逐条记录与逐条结果）。
     """
-    actor = actor or current_user
-    try:
-        reason_code = pool_rules.require_release_reason(reason)
-    except pool_rules.PoolRuleError as exc:
-        raise TransferError(str(exc)) from None
-
-    query = Customer.query.filter(
-        Customer.owner_id == from_user.id,
-        Customer.pool_status == pool_rules.PRIVATE,
-        Customer.is_deleted.is_(False),
-    )
-    if customer_ids:
-        query = query.filter(Customer.id.in_(customer_ids))
-    customers = query.with_for_update().all()
-    released = 0
-    for customer in customers:
-        from_user_obj = customer.owner
-        old_dept_id = customer.dept_id
-        customer.owner_id = None
-        customer.owner_name = None
-        # D66：与单条 release 同口径——释放即无归属，部门一并清（原值写入归属流水）
-        customer.dept_id = None
-        customer.claim_status = pool_rules.CLAIM_STATUS_NONE
-        customer.release_reason = reason_code
-        customer.pool_status = pool_rules.PUBLIC
-        cleared = _clear_coowners(customer, actor)
-        _log(customer, ACTION_RELEASE, from_user_obj, None, actor, reason_code,
-             "manual", note or (f"离职批量释放（原因 {reason_code}）"
-                                + (f"；解除 {cleared} 名协办" if cleared else "")),
-             old_dept_id, None)
-        released += 1
-    if released:
-        write_log("离职批量释放", "客户", from_user.real_name,
-                  f"释放 {released} 家客户到公共池（原因 {reason_code}）",
-                  operator=user_name(_actor_id(actor)))
-    # 即使一家没释放也要提交：SELECT ... FOR UPDATE 已开启事务并持有行锁。
-    db.session.commit()
-    return released
+    return batch_release_detailed(
+        from_user, actor=actor, reason=reason, note=note,
+        customer_ids=customer_ids).ok_count
 
 
 def batch_transfer(from_user, to_user, actor=None, reason="离职批量移交",
@@ -509,33 +572,113 @@ def batch_transfer(from_user, to_user, actor=None, reason="离职批量移交",
     """批量移交某人名下全部私有客户（离职一键移交）。
 
     过滤口径按 ``pool_status``（旧 ``pool`` 不再是权威读源，清单 #5）。
-    ``reason`` 的参数化（清单 #11）与逐条失败明细（#29）属 W6，本波不改语义。
+    返回移交条数（兼容旧调用方）；需要逐条明细与"失败条目单列原因"时用
+    :func:`batch_transfer_detailed`（R6-3）。
     """
-    actor = actor or current_user
+    return batch_transfer_detailed(
+        from_user, to_user, actor=actor, reason=reason,
+        customer_ids=customer_ids, note=note).ok_count
+
+
+def _owned_private_customer_ids(from_user, customer_ids=None):
+    """该员工名下、私有、未软删的客户 ID（批次内快照的依据）。"""
     query = Customer.query.filter(
         Customer.owner_id == from_user.id,
         Customer.pool_status == pool_rules.PRIVATE,
         Customer.is_deleted.is_(False),
     )
     if customer_ids:
-        query = query.filter(Customer.id.in_(customer_ids))
-    customers = query.with_for_update().all()
-    moved = 0
-    for customer in customers:
-        from_user_obj = customer.owner
-        old_dept_id = customer.dept_id
-        customer.owner_id = to_user.id
-        customer.owner_name = to_user.real_name
-        # R3-3 同口径（与单条 transfer 一致）：归属部门无条件取接收人部门
-        customer.dept_id = to_user.dept_id
-        customer.release_reason = None
-        _log(customer, ACTION_TRANSFER, from_user_obj, to_user, actor, reason,
-             "manual", note or "离职批量移交", old_dept_id, customer.dept_id)
-        moved += 1
-    if moved:
-        write_log("离职批量移交", "客户", from_user.real_name,
-                  f"移交 {moved} 家客户给 {to_user.real_name}",
+        query = query.filter(Customer.id.in_(list(customer_ids)))
+    return [row[0] for row in query.with_entities(Customer.id).all()]
+
+
+def batch_release_detailed(from_user, actor=None, reason="", note="",
+                           customer_ids=None):
+    """R6-4：批量释放，**逐条记录、逐条结果**，单条失败不整批回滚。
+
+    统一释放原因（表 5-4 字典编码，原因非法则整批拒绝，不做任何变更）；逐条用
+    savepoint 包住，某条失败只回滚该条并在结果里单列原因，已成功的条目照常落库。
+    """
+    actor = actor or current_user
+    try:
+        reason_code = pool_rules.require_release_reason(reason)
+    except pool_rules.PoolRuleError as exc:
+        raise TransferError(str(exc)) from None
+
+    ids = _owned_private_customer_ids(from_user, customer_ids)
+    outcome = BatchOutcome()
+    for cid in ids:
+        try:
+            with db.session.begin_nested():
+                customer = _locked_customer(cid)
+                if customer is None or customer.pool_status != pool_rules.PRIVATE:
+                    raise TransferError("客户已不在私有状态，跳过")
+                from_user_obj = customer.owner
+                old_dept_id = customer.dept_id
+                customer.owner_id = None
+                customer.owner_name = None
+                # D66：与单条 release 同口径——释放即无归属，部门一并清
+                customer.dept_id = None
+                customer.claim_status = pool_rules.CLAIM_STATUS_NONE
+                customer.release_reason = reason_code
+                customer.pool_status = pool_rules.PUBLIC
+                cleared = _clear_coowners(customer, actor)
+                _log(customer, ACTION_RELEASE, from_user_obj, None, actor, reason_code,
+                     "manual", note or (f"离职批量释放（原因 {reason_code}）"
+                                        + (f"；解除 {cleared} 名协办" if cleared else "")),
+                     old_dept_id, None)
+            outcome.add(customer, ok=True, action=ACTION_RELEASE)
+        except Exception as exc:  # noqa: BLE001 —— 单条失败不阻断整批（R6-4）
+            outcome.add_by_id(cid, ok=False, action=ACTION_RELEASE,
+                              reason=f"{type(exc).__name__}: {exc}")
+        db.session.commit()  # 逐条落库：成功条目立即可见，不被后续失败牵连
+
+    if outcome.ok_count:
+        write_log("离职批量释放", "客户", from_user.real_name,
+                  f"释放 {outcome.ok_count} 家客户到公共池（原因 {reason_code}）",
                   operator=user_name(_actor_id(actor)))
-    # 同 batch_release：SELECT ... FOR UPDATE 已持有行锁，零变更也要提交。
-    db.session.commit()
-    return moved
+        db.session.commit()
+    return outcome
+
+
+def batch_transfer_detailed(from_user, to_user, actor=None, reason="离职批量移交",
+                            customer_ids=None, note=""):
+    """R6-3：批量移交，**逐条校验接收人在职与数据范围，失败条目单列原因**。
+
+    单条用 savepoint 包住：接收人不在职 / 数据范围不覆盖该客户 → 该条失败（原因
+    写进结果），其余条目照常落库；不整批单事务回滚。
+    """
+    actor = actor or current_user
+    ids = _owned_private_customer_ids(from_user, customer_ids)
+    outcome = BatchOutcome(to_user=to_user)
+    for cid in ids:
+        try:
+            with db.session.begin_nested():
+                customer = _locked_customer(cid)
+                if customer is None or customer.pool_status != pool_rules.PRIVATE:
+                    raise TransferError("客户已不在私有状态，跳过")
+                reason_text = validate_receiver_for_customer(customer, to_user)
+                if reason_text:
+                    raise TransferError(reason_text)
+                from_user_obj = customer.owner
+                old_dept_id = customer.dept_id
+                customer.owner_id = to_user.id
+                customer.owner_name = to_user.real_name
+                # R3-3 同口径：归属部门无条件取接收人部门
+                customer.dept_id = to_user.dept_id
+                customer.release_reason = None
+                _log(customer, ACTION_TRANSFER, from_user_obj, to_user, actor, reason,
+                     "manual", note or "离职批量移交", old_dept_id, customer.dept_id)
+            outcome.add(customer, ok=True, action=ACTION_TRANSFER)
+        except Exception as exc:  # noqa: BLE001 —— 单条失败不阻断整批（R6-3）
+            outcome.add_by_id(cid, ok=False, action=ACTION_TRANSFER,
+                              reason=f"{type(exc).__name__}: {exc}")
+        db.session.commit()
+
+    if outcome.ok_count:
+        write_log("离职批量移交", "客户", from_user.real_name,
+                  f"移交 {outcome.ok_count} 家客户给 {to_user.real_name}"
+                  + (f"，失败 {outcome.fail_count} 条" if outcome.fail_count else ""),
+                  operator=user_name(_actor_id(actor)))
+        db.session.commit()
+    return outcome

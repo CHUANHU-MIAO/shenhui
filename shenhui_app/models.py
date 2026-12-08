@@ -11,6 +11,14 @@ from extensions import db
 from config import DEPT_MANAGER, SUPER_ADMIN, module_enabled
 from utils import money
 
+# 账号状态三态（R6-1 / R6-8，V1.3 §九）。
+# 在职 = 启用（沿用旧字面量，兼容既有登录/权限判定）；冻结 = 可由复核恢复；
+# 停用 = 离职/移除后的终态。只有「启用」能登录。
+USER_STATUS_ACTIVE = "启用"
+USER_STATUS_FROZEN = "冻结"
+USER_STATUS_DISABLED = "停用"
+USER_STATUSES = (USER_STATUS_ACTIVE, USER_STATUS_FROZEN, USER_STATUS_DISABLED)
+
 
 class Money(db.TypeDecorator):
     """金额列类型：PostgreSQL numeric(14,2)，读写统一量化到分。"""
@@ -135,7 +143,19 @@ class User(db.Model, UserMixin):
     email = db.Column(db.String(128))
     password_hash = db.Column(db.String(255), nullable=False)
     must_change_password = db.Column(db.Boolean, default=False)
-    status = db.Column(db.String(16), default="启用")
+    status = db.Column(db.String(16), default=USER_STATUS_ACTIVE)
+    # R6-1 / D72：会话纪元。停用/冻结/恢复时自增，登录时把当时的值写进会话；
+    # ``load_user`` 回查 status 与会话纪元，值不一致即判定会话失效——已登录的
+    # cookie 立刻失效，而不是"下次登录才生效"。默认 0，非空。
+    session_epoch = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0"),
+    )
+    # R6-8 / D74：冻结时的角色与授权快照。冻结（离职/移除）时记录，复核恢复时
+    # 按此原样复原，避免冻结期间角色/授权被改后恢复成"错身"。
+    frozen_role_id = db.Column(db.Integer, db.ForeignKey("roles.id"))
+    frozen_dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    frozen_grants = db.Column(db.Text)  # JSON：冻结时该用户有效联系授权点编码列表
+    frozen_at = db.Column(db.DateTime)
     # CRM 业务身份：由角色的名字决定（总经理 / 部门经理 / 员工），这两个布尔列
     # 保留为旧库兼容与查询索引（如“找本部门经理”），init-db 会按角色回写。
     # 超管看全部；总经理看全部销售部门；部门经理看本部门；员工只看自己。
@@ -143,8 +163,10 @@ class User(db.Model, UserMixin):
     is_general_manager = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
 
-    dept = db.relationship("Dept")
-    role = db.relationship("Role")
+    dept = db.relationship("Dept", foreign_keys=[dept_id])
+    role = db.relationship("Role", foreign_keys=[role_id])
+    frozen_role = db.relationship("Role", foreign_keys=[frozen_role_id])
+    frozen_dept = db.relationship("Dept", foreign_keys=[frozen_dept_id])
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -159,6 +181,16 @@ class User(db.Model, UserMixin):
     def is_dept_admin(self):
         """部门经理（旧称部门管理员）：可看本部门账号，能否增删改另由矩阵 dept:edit 决定。"""
         return bool(self.role and self.role.name == DEPT_MANAGER)
+
+    @property
+    def can_login(self):
+        """只有「启用」（在职）账号允许登录；冻结/停用一律禁止（R6-1/R6-8）。"""
+        return (self.status or USER_STATUS_ACTIVE) == USER_STATUS_ACTIVE
+
+    def bump_session_epoch(self):
+        """会话纪元 +1：让所有已签发的登录 cookie 立刻失效（R6-1/D72）。"""
+        self.session_epoch = int(self.session_epoch or 0) + 1
+        return self.session_epoch
 
     def has_permission(self, module, action="view"):
         """权限按部门判定：部门矩阵行决定该部门所有人的模块权限；超管直通。
@@ -179,6 +211,18 @@ class User(db.Model, UserMixin):
             dept_id=self.dept_id, module=module, action=action, allowed=True
         ).first()
         return p is not None
+
+
+@event.listens_for(User.status, "set")
+def _bump_session_epoch_on_status_change(target, value, oldvalue, initiator):
+    """账号状态变更（启用↔冻结↔停用）即自增会话纪元（R6-1/D72）。
+
+    任何入口（管理员路由、组织同步、服务层）改 ``status`` 都会触发，已登录的
+    cookie 下一次请求即被 ``load_user`` 判为失效——不再依赖"在各路由里各写一遍"。
+    仅在**值确实变化**时自增：夹具里同值写 ``status="启用"`` 不会误增纪元。
+    """
+    if isinstance(oldvalue, str) and isinstance(value, str) and value != oldvalue:
+        target.session_epoch = int(target.session_epoch or 0) + 1
 
 
 class Permission(db.Model):
@@ -410,6 +454,14 @@ class Customer(db.Model):
     recycle_candidates = db.relationship(
         "CustomerRecycleCandidate", back_populates="customer",
         cascade="all, delete-orphan", order_by="CustomerRecycleCandidate.created_at",
+    )
+    # 历史寄样记录（V1.3 §11.5 L911-913「客户详情页按客户 ID 拉取历史寄样记录」）。
+    # viewonly=True：样品数据是**只读接入**（L850-851 本系统不发起/不审批），
+    # 这条关系只用于客户详情页展示，不参与 flush、不会在客户删除时回写 FK。
+    # 排序在读取侧用 id 倒序表达「最新在前」，与台账页口径一致。
+    sample_mails = db.relationship(
+        "SampleMail", viewonly=True,
+        order_by="SampleMail.id.desc()",
     )
 
 
@@ -1113,6 +1165,76 @@ class CustomerTransfer(db.Model):
     to_dept = db.relationship("Dept", foreign_keys=[to_dept_id])
 
 
+class HandoverBatch(db.Model):
+    """离职交接批次快照（R6-7 / D74）。
+
+    在**批次内**生成：把该员工名下客户在交接开始那一刻的数量固化下来，避免交接
+    过程中客户被他人认领/移交导致"数字对不上"。部门经理确认后归档。
+
+    计数口径：``customer_count`` = 名下私有客户（批次内快照）；``transferred`` /
+    ``released`` / ``unhandled`` 三者之和应等于 ``customer_count``（未处理的含
+    失败与未勾选）。``status``：draft → confirmed（部门经理确认归档）。
+    """
+    __tablename__ = "handover_batches"
+    __table_args__ = (
+        db.Index("ix_handover_batches_owner_created", "owner_id", "created_at"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    owner_name = db.Column(db.String(64))
+    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    operator_name = db.Column(db.String(64))
+    reason = db.Column(db.Text)
+    customer_count = db.Column(db.Integer, nullable=False, default=0)
+    transferred_count = db.Column(db.Integer, nullable=False, default=0)
+    released_count = db.Column(db.Integer, nullable=False, default=0)
+    unhandled_count = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(16), nullable=False, default="draft", index=True)
+    confirmed_by = db.Column(db.Integer, db.ForeignKey("users.id"))
+    confirmed_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+    owner = db.relationship("User", foreign_keys=[owner_id])
+    dept = db.relationship("Dept")
+    operator = db.relationship("User", foreign_keys=[operator_id])
+    confirmer = db.relationship("User", foreign_keys=[confirmed_by])
+    items = db.relationship(
+        "HandoverBatchItem", back_populates="batch", cascade="all, delete-orphan",
+        order_by="HandoverBatchItem.id",
+    )
+
+
+class HandoverBatchItem(db.Model):
+    """交接批次逐条明细（R6-3「失败条目单独列出原因」的落库载体）。
+
+    ``action``：transfer / release / unhandled；``result``：ok / failed；
+    ``reason``：失败原因（接收人不在职、超出数据范围、无继续维护价值等）。
+    """
+    __tablename__ = "handover_batch_items"
+    __table_args__ = (
+        db.Index("ix_handover_batch_items_batch", "batch_id", "result"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(
+        db.Integer, db.ForeignKey("handover_batches.id"), nullable=False, index=True
+    )
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"))
+    customer_no = db.Column(db.String(32))
+    customer_name = db.Column(db.String(255))
+    action = db.Column(db.String(16), nullable=False, default="unhandled")
+    result = db.Column(db.String(16), nullable=False, default="failed")
+    reason = db.Column(db.Text)
+    to_user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    to_user_name = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    batch = db.relationship("HandoverBatch", back_populates="items")
+    customer = db.relationship("Customer")
+    to_user = db.relationship("User", foreign_keys=[to_user_id])
+
+
 class CustomerRelation(db.Model):
     """客户关联：有序客户对只存一条，双向查询同一记录。"""
     __tablename__ = "customer_relations"
@@ -1225,10 +1347,30 @@ class SyncLog(db.Model):
 
 
 class SampleMail(db.Model):
-    """样品邮寄记录：从钉钉审批流同步，process_instance_id 唯一幂等。"""
+    """样品邮寄记录：从钉钉审批流同步，process_instance_id 唯一幂等。
+
+    W6-B（V1.3 §11：表 11-2 / L909 / L911-913 / §14）在本表上补齐：
+
+    * 客户关联：``customer_id``（外键 ``customers.id``）+ **冗余** ``customer_name``
+      —— 客户未匹配时允许为空并标 ``link_status='未关联'``，由业务在台账中人工关联
+      （L904-905），冗余名称保证未关联时仍可检索（L911-912）；
+    * 申请人原文（``applicant_name`` / ``applicant_dept``）与起止时间
+      （``started_at`` / ``finished_at``）—— 起止时间此前**从不写入**（D78）；
+    * 审批状态中文枚举（``approval_status``，表 11-2「审批状态」行）与
+      来源更新时间 ``source_updated_at``（L909 幂等判重依据）；
+    * 字段缺失标注 ``field_missing``（L903「留空并在记录上标注」）；
+    * 明细子表见 :class:`SampleExpressItem`（L912「一单多样品」）。
+
+    表名保持 ``sample_mails``：AGENTS §6.4 禁止直接改名；§14 的 ``sample_express``
+    是目标模型名，改名留待后续专项（审计「表名与 §14 目标不一致」行已登记）。
+    旧列 ``status``（待确认/已确认/作废）语义不变，勿与新列 ``approval_status`` 混用。
+    """
     __tablename__ = "sample_mails"
     __table_args__ = (
         db.UniqueConstraint("process_instance_id", name="uq_sample_mail_instance"),
+        db.Index("ix_sample_mails_approval_status", "approval_status"),
+        db.Index("ix_sample_mails_link_status", "link_status"),
+        db.Index("ix_sample_mails_started_at", "started_at"),
     )
     id = db.Column(db.Integer, primary_key=True)
     process_instance_id = db.Column(db.String(128), nullable=False, index=True)
@@ -1236,6 +1378,12 @@ class SampleMail(db.Model):
     applicant_unionid = db.Column(db.String(128))
     employee_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    # 客户关联（表 11-2 客户名称行 + L911-912「客户关联字段存客户 ID 与冗余名称」）
+    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), index=True)
+    customer_name = db.Column(db.String(255))
+    # 申请人原文：与员工表关联用于按人统计，未匹配到账号时仍保留原文
+    applicant_name = db.Column(db.String(64))
+    applicant_dept = db.Column(db.String(64))
     sample_name = db.Column(db.String(255))
     receiver = db.Column(db.String(64))
     receiver_phone = db.Column(db.String(32))
@@ -1245,13 +1393,87 @@ class SampleMail(db.Model):
     mail_date = db.Column(db.Date)
     status = db.Column(db.String(16), default="待确认", index=True)   # 待确认 / 已确认 / 作废
     dingtalk_status = db.Column(db.String(16))                        # COMPLETED / TERMINATED
+    # 审批状态中文枚举：审批中 / 已通过 / 已拒绝 / 已撤销 / 已终止 / 未知
+    approval_status = db.Column(db.String(16))
+    # 客户关联标记：未关联 / 已关联（表 11-2 客户名称行「匹配不上标注未关联」）
+    link_status = db.Column(
+        db.String(16), nullable=False, default="未关联",
+        server_default=db.text("'未关联'"),
+    )
+    field_missing = db.Column(db.Text)                                 # 缺失字段标注（L903）
+    started_at = db.Column(db.DateTime)                                # 审批发起时间
+    finished_at = db.Column(db.DateTime)                               # 审批完成时间
+    # 来源更新时间：L909「以实例 ID 与更新时间做幂等」的比对基准
+    source_updated_at = db.Column(db.DateTime, index=True)
     submitted_at = db.Column(db.DateTime)
     approved_at = db.Column(db.DateTime)
     raw_form = db.Column(db.Text)                                      # 原始表单 JSON 快照
     created_at = db.Column(db.DateTime, default=datetime.now)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
     employee = db.relationship("User")
     dept = db.relationship("Dept")
+    customer = db.relationship("Customer", viewonly=True)
+    items = db.relationship(
+        "SampleExpressItem", back_populates="express", viewonly=False,
+        cascade="all, delete-orphan", order_by="SampleExpressItem.id",
+    )
+
+
+class SampleExpressItem(db.Model):
+    """寄样明细子表（V1.3 §11.5 L912、§14 目标模型 ``sample_express_items``）。
+
+    表 11-2「样品名称与数量」要求**支持多行明细**（一单多样品），故明细行单独建表；
+    ``express_id`` 指向 :class:`SampleMail`，随主记录删除（delete-orphan）。
+    """
+    __tablename__ = "sample_express_items"
+    id = db.Column(db.Integer, primary_key=True)
+    express_id = db.Column(
+        db.Integer, db.ForeignKey("sample_mails.id"), nullable=False, index=True,
+    )
+    product_name = db.Column(db.String(255))
+    qty = db.Column(db.Numeric(12, 2))
+    unit = db.Column(db.String(16))
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    express = db.relationship("SampleMail", back_populates="items")
+
+    @property
+    def qty_label(self):
+        """数量展示文本：去掉 Decimal 的尾随零（2.00 → 2，1.50 → 1.5）。"""
+        if self.qty is None:
+            return ""
+        from decimal import Decimal
+
+        return format(Decimal(self.qty).normalize(), "f")
+
+
+class SampleReconcileLog(db.Model):
+    """样品快递完整性对账与补数记录（V1.3 L873-876）。
+
+    每日对比**最近 7 天**数据完整性：远端应拉取数、本地已有数、补拉成功数、
+    仍缺失的实例 ID（``missing_ids`` 存 JSON 数组，供人工重试，L876）、未关联客户数
+    与字段缺失数；差异写本表（``/samples/reconcile`` 可查看与重试）。
+    ``status``：成功 / 部分失败 / 失败。
+    """
+    __tablename__ = "sample_reconcile_logs"
+    id = db.Column(db.Integer, primary_key=True)
+    window_start = db.Column(db.DateTime, nullable=False)
+    window_end = db.Column(db.DateTime, nullable=False)
+    days = db.Column(db.Integer, nullable=False, default=7)
+    remote_count = db.Column(db.Integer, nullable=False, default=0)
+    local_count = db.Column(db.Integer, nullable=False, default=0)
+    filled_count = db.Column(db.Integer, nullable=False, default=0)   # 补拉成功数
+    missing_count = db.Column(db.Integer, nullable=False, default=0)  # 对账时仍缺的条数
+    failed_count = db.Column(db.Integer, nullable=False, default=0)   # 补拉失败条数
+    unmatched_count = db.Column(db.Integer, nullable=False, default=0)
+    missing_field_count = db.Column(db.Integer, nullable=False, default=0)
+    missing_ids = db.Column(db.Text)                                  # JSON：应拉未拉的实例 ID
+    status = db.Column(db.String(16), nullable=False, default="成功")
+    detail = db.Column(db.Text)
+    retry_count = db.Column(db.Integer, nullable=False, default=0)
+    retried_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=datetime.now, index=True)
 
 
 # ---------------------------------------------------------------- 智能体审计

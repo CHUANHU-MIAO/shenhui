@@ -43,6 +43,18 @@ def _guard():
         abort(404)
 
 
+def _agent_guard():
+    """§12.5：客户关系智能体按 ``agent.customer_agent`` 授权点控制。
+
+    未授权账号入口 403（V1.3 §12.5：入口不可见、接口 403、不产生模型调用与费用）。
+    授权判定统一走 ``crm_agent_service.agent_authorized``（唯一口径）。
+    """
+    from services import crm_agent_service as agent
+
+    if not agent.agent_authorized(build_permission_context(current_user)):
+        abort(403)
+
+
 def _customer(cid):
     customer = db.session.get(Customer, cid)
     if customer is None or customer.is_deleted:
@@ -70,6 +82,17 @@ def _tpl_can_review_recycle():
     ``can_review_customer`` 服务端强制（AGENTS §2.3）。
     """
     return recycle.can_review_list(build_permission_context(current_user))
+
+
+@bp.app_template_global("can_use_agent")
+def _tpl_can_use_agent():
+    """模板显隐：能否使用「客户关系智能体」（V1.3 §12.5 授权点）。
+
+    纯观感；真正的 403 判定在 ``_agent_guard()`` / ``crm_agent_service.chat``。
+    """
+    from services import crm_agent_service as agent
+
+    return agent.agent_authorized(build_permission_context(current_user))
 
 
 # -------------------------------------------------------------- 公共客户池
@@ -534,6 +557,7 @@ def _stale_threshold():
 def assistant_page():
     """智能体入口：只在该账号可见范围回答问题。"""
     _guard()
+    _agent_guard()
     from services import ai_gateway
     # 示例问题里的天数取系统配置（R5-3 默认 30），不在模板里写死数字（D58）
     return render_template("crm_assistant.html", ready=ai_gateway.available(),
@@ -544,8 +568,9 @@ def assistant_page():
 @login_required
 @module_permission("customer", "view")
 def assistant_message():
-    """智能体问答：只读工具，身份只认 session。"""
+    """智能体问答：只走白名单工具，身份只认 session。"""
     _guard()
+    _agent_guard()  # §12.5：未授权直接 403，不产生模型调用与费用
     from flask import jsonify
     from services import crm_agent_service as agent
     from utils.ai_ocr import AiError

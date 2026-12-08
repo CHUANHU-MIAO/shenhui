@@ -13,7 +13,11 @@
     <a class="btn ghost" href="{{ url_for('custom_fields.list_fields') }}" title="增删客户的扩展字段">字段设置</a>
     <a class="btn ghost" href="{{ url_for('customers.import_customers') }}">批量导入</a>
     {% endif %}
+    {# D44：导出受「导出授权」约束（协办人默认不可导出），无授权时不渲染入口；
+       服务端 export_customers 仍会独立 403，前端只是配合（AGENTS §2.3）。 #}
+    {% if can_export %}
     <a class="btn ghost" href="{{ url_for('customers.export_customers', **filters) }}">导出 Excel</a>
+    {% endif %}
     {% if current_user.has_permission('customer','edit') %}
     <a class="btn" href="{{ url_for('customers.new_customer') }}" onclick="shOpen('{{ url_for('customers.new_customer') }}?embed=1','新建客户');return false">+ 新建客户</a>
     {% endif %}

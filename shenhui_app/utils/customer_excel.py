@@ -33,6 +33,82 @@ FIELD_KEYS = [key for _h, key, _r, _w in CUSTOMER_COLUMNS]
 HEADER_BY_KEY = {key: header for header, key, _r, _w in CUSTOMER_COLUMNS}
 
 
+# ---------------------------------------------------------------------------
+# 客户档案「导出字段白名单」（V1.3 表 2-2 / F1-6 / Q-export）
+#
+# 与导入模板（`CUSTOMER_COLUMNS`）**刻意分开**：导入列集合由查重的字段口径决定，
+# 导出列集合由「最小披露」决定，两者的变更原因不同，共用一个列表会让改一边就动
+# 另一边。白名单是**配置项**（设置 → 客户维护设置 → 导出字段白名单），
+# 页面里不写死任何字段名（AGENTS §2.7）。
+#
+# Q-export 建议默认 12 列，且**默认排除联系人手机与税号**：
+#   * 默认 12 列见 `DEFAULT_EXPORT_FIELD_KEYS`；
+#   * `EXPORT_SENSITIVE_FIELDS` 为表 2-2 点名的敏感字段，默认关闭、设置页有警示。
+# ---------------------------------------------------------------------------
+
+# 导出字段目录：(表头, 字段键, 列宽)。顺序即导出列顺序。
+EXPORT_COLUMNS = [
+    ("客户名称", "name", 34),
+    ("客户编号", "customer_no", 16),
+    ("客户类型", "type", 12),
+    ("所属行业", "industry", 16),
+    ("地区", "region", 18),
+    ("客户阶段", "stage", 10),
+    ("客户等级", "level", 10),
+    ("状态", "status", 12),
+    ("负责人", "owner_name", 12),
+    ("主联系人", "contact_name", 14),
+    ("地址", "address", 30),
+    ("备注", "remark", 30),
+    # ---- 以下三项默认关闭（Q-export：默认排除联系人手机与税号）----
+    ("地区编码", "region_code", 14),
+    ("统一社会信用代码", "tax_no", 22),
+    ("联系人手机", "contact_phone", 16),
+]
+
+EXPORT_FIELD_KEYS = tuple(key for _h, key, _w in EXPORT_COLUMNS)
+EXPORT_HEADER_BY_KEY = {key: header for header, key, _w in EXPORT_COLUMNS}
+
+# 表 2-2「手机号等敏感字段按角色脱敏」：默认不进导出，勾选需管理员显式确认
+EXPORT_SENSITIVE_FIELDS = ("tax_no", "contact_phone")
+
+# 默认 12 列：Q-export 建议值；不含税号、联系人手机，也不含默认关闭的地区编码
+DEFAULT_EXPORT_FIELD_KEYS = (
+    "name", "customer_no", "type", "industry", "region", "stage",
+    "level", "status", "owner_name", "contact_name", "address", "remark",
+)
+
+# 设置项键名（settings 表；空值 = 回落默认白名单）
+EXPORT_FIELDS_SETTING = "crm_export_fields"
+
+
+def export_field_keys() -> tuple:
+    """当前生效的导出字段白名单（设置页可配）。
+
+    规则：按目录顺序过滤非法/未知键；空值或全部非法 → 回落默认 12 列
+    （不允许「一列都不导」这种无意义配置，也不允许未知键写进日志口径）。
+    """
+    from models import get_setting
+
+    raw = str(get_setting(EXPORT_FIELDS_SETTING, "") or "")
+    picked = {item.strip() for item in raw.split(",") if item.strip()}
+    valid = tuple(key for key in EXPORT_FIELD_KEYS if key in picked)
+    return valid or DEFAULT_EXPORT_FIELD_KEYS
+
+
+def export_field_catalog() -> list:
+    """设置页渲染用的字段目录（标签 / 是否敏感 / 是否默认勾选都来自同一份定义）。"""
+    return [
+        {
+            "key": key,
+            "header": header,
+            "sensitive": key in EXPORT_SENSITIVE_FIELDS,
+            "default_on": key in DEFAULT_EXPORT_FIELD_KEYS,
+        }
+        for header, key, _width in EXPORT_COLUMNS
+    ]
+
+
 def _cell_text(value):
     """单元格转文本：日期按 2026-03-01 输出，数字去掉多余的 .0。"""
     if value is None:
@@ -86,30 +162,42 @@ def build_xlsx(sheet_title, headers, rows, widths=None, notes=None):
     return stream
 
 
-def export_customers_xlsx(customers, fields=(), values_map=None):
-    """导出客户档案：固定列 + 当前启用的自定义字段列。"""
+def export_customers_xlsx(customers, fields=(), values_map=None, keys=None, contact_map=None):
+    """导出客户档案：**字段白名单**内的固定列 + 当前启用的自定义字段列。
+
+    ``keys`` 为当前生效的导出字段白名单（`export_field_keys()` 的返回值）；
+    为 None 时用默认白名单。列顺序恒与 `EXPORT_COLUMNS` 的目录顺序一致，
+    与管理员在设置页勾选的顺序无关（避免「改一次顺序变一次表头」）。
+    自定义字段列不在白名单内：它们由「字段设置」单独启用，属显式配置。
+    """
     values_map = values_map or {}
-    headers = [h for h, _k, _r, _w in CUSTOMER_COLUMNS] + [f.label for f in fields]
-    widths = [w for _h, _k, _r, w in CUSTOMER_COLUMNS] + [20 for _ in fields]
+    contact_map = contact_map or {}
+    keys = tuple(keys) if keys is not None else export_field_keys()
+    columns = [item for item in EXPORT_COLUMNS if item[1] in keys]
+    headers = [header for header, _key, _w in columns] + [f.label for f in fields]
+    widths = [width for _header, _key, width in columns] + [20 for _ in fields]
     rows = []
     for c in customers:
         custom = values_map.get(c.id, {})
-        row = [
-            c.name,
-            c.customer_no,
-            c.credit_code or "",
-            c.type or "",
-            c.industry or "",
-            c.region or "",
-            c.level or "",
-            c.status or "",
-            c.owner_name or (c.owner.real_name if c.owner else ""),
-            c.address or "",
-            c.remark or "",
-        ]
+        contact = contact_map.get(c.id)
+        row = [_export_cell(c, key, contact) for _header, key, _w in columns]
         row += [custom.get(f.field_key, "") for f in fields]
         rows.append(row)
     return build_xlsx("客户档案", headers, rows, widths=widths)
+
+
+def _export_cell(customer, key, contact=None):
+    """按字段键取值：导出与模板共用一份「字段 → 值」口径。"""
+    if key == "tax_no":
+        # 税号一律取新字段，旧库兼容回落到 credit_code（AGENTS §5.2）
+        return customer.tax_no or customer.credit_code or ""
+    if key == "owner_name":
+        return customer.owner_name or (customer.owner.real_name if customer.owner else "")
+    if key == "contact_name":
+        return (contact.name if contact else "") or ""
+    if key == "contact_phone":
+        return (contact.phone if contact else "") or ""
+    return getattr(customer, key, None) or ""
 
 
 def customer_template_xlsx(fields=()):

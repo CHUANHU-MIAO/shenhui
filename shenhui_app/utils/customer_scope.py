@@ -21,6 +21,7 @@ PermissionGrant 可作为角色之外的补充授权：
 - customer.edit.dept  / customer.edit.all
 - customer.transfer / customer.transfer.cross_dept
 - customer.release / customer.lock / customer.approve_claim
+- customer.export（导出：仅放开协办维度与公共池档案导出，见 `can_export_customer`）
 """
 from __future__ import annotations
 
@@ -166,17 +167,21 @@ def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
     """编辑客户主数据权限：主负责、本部门经理、总经理。
     协办人禁止编辑主数据。系统管理员不参与业务操作。
     """
-    # 公共池客户在认领形成归属前不提供完整档案（V1.3 §5.1），因此**任何人**都
-    # 不得编辑其主数据 —— 否则「仅开放名称与地区」会被编辑表单绕开（表单会渲染
-    # 税号/地址/备注）。这一条同时挡住两条实测可达的路径：
+    # 公共池客户在认领形成归属前不提供完整档案维护入口（V1.3 §5.1）：只有
+    # PUBLIC_ARCHIVE_ALLOWED_ROLES 里的角色例外，其余角色一律不得编辑其主数据 ——
+    # 否则「仅开放名称与地区」会被编辑表单绕开（表单会渲染税号/地址/备注）。
+    #
+    # A2 裁定（2026-12-08）把白名单从 `()` 放开为 `(总经理, 超管)`：这两个角色
+    # 既然可以看完整档案（详情/阶段/导出同一闸门），编辑入口也必须同口径放开，
+    # 否则会出现「详情能看、编辑 403」的自相矛盾。**部门经理与员工不变**：
+    # 这一句仍然挡住两条实测可达的路径：
     #   * 持 customer.edit.all 授权的员工（下方第 2 个分支）
     #   * 原归属部门的部门经理（下方第 3 个分支按 dept_id 匹配）
     # D66 已让释放真正清空 dept_id（含 0007 数据修订），因此经理分支本就不会再
     # 命中公共池客户；这里的显式短路仍然保留 —— 它是唯一不依赖数据自洽的防线
     # （导入 / 历史残留 / 未来新增的释放路径都可能绕过服务层），属纵深防御。
-    # 口径与 can_view_full_archive 的 PUBLIC_ARCHIVE_ALLOWED_ROLES 保持一致；
-    # 若日后放开该白名单，这里也要一起放开。
-    if is_public_pool_customer(customer):
+    # 口径与 can_view_full_archive 共用同一个常量，改一处即可同时收放读与写。
+    if is_public_pool_customer(customer) and ctx.role not in PUBLIC_ARCHIVE_ALLOWED_ROLES:
         return False
     if not customer_visible(customer, ctx):
         return False
@@ -264,6 +269,120 @@ def can_delete_customer(ctx: PermissionContext) -> bool:
     if ctx.role == SUPER:
         return False
     return ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_DELETE)
+
+
+# ---------------------------------------------------------------------------
+# 导出授权与导出数据范围（D18 / D44；V1.3 表 2-2、表 3-2、表 3-3「导出私有客户」）
+#
+# 基线口径：
+#   * 表 3-3「导出私有客户」：销售员工 **仅本人**、部门经理 **本部门**、总经理 **全部**；
+#   * 表 3-2：协办人「共同维护但不分担归属，不计业绩，**默认不可导出**」；
+#   * 表 2-2 数据保护：导出字段受白名单约束（白名单见 `utils/customer_excel.py`）；
+#   * F1-6：按权限范围导出、字段受白名单约束、**写导出日志**（见 `ExportLog`）。
+#
+# 因此「可见」≠「可导出」：`customer_query`（列表/详情）对协办人是放行的，
+# 导出必须另走本组函数 —— 否则协办人可整表导出（D44 实测缺陷）。
+# 唯一放开入口是授权点 `customer.export`（表 3-2 的「默认」二字）。
+# ---------------------------------------------------------------------------
+
+def can_export_customer(customer, ctx: PermissionContext) -> bool:
+    """单条客户能否进入「导出」结果集（表 3-2 / 表 3-3）。
+
+    * 可见性是**前置条件**（软删 / 越范围一律 False）；
+    * 总经理、超管：全部私有客户（超管沿用 D42 未收口前的过渡直通语义，
+      与 `blueprints/customers.py::_scope_allowed` 同口径）；
+    * 部门经理：本部门私有客户；
+    * 销售员工：**仅本人主负责**；协办人默认不可导出，只有下发
+      `customer.export` 授权点后才放开其协办客户（表 3-2「默认不可导出」）；
+    * 公共池客户：表 3-3「导出公共客户池」在员工/经理侧为**禁止**、总经理侧为
+      **按授权**，故一律要求持有 `customer.export` 授权点（fail-closed）。
+    """
+    if customer is None or getattr(customer, "is_deleted", False):
+        return False
+    if not customer_visible(customer, ctx):
+        return False
+    if is_public_pool_customer(customer):
+        # 公共池不进私有客户档案导出；确需导出池内档案时必须有授权点。
+        return ctx.role in (GM, SUPER) and ctx.has_grant(PermissionCode.CUSTOMER_EXPORT)
+    if ctx.role in (SUPER, GM):
+        return True
+    if ctx.role == MANAGER:
+        return ctx.dept_id is not None and customer.dept_id == ctx.dept_id
+    if ctx.role == STAFF:
+        if customer.owner_id == ctx.user_id:
+            return True
+        # 协办：默认不可导出，授权点下发后放开
+        return (ctx.has_grant(PermissionCode.CUSTOMER_EXPORT)
+                and _is_active_coowner(customer.id, ctx.user_id))
+    return False
+
+
+def can_export_customers(ctx: PermissionContext) -> bool:
+    """导出**入口**的能力判定（不含具体客户），决定路由是 403 还是出文件。
+
+    与 `can_export_customer` 的差别：这里回答「这个身份此刻有没有导出私有客户的
+    资格」，用于把「协办人点导出」判成 **403** 而不是「一个空 Excel」。
+
+    * 总经理 / 超管 / 部门经理：有资格（结果集仍由 :func:`customer_export_query` 收窄）；
+    * 销售员工：只有在「本人主负责」这一身份下才有资格（表 3-3「仅本人」），
+      或持有 `customer.export` 授权点；**纯协办人（本人无主负责客户）→ False**。
+    """
+    if ctx.role in (SUPER, GM, MANAGER):
+        return True
+    if ctx.role == STAFF:
+        if ctx.has_grant(PermissionCode.CUSTOMER_EXPORT):
+            return True
+        return (
+            db.session.query(Customer.id)
+            .filter(
+                Customer.is_deleted.is_(False),
+                Customer.pool_status == "private",
+                Customer.owner_id == ctx.user_id,
+            )
+            .first()
+            is not None
+        )
+    return False
+
+
+def customer_export_query(ctx: PermissionContext, *, include_public: bool = False):
+    """导出用的数据范围查询 = **可见范围 ∩ 导出范围**（表 3-3）。
+
+    先取统一数据范围函数 `customer_query`（列表/详情/看板/AI 工具同一口径），
+    再按角色叠加导出侧收窄。这样结构上保证「导出结果 ⊆ 可见结果」：
+    列表里看不到的客户永远不会因为导出而暴露；反之，导出比列表更窄 ——
+    员工分支只取「本人主负责」，不并入协办（表 3-2），除非持有
+    `customer.export` 授权点。软删/公共池的排除沿用 `customer_query` 的口径。
+    """
+    query = customer_query(ctx, include_public=include_public)
+    if ctx.role in (SUPER, GM):
+        return query
+    if ctx.role == MANAGER:
+        if ctx.dept_id is None:
+            return query.filter(false())
+        return query.filter(Customer.dept_id == ctx.dept_id)
+    if ctx.role == STAFF:
+        owned = [Customer.owner_id == ctx.user_id]
+        if ctx.has_grant(PermissionCode.CUSTOMER_EXPORT):
+            owned.append(Customer.id.in_(_active_coowner_subquery(ctx.user_id)))
+        return query.filter(or_(*owned))
+    # anon / 未匹配角色：`customer_query` 本身已 fail-closed
+    return query.filter(false())
+
+
+def export_scope_label(ctx: PermissionContext) -> str:
+    """导出范围的人话标签，写进 `ExportLog.filter_snapshot`（审计可读）。"""
+    if ctx.role == SUPER:
+        return "超管-全部私有客户"
+    if ctx.role == GM:
+        return "总经理-全部私有客户"
+    if ctx.role == MANAGER:
+        return "部门经理-本部门私有客户"
+    if ctx.role == STAFF:
+        if ctx.has_grant(PermissionCode.CUSTOMER_EXPORT):
+            return "员工-本人主负责∪协办（含授权点）"
+        return "员工-仅本人主负责"
+    return "无"
 
 
 # ---------------------------------------------------------------------------
@@ -369,14 +488,27 @@ def public_masked(customer: Customer) -> dict:
 
 # 公共池完整档案的角色白名单。
 #
-# 【安全默认，待客户澄清】当前为空 = 认领前对**任何角色**都不开放完整档案：
-#   * 销售员工 / 协办人：§5.1 直接约束对象；
-#   * 部门经理 / 总经理 / 超管：同样不开放。理由：公共客户在认领前**没有归属人**，
-#     「防止客户资源被无偿获取」对能认领、能指派的人同样成立；F2-3 认领审批只要求
-#     认领理由与跟进计划，未要求审批人先看完整档案（客户资源应经认领形成归属后再看）。
-# 澄清后若客户要求部门经理 / 总经理可看，把角色常量加入本元组即可，
-# 详情 / 编辑表单 / 档案导出三条入口同时生效，调用方无需改动。
-PUBLIC_ARCHIVE_ALLOWED_ROLES: tuple[str, ...] = ()
+# 【A2 客户裁定，2026-12-08】**公共池完整档案对总经理与超管开放**；
+# 部门经理与员工对公共池仍然只有「企业名称 + 所在地区」（V1.3 §5.1）。
+# 裁定原文见 `docs/待确认需求清单-发客户.md` A2 行。
+#
+#   * 总经理 / 超管：可以看完整档案（税号、地址、内部备注、联系人）；
+#   * 部门经理 / 销售员工 / 协办人 / 匿名：仍被 §5.1 拦截，只走 `/crm/public`
+#     的脱敏列表（`PUBLIC_FIELDS`），拿不到档案字段。
+#
+# 该白名单是**单一判定点**，四个档案类入口全部经由 `can_view_full_archive`：
+#   1. 详情页        `blueprints/customers.py::customer_detail` / `render_detail`
+#   2. 编辑表单      `blueprints/customers.py::edit_customer`（GET/POST）
+#   3. 阶段变更      `blueprints/customers.py::change_stage`
+#   4. 档案类导出    `blueprints/customers.py::export_customers` / `export_followups`
+# 另有移交页 `blueprints/crm.py::transfer` 复用同一闸门。
+# 写权限的耦合见 `can_edit_customer`：白名单角色在该客户上同时获得编辑权，
+# 其余角色一律 False（只改本元组即可同时收放读与写）。
+#
+# 范围边界（D88 未决项，现状不变）：`is_public_pool_customer` 只认 `public`，
+# 因此 `locked`（总经理锁定）客户**不**受本白名单约束 —— 锁定客户对 GM/SUPER
+# 照旧可看完整档案、对部门经理/员工照旧不可见（`customer_visible` 的 locked 分支）。
+PUBLIC_ARCHIVE_ALLOWED_ROLES: tuple[str, ...] = (GM, SUPER)
 
 # 拒绝时的统一提示（路由 302/403 都用它，口径唯一）
 PUBLIC_DETAIL_DENIED_MESSAGE = (
@@ -395,8 +527,9 @@ def can_view_full_archive(customer, ctx: PermissionContext | None = None) -> boo
     非公共池（private / locked）客户行为不变：可见性仍由 ``customer_visible`` 决定，
     本函数只回答「这个客户此刻有没有完整档案可看」。
 
-    公共池（认领前）一律 False，见 ``PUBLIC_ARCHIVE_ALLOWED_ROLES`` 的口径说明；
-    ``ctx`` 现在只用于该白名单，传 None（无请求上下文）时同样 fail-closed。
+    公共池（认领前）按 ``PUBLIC_ARCHIVE_ALLOWED_ROLES`` 判定（A2 裁定：
+    总经理 / 超管可看，部门经理 / 员工 / 协办 / 匿名仍不可看）；
+    ``ctx`` 只用于该白名单，传 None（无请求上下文）时同样 fail-closed。
     """
     if not is_public_pool_customer(customer):
         return True

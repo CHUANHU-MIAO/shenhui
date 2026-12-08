@@ -78,6 +78,66 @@
   </div>
 
   <div class="card">
+    <h2>健康度模型（V1.3 §12.4 / D58）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      健康度由四维度加权（默认 <b>{{ health.weights.followup_freq|int }} /
+      {{ health.weights.stale_days|int }} / {{ health.weights.stage|int }} /
+      {{ health.weights.deal|int }}</b>），得分映射为健康/关注/预警/停滞四级
+      （默认 <b>{{ health.levels[0]|int }}/{{ health.levels[1]|int }}/{{ health.levels[2]|int }}</b>）。
+      所有参数保存在 <code>health_rule_config</code> 表、写库即时生效，
+      <b>改完无需改代码、无需重启</b>；留空表示沿用已保存或基线默认值。
+      调整会记录变更人与新值（V1.3 §12.4）。
+    </p>
+    <div class="form-grid cols-4">
+      {% for dim in health.dimensions %}
+      <div class="field"><label>{{ dim.label }} 权重</label>
+        <input name="health_weight_{{ dim.key }}" type="number" min="0" max="100"
+               value="{{ health.weights[dim.key]|int }}">
+        <div class="muted small" style="margin-top:4px">{{ dim.hint }}</div>
+      </div>
+      {% endfor %}
+      <div class="field"><label>跟进频次目标条数</label>
+        <input name="health_followup_target" type="number" min="1" max="99"
+               value="{{ health.thresholds.followup_freq|int }}">
+        <div class="muted small" style="margin-top:4px">统计窗口内达到该条数即该维度满分（窗口见「健康度跟进频次窗口」）。</div>
+      </div>
+      <div class="field"><label>成交时效窗口（天）</label>
+        <input name="health_deal_window_days" type="number" min="1" max="3650"
+               value="{{ health.thresholds.deal|int }}">
+        <div class="muted small" style="margin-top:4px">距最近成交在该天数内（或当前成交阶段）→「成交情况」满分。</div>
+      </div>
+      <div class="field"><label>停滞·满分天数</label>
+        <input name="health_stale_full_days" type="number" min="1" max="3650"
+               value="{{ health.stale_bands[0]|int }}">
+        <div class="muted small" style="margin-top:4px">距最近进展不超过该天数 →「停滞天数」满分。</div>
+      </div>
+      <div class="field"><label>停滞·减半天数</label>
+        <input name="health_stale_half_days" type="number" min="1" max="3650"
+               value="{{ health.stale_bands[1]|int }}">
+        <div class="muted small" style="margin-top:4px">该天数内线性减半（须大于「满分天数」）。</div>
+      </div>
+      <div class="field"><label>停滞·归零天数</label>
+        <input name="health_stale_zero_days" type="number" min="1" max="3650"
+               value="{{ health.stale_bands[2]|int }}">
+        <div class="muted small" style="margin-top:4px">超过该天数计零（须大于「减半天数」）。</div>
+      </div>
+      <div class="field"><label>分级·健康（≥）</label>
+        <input name="health_level_healthy" type="number" min="0" max="100"
+               value="{{ health.levels[0]|int }}">
+      </div>
+      <div class="field"><label>分级·关注（≥）</label>
+        <input name="health_level_attention" type="number" min="0" max="100"
+               value="{{ health.levels[1]|int }}">
+      </div>
+      <div class="field"><label>分级·预警（≥）</label>
+        <input name="health_level_warning" type="number" min="0" max="100"
+               value="{{ health.levels[2]|int }}">
+        <div class="muted small" style="margin-top:4px">低于「预警」阈值即「停滞」；三项须递减。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>开放部门</h2>
     <p class="muted small" style="margin:-6px 0 12px">
       一期只给销售部门开放。勾选的部门才能看到「客户维护」下的客户池、进展看板、
@@ -168,6 +228,36 @@
         <div class="muted small" style="margin-top:4px">保存后立即生效，无需重启。</div>
       </div>
     </div>
+  </div>
+
+  <div class="card">
+    <h2>导出字段白名单（V1.3 表 2-2 / F1-6 / Q-export）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      导出的列集合由本白名单控制（<b>不硬编码在页面里</b>）：勾选哪些列就导出哪些列，
+      勾掉的列不会出现在 Excel 里，也会如实写进导出日志的 <code>field_scope</code>。
+      默认勾选 <b>{{ export_fields.default_count }}</b> 列，并按 Q-export 建议
+      <b>默认排除联系人手机与税号</b>（表 2-2 敏感字段，带「敏感」标记）。
+      一个都不勾 = 回落默认白名单，不会导出零列文件。
+    </p>
+    <div class="form-grid cols-4">
+      {% for item in export_fields.catalog %}
+      <label class="field" style="display:flex;align-items:center;gap:8px">
+        <input type="checkbox" name="crm_export_fields" value="{{ item.key }}"
+               {{ 'checked' if item.key in export_fields.selected }}>
+        <span>{{ item.header }}
+          {% if item.sensitive %}<span class="tag" title="表 2-2 敏感字段，默认不导出">敏感</span>{% endif %}
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    <p class="muted small">
+      当前生效：{{ export_fields.labels|join('、') }}
+    </p>
+    <p class="muted small">
+      自定义字段（「字段设置」里启用的）不受本白名单约束，始终附在固定列之后。
+      导出还必须过「导出授权」：主负责人、本部门经理、总经理/超管可导；
+      协办人默认不可导出（表 3-2），需要单独下发 <code>customer.export</code> 授权点。
+    </p>
   </div>
 
   <div class="card">

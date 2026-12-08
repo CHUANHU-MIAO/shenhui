@@ -62,6 +62,9 @@ SECTION_KEYS = {
         "crm_dup_scan_limit", "crm_dup_relation_note_required",
         # V1.3 R7-6：单个客户有效关联上限（默认 20 条，可配置）
         "crm_relation_max",
+        # V1.3 表 2-2 / F1-6 / Q-export：导出字段白名单（默认 12 列，
+        # 默认排除联系人手机与税号；可配置，不硬编码在页面里）
+        "crm_export_fields",
     ],
     "dingtalk": [
         "dingtalk_app_key", "dingtalk_app_secret", "dingtalk_corp_id",
@@ -79,6 +82,16 @@ SECTION_TITLES = {
     "basic": "基础设置",
     "logs": "最近操作",
 }
+
+# 健康度参数键（V1.3 §12.4 / D58）：不进 system_settings 表，而是写 ``health_rule_config``。
+# 在 save_settings() 的 crm 分区里单独处理，其余分区一律不碰（避免交叉清空）。
+HEALTH_CONFIG_KEYS = (
+    "health_weight_followup_freq", "health_weight_stale_days",
+    "health_weight_stage", "health_weight_deal",
+    "health_followup_target", "health_deal_window_days",
+    "health_stale_full_days", "health_stale_half_days", "health_stale_zero_days",
+    "health_level_healthy", "health_level_attention", "health_level_warning",
+)
 
 # 上次 AI 连接测试结果（仅内存，重启即清）：user_id -> result
 _AI_TEST_CACHE = {}
@@ -189,6 +202,36 @@ def _crm_deadline_values():
     return recycle_service.settings_snapshot()
 
 
+def _crm_export_values():
+    """导出字段白名单的当前生效值（V1.3 表 2-2 / F1-6 / Q-export）。
+
+    目录、默认值、敏感字段清单全部来自 ``utils.customer_excel``：页面不复制
+    字段名与列数，避免「设置页显示 12 列、导出实际 11 列」这种漂移（AGENTS §2.7）。
+    """
+    from utils import customer_excel
+
+    keys = customer_excel.export_field_keys()
+    return {
+        "catalog": customer_excel.export_field_catalog(),
+        # 键名避开 "keys"：Jinja 里 `export_fields.keys` 会命中 dict.keys 方法
+        "labels": [customer_excel.EXPORT_HEADER_BY_KEY[key] for key in keys],
+        "selected": set(keys),
+        "default_count": len(customer_excel.DEFAULT_EXPORT_FIELD_KEYS),
+        "sensitive": set(customer_excel.EXPORT_SENSITIVE_FIELDS),
+    }
+
+
+def _crm_health_values():
+    """健康度维度/权重/阈值/分级的当前生效值 + 维度元数据（V1.3 §12.4 / D58）。
+
+    默认值与键名全部来自 ``services.customer_health_service``：设置页只渲染，
+    不复制任何数字，避免「页面显示一套、评分实际另一套」（AGENTS §2.7）。
+    """
+    from services import customer_health_service as health
+
+    return health.snapshot()
+
+
 def _render_settings(tab):
     from jobs.backup_job import list_backups
 
@@ -197,6 +240,8 @@ def _render_settings(tab):
         extra["dup"] = _crm_dup_values()
         extra["relation"] = _crm_relation_values()
         extra["deadline"] = _crm_deadline_values()
+        extra["export_fields"] = _crm_export_values()
+        extra["health"] = _crm_health_values()
     return render_template(
         f"settings_{tab}.html",
         s=_settings_values(),
@@ -303,6 +348,21 @@ def save_settings():
             ids = [x.strip() for x in request.form.getlist(key) if x.strip().isdigit()]
             set_setting(key, ",".join(ids))
             continue
+        # 导出字段白名单同样是复选框组，但语义是"回落默认"而不是"清空"：
+        # 一列都不导没有意义，空值 = 用默认 12 列（口径见 utils.customer_excel）。
+        if section == "crm" and key == "crm_export_fields":
+            from utils import customer_excel
+
+            picked = [item.strip() for item in request.form.getlist(key) if item.strip()]
+            valid = [k for k in customer_excel.EXPORT_FIELD_KEYS if k in picked]
+            if not valid:
+                set_setting(key, "")
+                flash("未勾选任何导出字段，已回落默认白名单。", "error")
+            else:
+                set_setting(key, ",".join(valid))
+                if len(valid) != len(picked):
+                    flash("导出字段白名单含未知列名，已按已知字段保存。", "error")
+            continue
         if key not in request.form:
             continue  # 其他页面的字段不在这次提交里，绝不能清掉
         value = request.form.get(key, "")
@@ -317,6 +377,16 @@ def save_settings():
                 flash("字段映射不是合法的 JSON 对象，本次未保存该项。", "error")
                 continue
         set_setting(key, value.strip())
+
+    # 健康度参数（V1.3 §12.4 / D58）不进 system_settings，写 health_rule_config：
+    # 与 SECTION_KEYS 分开处理，避免把配置写错表；表里没有的字段保持原值不动。
+    if section == "crm":
+        from services import customer_health_service as health
+
+        payload = {k: request.form.get(k) for k in HEALTH_CONFIG_KEYS
+                   if k in request.form}
+        if health.save_health_config(payload, updated_by=current_user.id):
+            flash("健康度参数已更新（改完即生效，无需改代码）。", "success")
 
     # 老库兼容：加密方式同步回 smtp_use_tls（老作业只读这个键）
     if "smtp_security" in request.form:

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}对账与补数记录 · 样品快递{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('samples.list_samples') }}">样品快递台账</a><i>/</i><b>对账与补数</b>{% endblock %}
+{% block content %}
+
+{# V1.3 L873-876：每日对比最近 7 天完整性，缺失自动补拉；差异写补数日志，
+   人工可查看与重试（重试按钮 → POST /samples/reconcile/<id>/retry）。 #}
+<div class="page-head">
+  <div>
+    <h1>对账与补数记录</h1>
+    <div class="sub">
+      比对最近 <b>{{ days }}</b> 天远端审批实例与本地台账：缺失自动补拉，差异写入本页；
+      {% if last_ok %}最近一次成功：<b>{{ last_ok.strftime('%Y-%m-%d %H:%M') }}</b>{% else %}尚无成功记录{% endif %}
+      · 定时入口 <span class="mono">python -m jobs.sample_reconcile_job</span>
+    </div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('samples.list_samples') }}">返回台账</a></div>
+</div>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+  <table>
+    <thead><tr>
+      <th style="width:150px">执行时间</th>
+      <th style="width:170px">对账窗口</th>
+      <th class="right" style="width:80px">应拉取</th>
+      <th class="right" style="width:80px">本地已有</th>
+      <th class="right" style="width:80px">补拉</th>
+      <th class="right" style="width:80px">仍缺失</th>
+      <th class="right" style="width:90px">未关联</th>
+      <th class="right" style="width:100px">字段缺失</th>
+      <th style="width:90px">结果</th>
+      <th style="min-width:200px">仍缺失实例</th>
+      <th style="width:90px"></th>
+    </tr></thead>
+    <tbody>
+      {% for r in logs %}
+      <tr>
+        <td class="nowrap">{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '—' }}{% if r.retry_count %}<div class="sub2">已重试 {{ r.retry_count }} 次</div>{% endif %}</td>
+        <td class="nowrap sub2">{{ r.window_start.strftime('%m-%d %H:%M') if r.window_start else '—' }} ~ {{ r.window_end.strftime('%m-%d %H:%M') if r.window_end else '—' }}</td>
+        <td class="right num">{{ r.remote_count }}</td>
+        <td class="right num">{{ r.local_count }}</td>
+        <td class="right num">{{ r.filled_count }}</td>
+        <td class="right num">{{ r.missing_count }}</td>
+        <td class="right num">{{ r.unmatched_count }}</td>
+        <td class="right num">{{ r.missing_field_count }}</td>
+        <td><span class="badge {{ 'ok' if r.status == '成功' else 'warn' }}">{{ r.status }}</span></td>
+        <td class="sub2 mono" style="word-break:break-all">{{ (r.missing_ids or '')[:120] or '—' }}</td>
+        <td class="actions nowrap">
+          {% if r.missing_ids %}
+          <form method="post" action="{{ url_for('samples.retry_reconcile', lid=r.id) }}" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn link sm" type="submit">重试补拉</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="11">
+        <div class="empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19V5M4 19h16"/><path d="M7 15l3.5-4 3 2.5L18 7"/></svg>
+          <p>还没有对账记录</p>
+          <span>由计划任务每日执行 <span class="mono">python -m jobs.sample_reconcile_job</span> 后在此查看差异与补数结果</span>
+        </div>
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

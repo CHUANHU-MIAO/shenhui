@@ -67,11 +67,19 @@
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>
         <span class="tx">进展看板</span>
       </a>
+      {% if can_use_agent() %}
       <a href="{{ url_for('crm.assistant_page') }}" class="{{ 'active' if request.path.startswith('/crm/assistant') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a5 5 0 015 5v3H7V8a5 5 0 015-5z"/><path d="M7 11v3a5 5 0 0010 0v-3M12 19v3"/></svg></span>
         <span class="tx">客户关系智能体</span>
       </a>
       {% endif %}
+      {% endif %}
+      {% endif %}
+      {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
+      <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg></span>
+        <span class="tx">样品快递台账</span>
+      </a>
       {% endif %}
       {% if current_user.has_permission('supplier', 'view') %}
       <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}">

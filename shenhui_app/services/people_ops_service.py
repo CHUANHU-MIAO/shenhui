@@ -1,11 +1,24 @@
-"""M3 应用服务：员工档案（含离职交接、发放账号）。
+"""M3 应用服务：员工档案（含离职交接、发放账号、账号三态）。
 
 规则在 domain/people_ops.py，本层编排校验、编号、写日志。
 离职只改状态与交接字段，不删档案、不动其名下客户/合同/附件。
+
+账号三态（V1.3 §九 R6-1 / R6-8，D74）
+------------------------------------
+* 在职（``启用``）/ 冻结（``冻结``）/ 停用（``停用``）。只有「启用」能登录；
+* 冻结由组织同步或管理员触发；冻结时记录**角色与授权快照**，复核恢复时按原配置
+  复原（R6-8）。状态变更会自增 ``User.session_epoch``（模型钩子），使已登录会话
+  立即失效（R6-1/D72）。
 """
+import json
+from datetime import datetime
+
 from domain import people_ops as rules
 from extensions import db
-from models import Dept, Employee, Role, User
+from models import (
+    Dept, Employee, PermissionGrant, Role, User,
+    USER_STATUS_ACTIVE, USER_STATUS_DISABLED, USER_STATUS_FROZEN,
+)
 from utils.audit import write_log
 from utils.dateutil_cn import parse_cn_date
 
@@ -107,5 +120,101 @@ def issue_account(employee, actor):
     dept = db.session.get(Dept, employee.dept_id)
     write_log("发放账号", "员工档案", username,
               f"{employee.name} / 员工 / {dept.name}", operator=actor, ip="本机")
+    db.session.commit()
+    return user
+
+
+# ---------------------------------------------------------------- 账号三态（R6-1/R6-8）
+
+def _user_grant_codes(user_id):
+    """该用户**个人**新增的授权点编码集合（subject_type='user' 且启用未过期）。"""
+    rows = PermissionGrant.query.filter(
+        PermissionGrant.subject_type == "user",
+        PermissionGrant.subject_id == user_id,
+        PermissionGrant.enabled.is_(True),
+    ).all()
+    now = datetime.now()
+    return sorted({
+        r.permission_code for r in rows
+        if r.expire_at is None or r.expire_at > now
+    })
+
+
+def freeze_user(user, actor, reason="", snapshot=True):
+    """冻结账号（R6-1/R6-8）：三态之一，禁止登录、会话立即失效。
+
+    冻结时记录**角色与授权快照**（R6-8），复核恢复时按原配置复原。
+    状态变更会自增 ``session_epoch``（模型钩子），已登录 cookie 下次请求即失效。
+    """
+    if user is None:
+        raise ValidationError("账号不存在")
+    if user.status == USER_STATUS_FROZEN:
+        return user  # 幂等：已冻结不重复快照
+    if snapshot:
+        user.frozen_role_id = user.role_id
+        user.frozen_dept_id = user.dept_id
+        user.frozen_grants = json.dumps(_user_grant_codes(user.id), ensure_ascii=False)
+        user.frozen_at = datetime.now()
+    user.status = USER_STATUS_FROZEN
+    write_log("冻结账号", "用户", user.username,
+              reason or "离职/移除冻结，会话立即失效", operator=actor, ip="本机")
+    db.session.commit()
+    return user
+
+
+def restore_user(user, actor, reason=""):
+    """复核恢复冻结账号（R6-8）：角色与授权点按**冻结前快照**复原。
+
+    仅对「冻结」态有效；停用是终态，不提供恢复（如需复用走重新发放账号）。
+    """
+    if user is None:
+        raise ValidationError("账号不存在")
+    if user.status != USER_STATUS_FROZEN:
+        raise ValidationError("只有「冻结」账号可以复核恢复（停用为终态）")
+    if user.frozen_role_id is not None:
+        user.role_id = user.frozen_role_id
+    if user.frozen_dept_id is not None:
+        user.dept_id = user.frozen_dept_id
+    # 授权点：把用户个人授权恢复到快照状态——快照里的重新启用，冻结期间新增的停用。
+    wanted = set()
+    if user.frozen_grants:
+        try:
+            wanted = set(json.loads(user.frozen_grants))
+        except (ValueError, TypeError):
+            wanted = set()
+    existing = PermissionGrant.query.filter_by(
+        subject_type="user", subject_id=user.id).all()
+    by_code = {r.permission_code: r for r in existing}
+    for code in wanted:
+        row = by_code.get(code)
+        if row is None:
+            db.session.add(PermissionGrant(
+                subject_type="user", subject_id=user.id,
+                permission_code=code, enabled=True, granted_by=getattr(actor, "id", None),
+            ))
+        else:
+            row.enabled = True
+    for code, row in by_code.items():
+        if code not in wanted:
+            row.enabled = False
+    # 清空快照（已消费）
+    user.frozen_role_id = None
+    user.frozen_dept_id = None
+    user.frozen_grants = None
+    user.frozen_at = None
+    user.status = USER_STATUS_ACTIVE
+    write_log("恢复冻结账号", "用户", user.username,
+              reason or "复核恢复，角色与授权按原配置复原", operator=actor, ip="本机")
+    db.session.commit()
+    return user
+
+
+def disable_user(user, actor, reason=""):
+    """停用账号（终态）：禁止登录、会话立即失效。"""
+    if user is None:
+        raise ValidationError("账号不存在")
+    user.status = USER_STATUS_DISABLED
+    write_log("停用账号", "用户", user.username,
+              reason or "账号停用，会话立即失效", operator=actor, ip="本机")
     db.session.commit()
     return user

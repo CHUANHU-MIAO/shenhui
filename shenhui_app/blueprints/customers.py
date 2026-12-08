@@ -1,4 +1,5 @@
 """客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
+import json
 from datetime import date
 
 from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
@@ -20,7 +21,9 @@ from extensions import db
 from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE, can_view_full_archive,
                                   visible_customer_query, customer_visible_or_404,
                                   in_scope, crm_mode, role_of,
-                                  can_edit_customer, can_write_followup)
+                                  can_edit_customer, can_write_followup,
+                                  can_export_customer, can_export_customers,
+                                  customer_export_query, export_scope_label)
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
 bp = Blueprint("customers", __name__)
@@ -67,6 +70,8 @@ def form_data():
 #   * 判定发生在任何落库动作之前（禁止先写库再报错）；
 #   * ctx 统一由 utils.context_factory.build_permission_context 构造。
 AUTHZ_DENIED = "无权操作该客户"
+# 导出被拒时的统一提示（表 3-2：协办人默认不可导出；表 3-3：导出按数据范围）
+EXPORT_DENIED = "无权导出客户档案（V1.3 表 3-2 / 表 3-3：协办人默认不可导出）"
 
 
 def authz_context():
@@ -405,6 +410,8 @@ def list_customers():
         cf_map=cf_map,
         crm_on=crm_mode(),
         crm_role=role_of(current_user),
+        # D44：导出入口按**导出授权**显隐（服务端仍在路由里独立强制，前端只是配合）
+        can_export=can_export_customers(authz_context()),
         transfer_users=repo.active_users() if crm_mode() and role_of(current_user) in ("manager", "gm", "super") else [],
     )
 
@@ -728,17 +735,42 @@ def upload_followup_attachment(cid, fid):
 @login_required
 @module_permission("customer", "view")
 def export_followups(cid):
-    """导出该客户全部有效跟进记录（客户要求"所有记录可查看可导出"）。"""
-    from models import Customer
+    """导出该客户全部有效跟进记录（客户要求"所有记录可查看可导出"）。
+
+    收口（D44）："可查看"不等于"可导出"。导出必须**同时**过两道：
+      1. §5.1 完整档案闸门（`can_view_full_archive`，公共池默认拦截）；
+      2. 导出授权（`can_export_customer`，协办人默认 403，授权点可放开）。
+    并按 F1-6 / 表 14-1 写 `ExportLog`（filter_snapshot / field_scope / row_count）。
+    """
+    from models import Customer, ExportLog
     from datetime import datetime
     from flask import send_file
-    from utils.export import export_followups_xlsx
+    from utils.export import FOLLOWUP_HEADERS, export_followups_xlsx
     # V1.3 §5.1：跟进历史属「其余字段」，公共池客户在认领前不提供档案类导出
     customer = customer_visible_or_404(cid)
     if not can_view_full_archive(customer, build_permission_context(current_user)):
         abort(403)
+    ctx = authz_context()
+    if not can_export_customer(customer, ctx):
+        abort(403, description=EXPORT_DENIED)
     rows = rules.sort_followups(rules.active_followups(customer.followups))
     stream = export_followups_xlsx(customer, rows)
+    # 表 14-1：导出日志三项必填；与文件生成同一次提交，日志失败则不出文件
+    db.session.add(ExportLog(
+        user_id=current_user.id,
+        module="customer_followup",
+        filter_snapshot=json.dumps({
+            "customer_id": customer.id,
+            "customer_no": customer.customer_no,
+            "name": customer.name,
+            "scope": "该客户全部有效进展（作废不计）",
+            "export_scope": export_scope_label(ctx),
+            "role": ctx.role,
+        }, ensure_ascii=False),
+        field_scope=",".join(FOLLOWUP_HEADERS),
+        row_count=len(rows),
+    ))
+    db.session.commit()
     name = f"跟进记录_{customer.name}_{datetime.now():%Y%m%d}.xlsx"
     return send_file(
         stream, as_attachment=True, download_name=name,
@@ -777,14 +809,27 @@ def upload_attachment(cid):
 @login_required
 @module_permission("customer", "view")
 def export_customers():
-    """按当前筛选导出全部（不受分页限制），含所有启用的自定义字段列。"""
-    from models import Customer
+    """按当前筛选导出全部（不受分页限制），含所有启用的自定义字段列。
+
+    导出收口（D18 / D44）四件事，缺一不可：
+      1. **入口授权**：`can_export_customers` —— 协办人（本人无主负责客户）403；
+      2. **数据范围**：`customer_export_query` —— 与列表同源但**排除协办维度**，
+         软删客户在 SQL 层排除，公共池不进私有客户档案；
+      3. **字段白名单**：`utils.customer_excel.export_field_keys()`（设置页可配），
+         默认 12 列并排除联系人手机与税号（表 2-2 / Q-export）；
+      4. **导出日志**：`ExportLog` 写 filter_snapshot / field_scope / row_count
+         （表 14-1 / F1-6），原有 `op_logs` 留痕保留。
+    """
+    from models import Customer, ExportLog
     from extensions import db
     from utils.audit import write_log
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
-    # 导出与列表同口径：只导私有客户，公共池不进客户档案。
-    rows = visible_customer_query(current_user, include_public=False)
+    ctx = authz_context()
+    if not can_export_customers(ctx):
+        abort(403, description=EXPORT_DENIED)
+    # 导出与列表同口径：只导私有客户，公共池不进客户档案；但**不并协办**（表 3-2）。
+    rows = customer_export_query(ctx, include_public=False)
     if q:
         from sqlalchemy import or_
         rows = rows.filter(or_(
@@ -792,16 +837,55 @@ def export_customers():
     if ctype:
         rows = rows.filter(Customer.type == ctype)
     rows = rows.order_by(Customer.customer_no).all()
+    # 逐条再判一次导出授权：与范围查询同一判定函数（双保险，防范围函数未来放宽）
+    rows = [c for c in rows if can_export_customer(c, ctx)]
     fields = custom_field_service.form_fields()
     values_map = custom_field_service.values_map("customer", [c.id for c in rows])
-    stream = customer_excel.export_customers_xlsx(rows, fields, values_map)
-    write_log("导出", "客户", "Excel", f"按筛选导出 {len(rows)} 条")
+    keys = customer_excel.export_field_keys()
+    contact_map = _export_contact_map(rows, keys)
+    stream = customer_excel.export_customers_xlsx(
+        rows, fields, values_map, keys=keys, contact_map=contact_map)
+    # 表 14-1：字段白名单 + 筛选快照 + 条数（与文件同一份 keys，日志不会与文件漂移）
+    db.session.add(ExportLog(
+        user_id=current_user.id,
+        module="customer",
+        filter_snapshot=json.dumps({
+            "q": q, "type": ctype,
+            "export_scope": export_scope_label(ctx),
+            "role": ctx.role, "dept_id": ctx.dept_id,
+            "include_public": False,
+            "custom_fields": [f.field_key for f in fields],
+        }, ensure_ascii=False),
+        field_scope=",".join(keys),
+        row_count=len(rows),
+    ))
+    write_log("导出", "客户", "Excel",
+              f"按筛选导出 {len(rows)} 条（字段 {len(keys)} 列）")
     db.session.commit()
     return send_file(
         stream, as_attachment=True,
         download_name=f"客户档案_{date.today():%Y%m%d}.xlsx",
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+def _export_contact_map(customers, keys):
+    """导出字段里含联系人时才批量取主联系人，避免 N+1。
+
+    取「主联系人」优先：同一客户有 is_primary 的行取该行，否则取第一条
+    （与 `customer_service._primary_contact` 同口径）。
+    """
+    from models import CustomerContact
+    if not customers or not ({"contact_name", "contact_phone"} & set(keys)):
+        return {}
+    ids = [c.id for c in customers]
+    result = {}
+    for contact in CustomerContact.query.filter(
+            CustomerContact.customer_id.in_(ids)).order_by(CustomerContact.id).all():
+        current = result.get(contact.customer_id)
+        if current is None or (contact.is_primary and not current.is_primary):
+            result[contact.customer_id] = contact
+    return result
 
 
 @bp.route("/customers/import/template")

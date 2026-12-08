@@ -20,6 +20,10 @@ BLUEPRINT_MODULE = {
     "custom_fields": "customer",
     "suppliers": "supplier",
     "employees": "employee",
+    # 样品快递台账（V1.3 §11 / P0-8）：本身没有权限行（权限挂在 customer 上，
+    # 见 blueprints/samples.py 的 module_permission），这里只登记交付裁剪开关，
+    # 让 SHENHUI_OFF_MODULES=sample 时直达 URL 也返回 404。
+    "samples": "sample",
     # 下面两个不在权限矩阵里（没有模块权限行），但同样支持交付裁剪
     "file_library": "file_library",
     "assistant": "assistant",

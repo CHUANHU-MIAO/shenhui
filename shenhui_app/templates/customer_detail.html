@@ -408,6 +408,37 @@
       {% endif %}
     </div>
 
+    {# ============ §11 历史寄样记录（V1.3 L849-851 / L911-913） ============
+       客户详情页的第二个样品查询入口：按客户 ID 拉取历史寄样记录（只读）。
+       数据来自钉钉样品快递审批同步（本系统不发起、不审批）；本区块只读，
+       人工关联在样品台账页 `/samples` 完成。客户可见性已由详情路由校验，
+       这里只再收一道交付开关（SHENHUI_OFF_MODULES=sample 时整块隐藏）。 #}
+    {% if module_enabled('sample') %}
+    {% set sample_rows = customer.sample_mails if customer.sample_mails is defined else [] %}
+    <div class="card">
+      <h2>历史寄样记录 <span class="muted small">{{ sample_rows|length }} 条</span>
+        <a class="muted small" style="float:right" href="{{ url_for('samples.list_samples', customer_id=customer.id) }}">在台账中查看全部</a>
+      </h2>
+      {% for s in sample_rows[:10] %}
+      <div class="rel-row">
+        <div class="rr-b">
+          <b>
+            {% for it in s.items %}{{ it.product_name or '（未填样品）' }}{% if it.qty is not none %} × {{ it.qty_label }}{% endif %}{% if it.unit %} {{ it.unit }}{% endif %}{{ '、' if not loop.last }}{% endfor %}
+          </b>
+          <div class="sub2">
+            {{ s.started_at.strftime('%Y-%m-%d') if s.started_at else (s.created_at.strftime('%Y-%m-%d') if s.created_at else '—') }}
+            {% if s.applicant_name %} · 申请人 {{ s.applicant_name }}{% endif %}
+            {% if s.tracking_no %} · {{ s.carrier or '快递' }} {{ s.tracking_no }}{% endif %}
+          </div>
+        </div>
+        <span class="badge {{ 'ok' if s.approval_status=='已通过' else 'warn' if s.approval_status=='审批中' else 'danger' if s.approval_status in ['已拒绝','已撤销','已终止'] else '' }}">{{ s.approval_status or '—' }}</span>
+      </div>
+      {% else %}
+      <div class="muted small">暂无寄样记录（同步到该客户的样品快递审批后自动显示）</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
     {# ============ §13 关联信息卡片（F7-3 / F7-4 / R7-5 / R7-8 / A-13.1~A-13.3） ============
        右下角展示；默认只显示对方名称、地区与关系，条数过多折叠为「查看全部」。
        卡片出不出现只看**对本客户**的数据可见范围（路由已校验）；点「查看详情」再由

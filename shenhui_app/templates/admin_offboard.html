@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}离职处置{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>离职处置</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>离职处置{% if target %} · {{ target.real_name }}{% endif %}</h1>
+    <div class="sub">冻结账号 → 待交接清单（优先展示协办人）→ 一键移交 / 释放 → 确认归档</div>
+  </div>
+  <div class="act"><a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回账号管理</a></div>
+</div>
+
+<div class="card tight">
+  <form method="get" class="flex" style="gap:10px">
+    <div class="field" style="flex:1;max-width:420px">
+      <label>选择离职人员</label>
+      <select name="uid" onchange="this.form.requestSubmit()" data-searchable data-ss-placeholder="筛选姓名/工号">
+        <option value="">— 请选择 —</option>
+        {% for u in users %}
+        <option value="{{ u.id }}" {{ 'selected' if target and target.id==u.id }}>
+          {{ u.real_name }}（{{ u.username }}{% if u.dept %} · {{ u.dept.name }}{% endif %} · {{ u.status }}）
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+  </form>
+</div>
+
+{% if not target %}
+<div class="card">
+  <div class="empty"><p>先选择要处置的离职人员</p>
+  <span>离职处置复用移交与释放的批量版本，逐条执行并返回明细；交接清单在批次内生成快照。</span></div>
+</div>
+{% else %}
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>账号状态 <span class="badge {{ 'ok' if target.status=='启用' else ('warn' if target.status=='冻结' else 'danger') }}">{{ target.status }}</span></h2>
+    <div class="row-acts">
+      {% if target.status != '冻结' %}
+      <form method="post" action="{{ url_for('admin.offboard_freeze', uid=target.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="reason" value="离职处置冻结">
+        <button class="btn sm" type="submit" onclick="return confirm('冻结后该账号已登录会话立即失效，确认？')">冻结账号</button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('admin.offboard_restore', uid=target.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn sm" type="submit" onclick="return confirm('复核恢复：角色与授权点按冻结前快照复原，确认？')">复核恢复</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  <p class="muted small">冻结（离职）与停用一律会自增会话纪元，**已登录的 cookie 下次请求即失效**；只有「启用」账号可登录。</p>
+</div>
+
+{% if batch %}
+<div class="card">
+  <h2>交接清单快照 <span class="muted small">批次 #{{ batch.id }} · {{ '已归档' if batch.status=='confirmed' else '进行中' }}</span></h2>
+  <table>
+    <thead><tr><th>客户数</th><th>移交数</th><th>释放数</th><th>未处理数</th><th>状态</th><th></th></tr></thead>
+    <tbody><tr>
+      <td class="num">{{ batch.customer_count }}</td>
+      <td class="num">{{ batch.transferred_count }}</td>
+      <td class="num">{{ batch.released_count }}</td>
+      <td class="num">{{ batch.unhandled_count }}</td>
+      <td><span class="badge {{ 'ok' if batch.status=='confirmed' else 'warn' }}">{{ batch.status }}</span></td>
+      <td>{% if batch.status != 'confirmed' %}
+        <form method="post" action="{{ url_for('admin.offboard_confirm', bid=batch.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn sm" type="submit">确认归档</button>
+        </form>
+      {% else %}<span class="muted small">已归档</span>{% endif %}</td>
+    </tr></tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="card flush">
+  <form method="post" action="{{ url_for('admin.offboard_run', uid=target.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="tbl-wrap tbl-scroll">
+    <table class="has-act">
+      <thead><tr>
+        <th style="width:40px"><input type="checkbox" id="chk-all" onchange="document.querySelectorAll('input[name=customer_ids]').forEach(e=>e.checked=this.checked)"></th>
+        <th style="min-width:200px">客户名称</th>
+        <th style="width:130px">客户编号</th>
+        <th style="width:80px">阶段</th>
+        <th style="width:150px">协办人（优先接收）</th>
+      </tr></thead>
+      <tbody>
+      {% for item in candidates %}
+        <tr>
+          <td><input type="checkbox" name="customer_ids" value="{{ item.customer.id }}"></td>
+          <td><b>{{ item.customer.name }}</b></td>
+          <td>{{ item.customer.customer_no }}</td>
+          <td>{{ item.customer.stage }}</td>
+          <td>
+            {% if item.coowner_count %}
+              <span class="badge ok">协办 {{ item.coowner_count }} 人</span>
+              <span class="muted small">{{ item.coowner_names|join('、') }}</span>
+            {% else %}<span class="muted small">无协办</span>{% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="5" class="empty"><p>该员工名下暂无私有客户</p></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="fsec" style="padding:16px">
+      <div class="frow">
+        <label for="to_user_id">接收人（移交时必填）</label>
+        <select id="to_user_id" name="to_user_id">
+          <option value="">请选择</option>
+          {% for u in receivers %}<option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="frow"><label for="mode">处理方式</label>
+        <select id="mode" name="mode">
+          <option value="transfer">全部移交给接收人（逐条校验在职与数据范围）</option>
+          <option value="release">全部释放到公共客户池</option>
+        </select>
+      </div>
+      <div class="frow">
+        <label for="reason">释放原因（选「全部释放」时必填）<em>*</em></label>
+        <select id="reason" name="reason">
+          <option value="">请选择释放原因</option>
+          {% for it in reason_items %}
+          <option value="{{ it.code }}">{{ it.name }}（{{ it.scenario }}）</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="frow"><label style="display:inline-flex;align-items:center;gap:6px">
+        <input type="checkbox" name="freeze" value="1"> 同时冻结该员工账号
+      </label></div>
+      <p class="muted">不勾选任何客户 = 处理名下全部客户；勾选后仅处理所选客户。失败条目会单独列出原因，成功条目已落库。</p>
+    </div>
+    <div class="fcatch"><button class="btn" type="submit" onclick="return confirm('确认执行离职交接？成功条目立即落库，失败条目单独列出。')">执行交接</button></div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

@@ -155,6 +155,8 @@ ALLOWED_EXTENSIONS = {
 # 可用的 key：
 #   contract expiry customer supplier dept employee   ← 权限矩阵里的模块
 #   file_library（统一文件库） assistant（AI 助手）← 无权限行，只做入口裁剪
+#   sample（样品快递台账）← 无权限行，权限挂在 customer 上（V1.3 §11 只读接入，
+#                           不单独设 view/edit 动作集），这里只登记入口裁剪
 # 也可写进 systemd 的 Environment= 或 start.sh，不建议让客户在界面里自行开关。
 MODULE_OFF_ENV = "SHENHUI_OFF_MODULES"
 

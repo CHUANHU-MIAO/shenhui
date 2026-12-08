@@ -1,4 +1,5 @@
-"""D63 回归：公共池客户完整档案对销售员工关闭（V1.3 §5.1）。"""
+"""公共池脱敏回归：完整档案对销售员工/部门经理关闭（V1.3 §5.1），
+A2 裁定（2026-12-08）后对总经理与超管开放。"""
 import os
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 import unittest  # noqa: E402
 
 from app import create_app, init_db  # noqa: E402
-from domain.context import MANAGER, STAFF, PermissionContext  # noqa: E402
+from domain.context import GM, MANAGER, STAFF, SUPER, PermissionContext  # noqa: E402
 from extensions import db  # noqa: E402
 from models import Customer, Dept, Permission, Role, User  # noqa: E402
 from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE,  # noqa: E402
@@ -97,11 +98,20 @@ class PoolMaskingTest(unittest.TestCase):
         return c
 
     # ---------- 纯函数层 ----------
-    def test_public_pool_archive_closed_to_all_roles_by_default(self):
-        """公共池客户：默认白名单为空 → 任何角色都拿不到完整档案（fail-closed）。"""
+    def test_public_pool_archive_open_to_gm_and_super_only(self):
+        """A2 客户裁定（2026-12-08）：完整档案对**总经理与超管**开放，
+        部门经理 / 员工 / 匿名仍然 fail-closed（V1.3 §5.1）。
+
+        本用例替代了 D63 时期「任何角色都不开放」的断言：那条断言编码的是
+        A2 澄清**之前**的安全默认口径，客户已明确裁定放开总经理与超管。
+        """
         with self.app.app_context():
             pub = db.session.get(Customer, self.pub_id)
-            for role in (STAFF, "manager", "gm", "super", "anon"):
+            for role in (GM, SUPER):
+                ctx = PermissionContext.build(user_id=self.user_id,
+                                              dept_id=self.dept_id, role=role)
+                self.assertTrue(can_view_full_archive(pub, ctx), role)
+            for role in (MANAGER, STAFF, "anon"):
                 ctx = PermissionContext.build(user_id=self.user_id,
                                               dept_id=self.dept_id, role=role)
                 self.assertFalse(can_view_full_archive(pub, ctx), role)
@@ -205,21 +215,48 @@ class PoolMaskingTest(unittest.TestCase):
                 pub.dept_id = None
                 db.session.commit()
 
-    def test_edit_form_of_public_customer_denied_for_super_admin(self):
-        """超管也不能经编辑表单拿到公共池客户完整档案。
+    def test_edit_form_of_public_customer_open_for_super_admin(self):
+        """A2 裁定后：超管打开公共池客户的**完整档案**（编辑表单）是**预期行为**。
 
-        D63/D66 之间的一道残余路径：`_scope_allowed` 对超管直通（D42 未收口），
-        而编辑表单会渲染税号/地址/备注 —— 只有 §5.1 的 `can_view_full_archive`
-        闸门能挡住。口径必须与详情页一致（"任何角色都不开放"）。
+        本用例由 D84 的 `test_edit_form_of_public_customer_denied_for_super_admin`
+        **有意翻转**：D84 时期的裁定是「公共池完整档案对任何角色都不开放」，
+        于是超管经 `_scope_allowed` 直通时只有 §5.1 闸门能挡；2026-12-08 客户
+        裁定「公共池完整档案对总经理与超管开放」后，该闸门对超管放行属正确行为。
+        部门经理 / 员工的拦截断言保留在下面两个用例里（口径未变）。
         """
         c = self._client(self.super_id)
         r = c.get(f"/customers/{self.pub_id}/edit", follow_redirects=False)
-        self.assertIn(r.status_code, (302, 403),
-                      "超管打开公共池客户编辑表单必须被拒")
+        self.assertEqual(r.status_code, 200,
+                         "A2 之后超管应能打开公共池客户完整档案")
+        body = r.get_data(as_text=True)
+        self.assertIn("D63SECRET", body)      # 税号：裁定后对超管可见
+        self.assertIn("D63详细地址", body)
+        self.assertIn("D63内部备注", body)
+
+    def test_manager_public_pool_edit_still_denied_after_a2(self):
+        """部门经理不在白名单：公共池客户仍是「名称 + 地区」，编辑表单必须被拒。"""
+        with self.app.app_context():
+            from models import User
+            role = Role.query.filter_by(name="部门经理").first()
+            if role is None:
+                role = Role(name="部门经理")
+                db.session.add(role)
+                db.session.commit()
+            mgr = User.query.filter_by(username="d63_manager").first()
+            if mgr is None:
+                mgr = User(username="d63_manager", real_name="D63经理",
+                           dept_id=self.dept_id, role_id=role.id,
+                           password_hash="x", status="启用", must_change_password=False)
+                db.session.add(mgr)
+                db.session.commit()
+            mgr_id = mgr.id
+        c = self._client(mgr_id)
+        r = c.get(f"/customers/{self.pub_id}/edit", follow_redirects=False)
+        self.assertIn(r.status_code, (302, 403))
         body = c.get(f"/customers/{self.pub_id}/edit",
                      follow_redirects=True).get_data(as_text=True)
         for needle in ("D63详细地址", "D63内部备注", "D63SECRET"):
-            self.assertNotIn(needle, body, f"响应体不得含 {needle}")
+            self.assertNotIn(needle, body, f"部门经理不得看到 {needle}")
 
     def test_transfer_page_of_public_customer_is_denied(self):
         """移交页会渲染归属/部门/协办，属完整档案，读路径必须挡。"""

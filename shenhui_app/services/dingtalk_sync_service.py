@@ -9,9 +9,10 @@
 """
 from datetime import date, datetime, timedelta
 
+from domain import sample as sample_rules
 from extensions import db
-from models import (Dept, ExternalIdMap, SampleMail, SyncCheckpoint,
-                    SyncLog, User)
+from models import (Dept, ExternalIdMap, SampleExpressItem, SampleMail,
+                    SampleReconcileLog, SyncCheckpoint, SyncLog, User)
 from services import dingtalk_client as client
 
 SOURCE = "dingtalk"
@@ -225,6 +226,27 @@ def _deactivate_missing_members(seen_unionids):
 
 
 # ------------------------------------------------------------------ 审批历史补数
+#
+# W6-B（V1.3 第十一章）要点，逐条对应本段实现：
+# * L868-872 字段映射**可配置**：``_field_map`` / ``_item_field_map`` 从系统设置
+#   读 JSON，缺省用 domain.sample 的默认映射；「改配置不改代码」。
+# * L885-899 表 11-2：客户名称、申请人/部门、样品名称与数量（多行明细）、收件人/
+#   电话/地址、快递单号与承运商、审批状态、发起与完成时间。
+# * L903 字段缺失留空并标注（``field_missing``），**不阻断落库**。
+# * L904-905 客户未匹配按名称与地区做候选匹配，仍无结果标「未关联」，人工在台账关联。
+# * L909 重复事件以实例 ID 与更新时间幂等，**只更新不新增**（``_save_sample_mail`` 是 upsert）。
+# * L877-882 历史回溯只纳入「已完整走通审批全流程」的实例；未走通/已撤销/已终止不纳入
+#   （改由增量按事件落库）。
+# * L873-876 每日对比最近 7 天完整性、缺失自动补拉、差异写补数日志并可人工重试
+#   （``reconcile_recent`` / ``retry_reconcile``）。
+# * 单条失败**不推进游标**（``_sync_batch`` 汇总 failures，调用方据此停在本片）。
+
+#: 历史回溯任务名（sync_checkpoint.job / sync_log.job）
+HISTORY_JOB = "approval_history"
+INCREMENTAL_JOB = "approval_incremental"
+RECONCILE_JOB = "审批-对账"
+RECONCILE_DAYS = 7          # L874「每日对比最近 7 天数据完整性」
+
 
 def _form_field(raw, label):
     """按 label 从 form_component_values 取值，不写死下标。"""
@@ -235,12 +257,28 @@ def _form_field(raw, label):
 
 
 def _field_map():
-    """字段映射表（钉钉 label → 本系统字段），来自系统设置 JSON，可配置。"""
+    """字段映射表（钉钉 label → 本系统字段），来自系统设置 JSON，可配置。
+
+    label 以客户提供的审批模板为准（审计 §三把「真实 label 与组件 ID」列为待确认项），
+    所以这里给的是**默认映射**：命中哪个算哪个，未命中的键留空并进 ``field_missing``
+    标注（L903），不阻断落库。多个 label 指向同一字段时**先取到非空值优先**，
+    后面的别名不会把先前的值覆盖成空。
+    """
     import json
     raw = _setting("dingtalk_form_field_map", "")
     default = {
-        "样品名称": "sample_name", "快递单号": "tracking_no",
+        # 表 11-2 客户名称行
+        "客户名称": "customer_name", "客户": "customer_name",
+        # 申请人 / 部门（与员工表关联，用于按人统计）
+        "申请人": "applicant_name", "申请部门": "applicant_dept",
+        # 样品名称与数量（多行明细见 _item_field_map）
+        "样品名称": "sample_name", "样品数量": "sample_qty",
+        "样品单位": "sample_unit", "寄样明细": "items", "明细": "items",
+        # 收件人 / 电话 / 地址
         "收件人": "receiver", "收件地址": "address",
+        "联系电话": "receiver_phone", "收件人电话": "receiver_phone",
+        # 快递单号与承运商（无则留空）
+        "快递单号": "tracking_no", "承运商": "carrier", "快递公司": "carrier",
         "邮寄日期": "mail_date",
     }
     if not raw:
@@ -252,108 +290,457 @@ def _field_map():
         return default
 
 
+def _item_field_map():
+    """明细行内层字段映射（设置键 ``dingtalk_sample_item_field_map``）。"""
+    import json
+
+    raw = _setting("dingtalk_sample_item_field_map", "")
+    default = dict(sample_rules.DEFAULT_ITEM_FIELD_MAP)
+    if not raw:
+        return default
+    try:
+        loaded = json.loads(raw)
+        return loaded if isinstance(loaded, dict) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def _status_map():
+    """钉钉实例状态 → 中文审批状态（设置键 ``dingtalk_approval_status_map``）。"""
+    import json
+
+    raw = _setting("dingtalk_approval_status_map", "")
+    if not raw:
+        return dict(sample_rules.DEFAULT_SOURCE_STATUS_MAP)
+    try:
+        loaded = json.loads(raw)
+        return loaded if isinstance(loaded, dict) else dict(sample_rules.DEFAULT_SOURCE_STATUS_MAP)
+    except (ValueError, TypeError):
+        return dict(sample_rules.DEFAULT_SOURCE_STATUS_MAP)
+
+
+def _history_eligible_sources():
+    """历史回溯合格的来源状态集合（设置键 ``dingtalk_sample_history_statuses``）。
+
+    默认只有 ``COMPLETED``（L877-882「已完整走通审批全流程」）；改配置即可调整，
+    不把口径写死在代码里（审计 §三把状态映射列为客户待确认项）。
+    """
+    raw = _setting("dingtalk_sample_history_statuses", "")
+    items = [token.strip().upper() for token in str(raw).replace(";", ",").split(",")
+             if token.strip()]
+    return tuple(items) or sample_rules.DEFAULT_HISTORY_ELIGIBLE_SOURCES
+
+
+def _items_raw(detail, mapping):
+    """取明细组件的原始值（映射里指向 ``items`` 的 label）。"""
+    for label, field in (mapping or {}).items():
+        if field == "items":
+            value = _form_field(detail, label)
+            if value not in (None, ""):
+                return value
+    return ""
+
+
+def _collect_values(detail, mapping):
+    """按映射把表单值收集成字典；同字段多 label 时保留第一个非空值。
+
+    多行明细组件（映射到 ``items`` 的「寄样明细」等）的值是 list/dict，不能按
+    标量 ``.strip()``：明细由 :func:`_items_raw` 单独解析，这里跳过非字符串值，
+    否则一张带明细组件的审批单会在收集阶段整条失败（明细组件本身也会被当成
+    标量误判成 ``str(list)``）。
+    """
+    values = {}
+    for label, field in mapping.items():
+        if field == "items":
+            continue
+        value = _form_field(detail, label)
+        if isinstance(value, (list, dict)):
+            # 明细 / 附件 / 图片等组件回传复合值，标量字段直接跳过
+            continue
+        if value is None:
+            continue
+        value = str(value).strip()
+        if value and not values.get(field):
+            values[field] = value
+    return values
+
+
+def _save_sample_mail(instance_id, detail, process_code=""):
+    """把审批详情 **upsert** 进 ``sample_mails``（L909：实例 ID + 更新时间幂等）。
+
+    返回 ``"inserted"`` / ``"updated"`` / ``"skipped"``：
+
+    * 同实例不存在 → 新增（并在 ``external_id_map`` 登记幂等键）；
+    * 已存在且来源更新时间**不晚于**已存的 → ``skipped``（真正的重复事件）；
+    * 已存在且更新 → 覆盖字段并**重建明细行**（一单多样品，旧明细随之删除）。
+
+    只 flush 不 commit：事务边界由调用方（逐条 savepoint + 批末 commit）掌握，
+    这样单条失败回滚到 savepoint 不会带走同批已成功的记录。
+    """
+    import json
+
+    from services import sample_service
+
+    mapping = _field_map()
+    values = _collect_values(detail, mapping)
+
+    items = sample_rules.parse_items(_items_raw(detail, mapping), _item_field_map())
+    if not items and (values.get("sample_name") or values.get("sample_qty")):
+        # 明细组件未映射/未识别时降级为单行明细（不臆造，只搬运已有值）
+        items = [{
+            "product_name": values.get("sample_name") or "",
+            "qty": sample_rules.parse_qty(values.get("sample_qty")),
+            "unit": values.get("sample_unit") or "",
+        }]
+
+    source_status = (detail.get("status") or "").strip().upper()
+    approval_status = sample_rules.approval_status_of(source_status, _status_map())
+    started_at = sample_rules.parse_datetime(detail.get("createTime"))
+    finished_at = sample_rules.parse_datetime(detail.get("finishTime"))
+    source_updated = (
+        sample_rules.parse_datetime(detail.get("updateTime"))
+        or finished_at or started_at
+    )
+
+    submitter_ext = detail.get("originatorUserId") or detail.get("originator")
+    submitter_id = _map_id(submitter_ext, "employee") if submitter_ext else None
+    submitter = db.session.get(User, submitter_id) if submitter_id else None
+
+    # 客户自动匹配：名称（归一口径）为主，地区（取收件地址作线索）做候选收窄；
+    # 匹配不上留空并标「未关联」（L904-905）。
+    customer = sample_service.match_customer(
+        values.get("customer_name"), region_hint=values.get("address") or "")
+    values["applicant"] = values.get("applicant_name") or (submitter.real_name if submitter else "")
+    values["items"] = items
+    values["approval_status"] = approval_status
+    values["source_updated_at"] = source_updated
+    field_missing = sample_rules.missing_labels(values)
+
+    existing = SampleMail.query.filter_by(
+        process_instance_id=str(instance_id)).first()
+    if existing is not None:
+        if (source_updated is not None and existing.source_updated_at is not None
+                and source_updated <= existing.source_updated_at):
+            return "skipped"       # 重复事件：实例 ID + 更新时间都没前进
+        _apply_sample_mail(
+            existing, values, items, customer, submitter, process_code,
+            source_status, started_at, finished_at, source_updated, field_missing,
+            detail, json)
+        return "updated"
+
+    mail = SampleMail(process_instance_id=str(instance_id), status="待确认")
+    _apply_sample_mail(
+        mail, values, items, customer, submitter, process_code,
+        source_status, started_at, finished_at, source_updated, field_missing,
+        detail, json, is_new=True)
+    db.session.add(mail)
+    db.session.flush()
+    _remember(instance_id, "sample_mail", mail.id)
+    return "inserted"
+
+
+def _apply_sample_mail(mail, values, items, customer, submitter, process_code,
+                       source_status, started_at, finished_at, source_updated,
+                       field_missing, detail, json, is_new=False):
+    """把翻译结果写进 ORM 对象（新增与更新共用，避免两套字段漂移）。"""
+    mail.process_code = process_code or mail.process_code
+    mail.applicant_unionid = (
+        detail.get("originatorUserId") or detail.get("originator")
+        or mail.applicant_unionid)
+    mail.employee_id = submitter.id if submitter else mail.employee_id
+    mail.dept_id = (submitter.dept_id if submitter else mail.dept_id)
+    mail.applicant_name = values.get("applicant_name") or values.get("applicant") or ""
+    mail.applicant_dept = values.get("applicant_dept") or (
+        submitter.dept.name if (submitter and submitter.dept) else "")
+    mail.sample_name = values.get("sample_name") or ""
+    mail.receiver = values.get("receiver") or ""
+    mail.receiver_phone = values.get("receiver_phone") or ""
+    mail.address = values.get("address") or ""
+    mail.carrier = values.get("carrier") or ""
+    mail.tracking_no = values.get("tracking_no") or ""
+    mail.mail_date = None
+    if values.get("mail_date"):
+        try:
+            mail.mail_date = date.fromisoformat(str(values["mail_date"])[:10])
+        except (ValueError, TypeError):
+            mail.mail_date = None
+    mail.approval_status = values.get("approval_status") or ""
+    mail.dingtalk_status = source_status
+    mail.started_at = started_at
+    mail.finished_at = finished_at
+    mail.source_updated_at = source_updated
+    mail.submitted_at = started_at
+    mail.approved_at = finished_at
+    mail.field_missing = field_missing
+    mail.raw_form = json.dumps(detail, ensure_ascii=False)[:4000]
+    # 客户关联：自动匹配到就写 ID + 冗余名称；**人工关联过的记录不被自动匹配回退**
+    # （L904-905 人工关联是业务决定，重同步不覆盖）。
+    if customer is not None and (is_new or not mail.customer_id):
+        mail.customer_id = customer.id
+        mail.customer_name = customer.name or values.get("customer_name") or ""
+        mail.link_status = sample_rules.LINK_MATCHED
+    elif not mail.customer_id:
+        mail.customer_name = values.get("customer_name") or mail.customer_name or ""
+        mail.link_status = sample_rules.LINK_UNMATCHED
+    if mail.items:
+        mail.items.clear()
+    for item in items:
+        mail.items.append(SampleExpressItem(
+            product_name=item.get("product_name") or "",
+            qty=item.get("qty"),
+            unit=item.get("unit") or "",
+        ))
+
+
+def _ingest_one(instance_id, process_code, *, history=False):
+    """拉取单个实例详情并按规则入库；返回 ``(outcome, source_status)``。"""
+    detail = client.fetch_instance_detail(instance_id)
+    source_status = (detail.get("status") or "").strip().upper()
+    if history and not sample_rules.is_history_eligible(
+            source_status, _history_eligible_sources()):
+        # L877-882：未走通 / 已撤销 / 已终止不纳入历史回溯（增量通道负责落库）
+        return "ineligible", source_status
+    return _save_sample_mail(instance_id, detail, process_code), source_status
+
+
+def _sync_batch(instance_ids, process_code, job, *, history=False):
+    """逐条 savepoint 入库；返回计数与被判不合格 / 失败的实例 ID。
+
+    单条失败只回滚到该条的 savepoint 并记 ``sync_log``，**不吞异常也不丢弃**：
+    成功的条目照常提交，失败的实例 ID 交给调用方决定是否推进游标。
+    """
+    outcomes, failures = {}, []
+    for instance_id in instance_ids:
+        key = str(instance_id)
+        try:
+            db.session.begin_nested()
+            outcome, _source_status = _ingest_one(
+                instance_id, process_code, history=history)
+            db.session.commit()
+        except Exception as exc:  # noqa: BLE001
+            db.session.rollback()
+            failures.append(key)
+            _log(job, "失败", f"instance={instance_id} {type(exc).__name__}")
+            continue
+        outcomes[key] = outcome
+    counts = {
+        "inserted": sum(1 for v in outcomes.values() if v == "inserted"),
+        "updated": sum(1 for v in outcomes.values() if v == "updated"),
+        "skipped": sum(1 for v in outcomes.values() if v == "skipped"),
+        "ineligible": sum(1 for v in outcomes.values() if v == "ineligible"),
+    }
+    return {"outcomes": outcomes, "failures": failures, **counts}
+
+
+def _fetch_window_ids(process_code, start, end):
+    """取一个时间窗内的全部实例 ID（分页拉完）。"""
+    cursor = 0
+    ids = []
+    while True:
+        batch, next_cursor = client.fetch_instance_ids(
+            process_code, client.ms(start), client.ms(end), cursor=cursor)
+        ids.extend(str(item) for item in batch)
+        if not next_cursor or next_cursor == cursor:
+            break
+        cursor = next_cursor
+    return ids
+
+
 def sync_approval_history(process_code=None, days=HISTORY_DAYS):
-    """历史分段补数：按 120 天切片，从一年前到现在；断点续跑。"""
+    """历史分段补数：按 120 天切片，从一年前到现在；断点续跑。
+
+    两处 W6-B 收口：
+    * **L877-882**：只落「已完整走通审批全流程」的实例（``_sync_batch(history=True)``），
+      未走通 / 已撤销 / 已终止交增量通道；
+    * **单条失败不推进游标**：某片有失败就停在该片起点（游标保持上一片成功的
+      ``window_end``），下次重跑同一片；失败实例没有映射行，会被重新拉取。
+    """
     process_code = process_code or _setting("dingtalk_sample_process_code").strip()
     if not process_code:
         raise SyncError("未配置样品邮寄审批模板 processCode，请在系统设置填写。")
     end = datetime.now()
     start = end - timedelta(days=days)
-    cp = _cursor("approval_history")
+    cp = _cursor(HISTORY_JOB)
     if cp and cp.isdigit():
         start = max(start, datetime.fromtimestamp(int(cp) / 1000))
     total = 0
+    failed_total = 0
     cursor_start = start
     while cursor_start < end:
         window_end = min(cursor_start + timedelta(days=WINDOW_DAYS), end)
-        s_ms = client.ms(cursor_start)
-        e_ms = client.ms(window_end)
-        cursor = 0
-        while True:
-            ids, next_cursor = client.fetch_instance_ids(
-                process_code, s_ms, e_ms, cursor=cursor)
-            for instance_id in ids:
-                if _map_id(instance_id, "sample_mail"):
-                    continue  # 幂等：已同步过
-                try:
-                    db.session.begin_nested()
-                    detail = client.fetch_instance_detail(instance_id)
-                    _save_sample_mail(instance_id, detail, process_code)
-                    total += 1
-                except Exception as exc:  # noqa: BLE001
-                    db.session.rollback()
-                    _log("审批-详情", "失败", f"instance={instance_id} {type(exc).__name__}")
-            if not next_cursor or next_cursor == cursor:
-                break
-            cursor = next_cursor
-        _save_cursor("approval_history", client.ms(window_end), process_code)
+        instance_ids = _fetch_window_ids(process_code, cursor_start, window_end)
+        result = _sync_batch(instance_ids, process_code, HISTORY_JOB, history=True)
+        total += result["inserted"] + result["updated"]
+        if result["failures"]:
+            failed_total += len(result["failures"])
+            _log(HISTORY_JOB, "部分成功",
+                 f"窗口 {cursor_start.date()}~{window_end.date()} 失败 "
+                 f"{len(result['failures'])} 条，游标不推进（下次重拉本片）")
+            break
+        _save_cursor(HISTORY_JOB, client.ms(window_end), process_code)
         cursor_start = window_end
-    _log("审批-历史补数", "成功", f"回溯 {days} 天，新增 {total} 条")
+    if failed_total:
+        _log("审批-历史补数", "部分成功",
+             f"回溯 {days} 天，落库 {total} 条，失败 {failed_total} 条，游标停在上一片")
+    else:
+        _log("审批-历史补数", "成功",
+             f"回溯 {days} 天，落库 {total} 条"
+             f"（已跑通实例；未走通/撤销/终止不纳入历史回溯）")
     return total
 
 
-def _save_sample_mail(instance_id, detail, process_code=""):
-    """翻译审批表单并入库：按 label 映射，异常日期留空进待确认，不猜。"""
-    # 防御性幂等：即使外层漏判，同一实例也只入库一次
-    if SampleMail.query.filter_by(process_instance_id=str(instance_id)).first():
-        return None
-    mapping = _field_map()
-    values = {}
-    for label, field in mapping.items():
-        values[field] = (_form_field(detail, label) or "").strip()
-    mail_date = None
-    if values.get("mail_date"):
-        try:
-            mail_date = date.fromisoformat(values["mail_date"][:10])
-        except (ValueError, TypeError):
-            mail_date = None
-    submitter_ext = detail.get("originatorUserId") or detail.get("originator")
-    submitter_id = _map_id(submitter_ext, "employee") if submitter_ext else None
-    import json
-    mail = SampleMail(
-        process_instance_id=str(instance_id),
-        process_code=process_code,
-        sample_name=values.get("sample_name") or "",
-        tracking_no=values.get("tracking_no") or "",
-        receiver=values.get("receiver") or "",
-        address=values.get("address") or "",
-        mail_date=mail_date,
-        employee_id=submitter_id,
-        dept_id=db.session.get(User, submitter_id).dept_id if submitter_id else None,
-        raw_form=json.dumps(detail, ensure_ascii=False)[:4000],
-        status="待确认",
-        dingtalk_status=detail.get("status") or "",
-    )
-    db.session.add(mail)
-    db.session.flush()
-    _remember(instance_id, "sample_mail", mail.id)
-    db.session.commit()
-
-
 def sync_approval_incremental():
-    """增量拉取：上次成功后到现在，兜底 Stream 漏单。"""
-    cp = _cursor("approval_incremental")
+    """增量拉取：上次成功后到现在，兜底 Stream 漏单。
+
+    增量**不做**历史回溯的状态过滤：L880-881 明确「流程未走通、已撤销或已终止的
+    实例 … 改由增量通道按事件落库」。同样遵循「单条失败不推进游标」。
+    """
+    cp = _cursor(INCREMENTAL_JOB)
     end = datetime.now()
     start = datetime.fromtimestamp(int(cp) / 1000) if cp and cp.isdigit() else end - timedelta(days=1)
     process_code = _setting("dingtalk_sample_process_code").strip()
     if not process_code:
         raise SyncError("未配置样品邮寄审批模板 processCode。")
-    ids, _ = client.fetch_instance_ids(process_code, client.ms(start), client.ms(end))
-    added = 0
-    for instance_id in ids:
-        if _map_id(instance_id, "sample_mail"):
-            continue
-        try:
-            db.session.begin_nested()
-            detail = client.fetch_instance_detail(instance_id)
-            _save_sample_mail(instance_id, detail, process_code)
-            added += 1
-        except Exception as exc:  # noqa: BLE001
-            db.session.rollback()
-            _log("审批-增量", "失败", f"instance={instance_id} {type(exc).__name__}")
-    _save_cursor("approval_incremental", client.ms(end), process_code)
-    _log("审批-增量", "成功", f"新增 {added} 条")
-    return added
+    instance_ids = _fetch_window_ids(process_code, start, end)
+    result = _sync_batch(instance_ids, process_code, "审批-增量", history=False)
+    synced = result["inserted"] + result["updated"]
+    if result["failures"]:
+        _log("审批-增量", "部分成功",
+             f"落库 {synced} 条，失败 {len(result['failures'])} 条，游标不推进（下次重拉）")
+        return synced
+    _save_cursor(INCREMENTAL_JOB, client.ms(end), process_code)
+    _log("审批-增量", "成功",
+         f"新增 {result['inserted']} 条，更新 {result['updated']} 条，"
+         f"跳过重复 {result['skipped']} 条")
+    return synced
+
+
+# ------------------------------------------------------------------ 7 天完整性对账
+
+def _local_window_keys(start, end):
+    """窗口内本地已有实例 ID 集合（起止时间缺失的退化用 created_at 判窗）。"""
+    from sqlalchemy import and_, or_
+
+    rows = SampleMail.query.filter(
+        or_(
+            SampleMail.started_at.between(start, end),
+            and_(SampleMail.started_at.is_(None),
+                 SampleMail.created_at.between(start, end)),
+        )
+    ).with_entities(SampleMail.process_instance_id).all()
+    return {row[0] for row in rows}
+
+
+def _window_stats(start, end):
+    """窗口内的未关联数与字段缺失数（对账清单口径，L881-882）。"""
+    from sqlalchemy import and_, or_
+
+    window = or_(
+        SampleMail.started_at.between(start, end),
+        and_(SampleMail.started_at.is_(None),
+             SampleMail.created_at.between(start, end)),
+    )
+    total = SampleMail.query.filter(window).count()
+    unmatched = SampleMail.query.filter(
+        window, SampleMail.customer_id.is_(None)).count()
+    missing_field = SampleMail.query.filter(
+        window, SampleMail.field_missing.isnot(None),
+        SampleMail.field_missing != "").count()
+    return total, unmatched, missing_field
+
+
+def reconcile_recent(days=RECONCILE_DAYS, *, auto_fill=True, process_code=None):
+    """每日对比最近 N 天完整性，缺失自动补拉，差异写补数日志（L873-876）。
+
+    返回新增的 :class:`SampleReconcileLog` 记录；``missing_ids`` 存仍缺失的实例 ID
+    （JSON），供 ``retry_reconcile`` 人工重试。定时/CLI 入口见
+    ``python -m jobs.sample_reconcile_job``（本波不引入 APScheduler）。
+    """
+    process_code = process_code or _setting("dingtalk_sample_process_code").strip()
+    if not process_code:
+        raise SyncError("未配置样品邮寄审批模板 processCode，请在系统设置填写。")
+    end = datetime.now()
+    start = end - timedelta(days=days)
+    remote_ids = _fetch_window_ids(process_code, start, end)
+    local_keys = _local_window_keys(start, end)
+    missing = [item for item in remote_ids if item not in local_keys]
+
+    filled = 0
+    failures = []
+    if auto_fill and missing:
+        # 实例 ID 保持字符串：钉钉实例 ID 常是长数字串，转 int 会在拼 URL 时出错
+        result = _sync_batch(list(missing), process_code, "审批-对账补拉",
+                             history=False)
+        filled = result["inserted"] + result["updated"]
+        # 补拉时被判为重复（skipped）的实例其实本地已有，不算缺失
+        failures = result["failures"]
+        still_missing = failures
+    else:
+        # 只看差异、不补拉（auto_fill=False）时，差异本身就是仍缺失集合；
+        # 不能记成空，否则「缺失条目可列出」在这条路径上失真。
+        still_missing = list(missing)
+
+    total, unmatched, missing_field = _window_stats(start, end)
+    status = "成功" if not failures else "部分失败"
+    log = SampleReconcileLog(
+        window_start=start, window_end=end, days=days,
+        remote_count=len(remote_ids), local_count=total,
+        filled_count=filled, missing_count=len(still_missing),
+        failed_count=len(failures), unmatched_count=unmatched,
+        missing_field_count=missing_field,
+        missing_ids=_dump_ids(still_missing), status=status,
+        detail=(f"远端应拉取 {len(remote_ids)}，本地已有 {len(local_keys)}，"
+                f"补拉 {filled}，仍缺 {len(still_missing)}；未关联 {unmatched}，"
+                f"字段缺失 {missing_field}"),
+    )
+    db.session.add(log)
+    db.session.commit()
+    _log(RECONCILE_JOB, status, log.detail)
+    return log
+
+
+def retry_reconcile(log_id, *, auto_fill=True):
+    """人工重试一条对账记录的缺失实例（V1.3 L876「人工可查看与重试」）。"""
+    log = db.session.get(SampleReconcileLog, log_id)
+    if log is None:
+        raise SyncError(f"对账记录不存在：{log_id}")
+    ids = _load_ids(log.missing_ids)
+    if not auto_fill or not ids:
+        return log
+    process_code = _setting("dingtalk_sample_process_code").strip()
+    if not process_code:
+        raise SyncError("未配置样品邮寄审批模板 processCode。")
+    result = _sync_batch(list(ids), process_code, "审批-对账重试", history=False)
+    log.filled_count = (log.filled_count or 0) + result["inserted"] + result["updated"]
+    log.failed_count = len(result["failures"])
+    log.missing_count = len(result["failures"])
+    log.missing_ids = _dump_ids(result["failures"])
+    log.retry_count = (log.retry_count or 0) + 1
+    log.retried_at = datetime.now()
+    log.status = "成功" if not result["failures"] else "部分失败"
+    _total, log.unmatched_count, log.missing_field_count = _window_stats(
+        log.window_start, log.window_end)
+    db.session.commit()
+    _log(RECONCILE_JOB, log.status,
+         f"重试第 {log.retry_count} 次：补拉 {result['inserted'] + result['updated']}，"
+         f"仍缺 {len(result['failures'])}")
+    return log
+
+
+def _dump_ids(ids):
+    import json
+    return json.dumps([str(item) for item in ids], ensure_ascii=False) if ids else ""
+
+
+def _load_ids(raw):
+    import json
+    if not raw:
+        return []
+    try:
+        loaded = json.loads(raw)
+    except (ValueError, TypeError):
+        return []
+    return [str(item) for item in loaded] if isinstance(loaded, list) else []
 
 
 def last_success(job=None):

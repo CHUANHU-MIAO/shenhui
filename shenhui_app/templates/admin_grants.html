@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}授权点下发{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>授权点下发</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>授权点下发</h1>
+    <div class="sub">超级管理员给其他参与人员授予权限 · 支持有效期与撤销 · 每次授予/撤销都写入操作日志</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回部门与权限</a>
+  </div>
+</div>
+
+<div class="flash success">
+  权限判定的依据是<strong>授权点编码</strong>（共 {{ total_codes }} 项），下发即时生效、撤销即时失效。
+  部门矩阵决定"能用哪些模块"，授权点在矩阵之上决定"这个人当前的动作范围"。仅超级管理员可下发。
+</div>
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>账号清单 <span class="muted small">共 {{ users|length }} 个账号</span></h2>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr>
+      <th style="width:100px">工号</th><th style="width:110px">姓名</th>
+      <th style="width:130px">部门</th><th style="width:110px">角色</th>
+      <th style="width:74px">状态</th><th style="width:110px">生效授权点</th>
+      <th style="width:110px"></th>
+    </tr></thead>
+    <tbody>
+      {% for u in users %}<tr>
+        <td class="mono nowrap">{{ u.username }}</td>
+        <td class="nowrap"><b>{{ u.real_name }}</b></td>
+        <td class="nowrap">{{ u.dept.name if u.dept else '—' }}</td>
+        <td class="nowrap">{{ u.role.name if u.role else '—' }}</td>
+        <td><span class="badge {{ 'ok' if u.status=='启用' else 'danger' }}">{{ u.status }}</span></td>
+        <td class="num">{{ counts.get(u.id, 0) }}</td>
+        <td class="actions nowrap"><a class="btn link sm" href="{{ grants_user_url(u.id) }}">下发授权点</a></td>
+      </tr>{% else %}<tr><td colspan="7" class="muted small">暂无账号</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  <p class="muted small mt8">
+    生效授权点 = 已启用且未过期的个人授权点数量，与 <code>utils/context_factory.py</code> 的读取口径一致。
+    负责人离职冻结时系统会记录授权快照，「复核恢复」按冻结前的配置原样复原。
+  </p>
+</div>
+{% endblock %}

@@ -17,9 +17,11 @@ from config import (
 )
 from decorators import is_super_admin
 from domain import dept_perms
+from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
 from models import (
     User, Role, Dept, Permission, DictItem, Contract, ExpiryItem, Customer,
+    HandoverBatch,
 )
 from utils.audit import write_log
 
@@ -76,6 +78,24 @@ def dept_edit_required(fn):
     return wrapper
 
 
+def offboard_required(fn):
+    """离职处置（R6-1/R6-3/R6-4/R6-7，V1.3 line 404）。
+
+    员工**禁止** / 部门经理**本部门** / 总经理与超管**允许**。这里只挡角色；
+    「本部门」的客户维度由 :func:`can_offboard` 逐个目标判定（部门经理只能处置
+    本部门账号）。总经理与超管不受部门限制（2026-12-08 客户裁定）。
+    """
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated:
+            abort(403)
+        if role_of(current_user) not in (SUPER, GM, MANAGER):
+            abort(403)
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
 def visible_users_query():
     """超级管理员看全部；部门经理只看本部门。"""
     if is_super_admin():
@@ -102,6 +122,27 @@ def manageable_roles():
     if is_super_admin():
         return Role.query.order_by(Role.id).all()
     return Role.query.filter(~Role.name.in_(ELEVATED_ROLES)).order_by(Role.id).all()
+
+
+def can_offboard(target):
+    """离职处置权限（V1.3 line 404）：冻结离职账号、一键移交。
+
+    员工**禁止** / 部门经理**本部门** / 总经理与超管**允许**（超管不受部门限制，
+    参与业务且有最高权限——2026-12-08 客户裁定，不收口 SUPER）。
+    """
+    if target is None or not current_user.is_authenticated:
+        return False
+    if target.id == current_user.id:
+        return False  # 不能对自己做离职处置
+    role = role_of(current_user)
+    if role in (SUPER, GM):
+        return True
+    if role == MANAGER:
+        return (
+            current_user.dept_id is not None
+            and target.dept_id == current_user.dept_id
+        )
+    return False
 
 
 @bp.route("/admin")
@@ -282,6 +323,181 @@ def toggle_user(uid):
     write_log("切换状态", "用户", user.username, user.status)
     db.session.commit()
     return redirect(url_for("admin.admin_home"))
+
+
+# ---------------------------------------------------------------- 离职处置（W6-A）
+
+@bp.route("/admin/offboard", methods=["GET"])
+@login_required
+@offboard_required
+def offboard():
+    """离职交接页（R6-2/R6-6）：待交接清单，优先展示协办人 + 标注协办人数。
+
+    权限（line 404）：员工禁止 / 部门经理本部门 / 总经理与超管允许。
+    """
+    from services import handover_service as handover_svc
+
+    uid = request.args.get("uid", type=int)
+    target = db.session.get(User, uid) if uid else None
+    if target is not None and not can_offboard(target):
+        abort(403)
+    candidates = []
+    receivers = []
+    batch = None
+    if target is not None:
+        candidates = handover_svc.handover_candidates(target)
+        # 接收人候选：启用账号、非本人；经理限本部门，总经理/超管不受限
+        from repositories import customer_repo as repo
+        receivers = [u for u in repo.active_users() if u.id != target.id]
+        if role_of(current_user) == MANAGER:
+            receivers = [u for u in receivers
+                         if u.dept_id == current_user.dept_id]
+        batch = (
+            HandoverBatch.query
+            .filter(HandoverBatch.owner_id == target.id,
+                    HandoverBatch.status == "draft")
+            .order_by(HandoverBatch.id.desc()).first()
+        )
+    visible = User.query
+    if not is_super_admin() and role_of(current_user) == MANAGER:
+        visible = visible.filter(User.dept_id == current_user.dept_id)
+    from domain import customer_pool as pool_rules
+    return render_template(
+        "admin_offboard.html",
+        target=target,
+        candidates=candidates,
+        receivers=receivers,
+        batch=batch,
+        users=visible.order_by(User.id).all(),
+        reason_items=pool_rules.reason_display_items(),
+        is_super=is_super_admin(),
+    )
+
+
+@bp.route("/admin/offboard/<int:uid>/freeze", methods=["POST"])
+@login_required
+@offboard_required
+def offboard_freeze(uid):
+    """冻结离职账号（R6-1）：会话立即失效；记录角色/授权快照（R6-8）。"""
+    from services import people_ops_service as people_svc
+
+    target = db.session.get(User, uid)
+    if target is None:
+        abort(404)
+    if not can_offboard(target):
+        abort(403)
+    people_svc.freeze_user(target, current_user.real_name,
+                           reason=(request.form.get("reason") or "").strip())
+    flash(f"{target.real_name} 账号已冻结，已登录会话立即失效", "success")
+    return redirect(url_for("admin.offboard", uid=uid))
+
+
+@bp.route("/admin/offboard/<int:uid>/restore", methods=["POST"])
+@login_required
+@offboard_required
+def offboard_restore(uid):
+    """复核恢复冻结账号（R6-8）：角色与授权点按冻结前快照复原。"""
+    from services import people_ops_service as people_svc
+
+    target = db.session.get(User, uid)
+    if target is None:
+        abort(404)
+    if not can_offboard(target):
+        abort(403)
+    try:
+        people_svc.restore_user(target, current_user.real_name)
+    except people_svc.ValidationError as exc:
+        flash(exc.message, "error")
+    else:
+        flash(f"{target.real_name} 账号已恢复，角色与授权按原配置复原", "success")
+    return redirect(url_for("admin.offboard", uid=uid))
+
+
+@bp.route("/admin/offboard/<int:uid>/run", methods=["POST"])
+@login_required
+@offboard_required
+def offboard_run(uid):
+    """一键批量移交/释放（R6-3/R6-4/R6-7）：批次内快照 + 逐条明细，成功条目已落库。"""
+    from services import handover_service as handover_svc
+
+    target = db.session.get(User, uid)
+    if target is None:
+        abort(404)
+    if not can_offboard(target):
+        abort(403)
+    mode = request.form.get("mode")
+    ids = [int(x) for x in request.form.getlist("customer_ids") if x.isdigit()]
+    actor = current_user
+
+    # 先做参数校验（原因/接收人），校验失败不产生任何副作用（含不解除协办）。
+    from domain import customer_pool as pool_rules
+    to = None
+    reason = ""
+    if mode == "release":
+        reason = (request.form.get("reason") or "").strip()
+        if not pool_rules.is_release_reason(reason):
+            flash("批量释放必须选择释放原因（表 5-4 字典编码），未做任何变更", "error")
+            return redirect(url_for("admin.offboard", uid=uid))
+    elif mode == "transfer":
+        to = db.session.get(User, request.form.get("to_user_id", type=int))
+        if to is None:
+            flash("接收人无效", "error")
+            return redirect(url_for("admin.offboard", uid=uid))
+    else:
+        flash("请选择移交或释放", "error")
+        return redirect(url_for("admin.offboard", uid=uid))
+
+    # R6-5：协办人离职先解除协作（归属不变、不写归属流水）
+    removed = handover_svc.remove_all_coowners_for_user(
+        target, actor, reason="离职处置")
+
+    batch = handover_svc.create_batch(target, actor, reason=mode)
+    transferred = released = 0
+    if mode == "release":
+        outcome = handover_svc.apply_batch_release(
+            batch, target, actor, reason=reason,
+            customer_ids=ids or None, note="离职批量释放")
+        released = outcome.ok_count
+        failures = outcome.failures
+    else:
+        outcome = handover_svc.apply_batch_transfer(
+            batch, target, to, actor, customer_ids=ids or None)
+        transferred = outcome.ok_count
+        failures = outcome.failures
+
+    handover_svc.finalize_batch(batch, transferred=transferred, released=released)
+    if request.form.get("freeze") == "1":
+        from services import people_ops_service as people_svc
+        people_svc.freeze_user(target, actor.real_name, reason="离职交接冻结")
+    db.session.commit()
+
+    detail = "、".join(
+        f"{it.customer_name or it.customer_no}（{it.reason}）" for it in failures
+    ) or "无"
+    flash(
+        f"已移交 {transferred} 家、释放 {released} 家；解除协办 {removed} 条；"
+        f"失败/未处理：{detail}",
+        "success" if not failures else "error",
+    )
+    return redirect(url_for("admin.offboard", uid=uid))
+
+
+@bp.route("/admin/offboard/batch/<int:bid>/confirm", methods=["POST"])
+@login_required
+@offboard_required
+def offboard_confirm(bid):
+    """部门经理确认并归档交接清单（R6-7）。"""
+    from services import handover_service as handover_svc
+
+    batch = db.session.get(HandoverBatch, bid)
+    if batch is None:
+        abort(404)
+    owner = db.session.get(User, batch.owner_id)
+    if not can_offboard(owner):
+        abort(403)
+    handover_svc.confirm_batch(batch, current_user)
+    flash("交接清单已确认归档", "success")
+    return redirect(url_for("admin.offboard", uid=batch.owner_id))
 
 
 @bp.route("/admin/users/<int:uid>/reset", methods=["POST"])
