@@ -8,7 +8,7 @@
 """
 from collections import Counter
 
-from flask import (Blueprint, abort, flash, redirect, render_template,
+from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
                    request, url_for)
 from flask_login import current_user, login_required
 from sqlalchemy import or_
@@ -25,6 +25,7 @@ from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
 from services import customer_transfer_service as flow
 from services import crm_stats_service as crm_stats
+from services import customer_map_service as map_svc
 from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
@@ -627,6 +628,41 @@ def board():
     """
     _guard()
     return render_template("crm_board.html", **crm_stats.board_stats(current_user))
+
+
+# -------------------------------------------------------------- 客户分布地图
+
+def _map_params():
+    """解析客户分布地图的筛选与下钻参数（规则与作用域全部在服务端强制）。"""
+    return {
+        "stage": (request.args.get("stage") or "").strip(),
+        "customer_type": (request.args.get("type") or "").strip(),
+        "segment": (request.args.get("segment") or "").strip(),
+        "biz_segment": (request.args.get("biz_segment") or "").strip(),
+        "province": (request.args.get("province") or "").strip(),
+        "city": (request.args.get("city") or "").strip(),
+        "dept_id": request.args.get("dept_id", type=int),
+        "owner_id": request.args.get("owner_id", type=int),
+    }
+
+
+@bp.route("/crm/map")
+@login_required
+@module_permission("customer", "view")
+def map_page():
+    """客户分布地图（ECharts）：按登录人数据范围聚合并支持省市/部门/主负责人下钻。"""
+    _guard()
+    data = map_svc.build_map_data(current_user, **_map_params())
+    return render_template("crm_map.html", initial_data=data)
+
+
+@bp.route("/crm/map/data")
+@login_required
+@module_permission("customer", "view")
+def map_data():
+    """客户分布地图 JSON 接口：供筛选切换与下钻异步拉取。"""
+    _guard()
+    return jsonify(map_svc.build_map_data(current_user, **_map_params()))
 
 
 # -------------------------------------------------------------- 客户关系智能体

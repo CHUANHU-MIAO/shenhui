@@ -34,6 +34,9 @@ STATIC_VERSIONS = {
     "js/async-ui.js": "20261203a",
     "js/command-palette.js": "20261201b",
     "js/ai-recognize.js": "20261203a",
+    "js/echarts.min.js": "5.6.0",
+    "js/china.json": "20261208a",
+    "js/crm-map.js": "20261208a",
 }
 
 

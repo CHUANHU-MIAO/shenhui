@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% block title %}客户分布地图{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('crm.board') }}">进展看板</a><i>/</i><b>客户分布地图</b>{% endblock %}
+{% block content %}
+
+<div id="crmMapApp"
+     data-api-url="{{ url_for('crm.map_data') }}"
+     data-echarts-url="{{ asset_url('js/echarts.min.js') }}"
+     data-geo-url="{{ asset_url('js/china.json') }}">
+  <script type="application/json" data-crm-map-init>{{ initial_data|tojson }}</script>
+
+  <div class="page-head">
+    <div>
+      <h1>客户分布地图</h1>
+      <div class="sub">
+        数据范围：<b id="sumActiveTitle">{{ initial_data.scope_label }}</b> ·
+        按省市聚合客户密度与空白市场，点击省份或列表可下钻到城市、部门与主负责人
+        <span id="crmMapStatus" class="muted small" style="margin-left:8px"></span>
+      </div>
+    </div>
+    <div class="act">
+      <a class="btn ghost" href="{{ url_for('crm.board') }}">返回进展看板</a>
+      <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">客户档案</a>
+      <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
+    </div>
+  </div>
+
+  <div class="fbar" role="search" aria-label="地图筛选">
+    <div class="fb-i">
+      <select id="mapFilterStage" aria-label="客户阶段">
+        <option value="">全部阶段</option>
+        {% for s in initial_data.options.stages %}
+        <option value="{{ s }}" {{ 'selected' if initial_data.filters.stage == s }}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fb-i">
+      <select id="mapFilterType" aria-label="客户类型">
+        <option value="">全部类型</option>
+        {% for t in initial_data.options.types %}
+        <option value="{{ t }}" {{ 'selected' if initial_data.filters.type == t }}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fb-i">
+      <select id="mapFilterSegment" aria-label="统计口径">
+        {% for seg in initial_data.options.segments %}
+        <option value="{{ seg.value }}" {{ 'selected' if initial_data.filters.segment == seg.value }}>{{ seg.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="fb-i">
+      <select id="mapFilterBizSegment" aria-label="业务板块">
+        {% for seg in initial_data.options.biz_segments %}
+        <option value="{{ seg.value }}" {{ 'selected' if initial_data.filters.biz_segment == seg.value }}>{{ seg.label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if initial_data.options.depts|length > 1 %}
+    <div class="fb-i">
+      <select id="mapFilterDept" aria-label="归属部门">
+        <option value="">全部可见部门</option>
+        {% for d in initial_data.options.depts %}
+        <option value="{{ d.id }}" {{ 'selected' if initial_data.filters.dept_id == d.id }}>{{ d.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <button class="btn ghost sm" type="button" id="mapResetBtn">重置筛选</button>
+  </div>
+
+  <div class="stats" style="margin-bottom:16px">
+    <div class="stat">
+      <div class="top"><span class="label">可见私有客户</span></div>
+      <div class="num" id="sumTotal">{{ initial_data.summary.total }}</div>
+      <div class="sub">当前筛选口径下的可见客户</div>
+    </div>
+    <div class="stat v-ok">
+      <div class="top"><span class="label">已定位省市</span></div>
+      <div class="num" id="sumMapped">{{ initial_data.summary.mapped }}</div>
+      <div class="sub">自动匹配全国行政区划</div>
+    </div>
+    <div class="stat v-gold">
+      <div class="top"><span class="label">省级区域覆盖</span></div>
+      <div class="num" id="sumCovered">{{ initial_data.summary.covered_provinces }} / {{ initial_data.summary.total_provinces }}</div>
+      <div class="sub" id="sumBlankHint">空白省份 {{ initial_data.summary.blank_provinces|length }} 个</div>
+    </div>
+    <div class="stat v-warn">
+      <div class="top"><span class="label">待补全 / 未定位</span></div>
+      <div class="num">
+        <button type="button" class="link-num" data-zone-pick="__unfilled__" title="点击查看未填写地区的客户">
+          未填 <b id="sumUnfilled">{{ initial_data.summary.unfilled }}</b>
+        </button>
+        <span class="muted small" style="margin:0 4px">·</span>
+        <button type="button" class="link-num" data-zone-pick="__unmatched__" title="点击查看未匹配省市的客户">
+          其他 <b id="sumUnmatched">{{ initial_data.summary.unmatched }}</b>
+        </button>
+      </div>
+      <div class="sub">点击数字可直接定位明细</div>
+    </div>
+  </div>
+
+  <div class="map-grid">
+    <div class="card">
+      <div class="row-between mb8">
+        <h2>区域密度分布</h2>
+        <div class="map-crumb" id="crmMapCrumb"></div>
+      </div>
+      <div id="crmMapChart" style="height:480px;width:100%"></div>
+      <div class="map-blank-wrap">
+        <div class="small muted mb8"><b>空白市场（当前 0 客户省份）</b></div>
+        <div id="crmBlankProvinces" class="map-blank-tags"></div>
+      </div>
+    </div>
+
+    <div class="map-side">
+      <div class="card">
+        <div class="row-between mb8">
+          <h2 id="areaPanelTitle">省级覆盖排行（点击下钻）</h2>
+        </div>
+        <div id="areaPanelBody" class="drill-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between mb8">
+          <h2>下钻：部门分布</h2>
+        </div>
+        <div id="deptPanelBody" class="drill-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between mb8">
+          <h2>下钻：主负责人</h2>
+        </div>
+        <div id="ownerPanelBody" class="drill-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card flush mt16">
+    <div class="card-head">
+      <h2>当前区域客户明细</h2>
+      <span class="muted small" id="crmMapCustomerCount">共 {{ initial_data.customers_total }} 家</span>
+    </div>
+    <div class="tbl-wrap tbl-scroll">
+      <table class="has-act">
+        <thead><tr>
+          <th style="width:120px">客户编号</th>
+          <th style="min-width:210px">客户名称</th>
+          <th style="width:80px">阶段</th>
+          <th style="width:120px">登记地区</th>
+          <th style="width:150px">归属省市</th>
+          <th style="width:110px">归属部门</th>
+          <th style="width:100px">主负责人</th>
+          <th class="right" style="width:80px">操作</th>
+        </tr></thead>
+        <tbody id="crmMapCustomerRows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<style>
+.map-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.map-side { display: flex; flex-direction: column; gap: 16px; }
+.map-crumb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.map-crumb-btn {
+  border: 0; background: none; padding: 2px 6px; border-radius: var(--r-s);
+  color: var(--ink-3); cursor: pointer; font: inherit;
+}
+.map-crumb-btn:hover { background: var(--canvas-2); color: var(--accent); }
+.map-crumb-btn.on { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.map-blank-wrap { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-2); }
+.map-blank-tags { display: flex; flex-wrap: wrap; gap: 6px; max-height: 92px; overflow-y: auto; }
+.drill-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.drill-row {
+  display: grid; grid-template-columns: minmax(90px, 1fr) 1fr auto;
+  align-items: center; gap: 10px; width: 100%;
+  padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-s);
+  background: transparent; text-align: left; cursor: pointer; font: inherit; color: var(--ink);
+}
+.drill-row:hover:not(:disabled) { background: var(--canvas); border-color: var(--line); }
+.drill-row.is-on { background: var(--accent-bg); border-color: var(--accent-line); }
+.drill-row:disabled { cursor: default; opacity: .75; }
+.dr-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-bar { height: 7px; border-radius: 4px; background: var(--canvas-2); overflow: hidden; }
+.dr-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.drill-row.is-on .dr-bar i { background: var(--gold); }
+.dr-val { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.link-num {
+  border: 0; background: none; padding: 0; font-size: 15px; font-weight: 600;
+  color: var(--ink); cursor: pointer;
+}
+.link-num:hover { color: var(--accent); text-decoration: underline; }
+.chip-x {
+  border: 0; background: none; padding: 0 2px; margin-left: 2px;
+  font: inherit; color: inherit; cursor: pointer;
+}
+@media (max-width: 1024px) {
+  .map-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<script src="{{ asset_url('js/crm-map.js') }}" defer></script>
+{% endblock %}
