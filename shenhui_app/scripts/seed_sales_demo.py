@@ -412,8 +412,8 @@ def _check(m):
            "总经理应看到全部私有客户（不受本部门限制）")
     expect(by["10001"]["can_see_dept3_detail"], "总经理应能打开其它部门客户详情")
     expect(by["10001"]["can_edit_dept3"], "总经理应能编辑其它部门客户")
-    expect(by["admin"]["can_edit_dept3"] is False,
-           "超管不参与业务操作，不应能编辑客户")
+    expect(by["admin"]["can_edit_dept3"],
+           "超管参与业务且不受部门限制，应能编辑客户（2026-12-08 客户裁定）")
     expect(by["10011"]["count"] <= 4, "一部经理只应看到本部门（最多 4 家）客户")
     expect(by["10011"]["can_edit_dept3"] is False, "一部经理不应能编辑三部客户")
     expect("006" in by["10021"]["visible"],

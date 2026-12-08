@@ -15,8 +15,11 @@ from models import PermissionGrant, User
 def build_permission_context(user: User | None, *, _now: Optional[datetime] = None) -> PermissionContext:
     """由用户对象构造完整的 PermissionContext，包括有效的 PermissionGrant 授权点。
 
-    超管不加载具体授权点（系统配置/审计另有入口），只保留角色标记；
-    业务接口通过 can_participate_business() 拦截 super。
+    超管不加载具体授权点：这是**性能短路**（省掉 user/role/dept 三次授权点查询），
+    **不影响** `PermissionContext.has_grant` 对 super 返回 True —— 按 2026-12-08
+    客户裁定「超管参与业务、拥有最高权限」，超管本就无需逐项授权，grants 为空
+    与不空对超管的业务判定完全等价。旧注释里「业务接口通过
+    can_participate_business() 拦截 super」的口径已按裁定废止。
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return PermissionContext()
@@ -32,6 +35,7 @@ def build_permission_context(user: User | None, *, _now: Optional[datetime] = No
     )
 
     if role == SUPER:
+        # 保留短路（性能）：超管 has_grant 恒 True，见本函数 docstring。
         return base
 
     now = _now or datetime.now()

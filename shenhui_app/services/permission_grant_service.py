@@ -14,7 +14,9 @@
 2. ``permission_code`` 必须是**已登记的授权点编码**（``PermissionCode`` 的 14 个
    + 其它模块显式登记的编码，见 :data:`EXTRA_PERMISSION_CODES`），禁止自由字符串：
    否则界面/接口勾错一次，库里就会留下永远不会被任何判定读取的死编码。
-   同理**拒绝下发到超管账号**（``has_grant`` 对 ``super`` 恒为 False，落了也不读）。
+   同理**拒绝下发到超管账号**：超管已拥有全部权限（``has_grant`` 对 ``super``
+   恒返回 True，见 2026-12-08 客户裁定），逐项下发无意义、且会在界面上造出
+   「显示已授予、业务判定却根本不看这一行」的假状态。
 3. 同一用户 + 同一授权点**只有一行**（与唯一约束 ``uq_permission_grant_subject``
    一致）。重复授予是**幂等更新**（续期 / 改备注 / 撤销后重新启用），不产生重复行；
    撤销是软撤销（``enabled=False``），保留行与历史，便于再次授予与审计。
@@ -329,17 +331,19 @@ def grant(user_id, code, *, expires_at=None, note=None, actor=None) -> dict:
 
     Raises:
         PermissionDenied: 调用者不是超级管理员。
-        ValidationError: 编码未登记 / 账号不存在 / 有效期非法。
+        ValidationError: 编码未登记 / 账号不存在 / 有效期非法 /
+            **目标账号是超级管理员**（超管已拥有全部权限，逐项下发会造成假状态）。
     """
     actor = require_super(actor)
     user = _target_user(user_id)
     code = ensure_code(code)
     if role_of(user) == SUPER:
-        # domain.context.PermissionContext.has_grant 对 super **恒为 False**（超管
-        # 不靠授权点取得权限）。下发到超管账号会造出"显示生效、实际不读"的假状态，
-        # 因此直接在服务层拒绝，而不是让它静默落库。
+        # 2026-12-08 客户裁定：超管参与业务且拥有最高权限 —— `has_grant` 对 super
+        # **恒返回 True**，超管不靠授权点取得权限。因此下发到超管账号不会改变任何
+        # 业务判定，只会在界面上造出「显示已授予、实际不读这一行」的假状态，
+        # 故在服务层直接拒绝（拒绝逻辑保留，理由按新口径改写）。
         raise ValidationError(
-            "超级管理员本身拥有最高权限，授权点在业务判定中对其不生效，无需下发")
+            "超管已拥有全部权限，逐项下发无意义且会造成假状态，无需也不应下发授权点")
     expire_at = normalize_expires_at(expires_at)
     now = _now()
     if expire_at is not None and expire_at <= now:

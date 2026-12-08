@@ -277,16 +277,17 @@ class A2PublicArchiveTest(ExportAuthzBase):
     def test_05_role_matrix_on_archive_and_edit(self):
         """四类角色 ×（完整档案 / 编辑）的纯函数矩阵（与路由同一判定函数）。
 
-        编辑列的超管是 **False**：`can_edit_customer` 自己坚持「系统管理员不参与
-        业务操作」。但路由层 `blueprints/customers.py::_scope_allowed` 仍是 D42 未
-        收口前的「超管直通」语义，所以超管在页面上仍能打开/提交（见
-        `tests/test_pool_masking.py::test_edit_form_of_public_customer_open_for_super_admin`）。
-        两者不一致是已知的过渡态，本波不动（D42 收口另开一波）。
+        有意翻转：编辑列的超管原为 **False**，编码的是 2026-12-08 之前的旧口径
+        「系统管理员不参与业务操作」（`can_edit_customer` 自己坚持该口径，而路由层
+        `blueprints/customers.py::_scope_allowed` 走 D42 未收口前的「超管直通」，
+        两者不一致的过渡态当时被记为已知问题）。按 2026-12-08 客户裁定
+        「超管参与业务、拥有最高权限、不受部门限制」，`can_edit_customer` 对超管
+        返回 True，纯函数与路由层口径现已完全一致，过渡态消失。
         """
         with self.app.app_context():
             pub = db.session.get(Customer, self.cids["pub"])
             archive = {SUPER: True, GM: True, MANAGER: False, STAFF: False}
-            edit = {SUPER: False, GM: True, MANAGER: False, STAFF: False}
+            edit = {SUPER: True, GM: True, MANAGER: False, STAFF: False}
             for role in (SUPER, GM, MANAGER, STAFF):
                 ctx = PermissionContext.build(user_id=self.ids["owner"],
                                               dept_id=self.dept_a_id, role=role)

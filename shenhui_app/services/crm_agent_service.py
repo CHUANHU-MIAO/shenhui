@@ -60,8 +60,8 @@ def agent_authorized(ctx) -> bool:
     """§12.5：智能体按授权点控制，未授权不显示入口、接口 403。
 
     落实路径：总经理/部门经理默认开启（§12.5 建议的初始授权），员工需显式持有
-    ``agent.customer_agent`` 授权点；超管不参与业务但客户 2026-12-08 已裁定
-    「超管参与业务且拥有最高权限」，故对超管放行（不收口超管）。
+    ``agent.customer_agent`` 授权点；客户 2026-12-08 已裁定「超管参与业务且拥有
+    最高权限」，故对超管放行（不收口超管）。
     """
     from domain.context import GM, MANAGER, SUPER
 

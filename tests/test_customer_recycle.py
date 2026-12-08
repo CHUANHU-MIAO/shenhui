@@ -709,6 +709,12 @@ class TestRecyclePermission(RecycleBase):
         return customer, self.pending(customer.id)
 
     def test_can_review_customer_matrix(self):
+        """回收候选复核权限矩阵。
+
+        有意翻转：``u["super"]`` 一行原断言 ``assertFalse``，编码的是 2026-12-08
+        之前的旧口径「系统管理员不参与客户业务动作」；按该日客户裁定
+        「超管参与业务、拥有最高权限、不受部门限制」改为 ``assertTrue``。
+        """
         u = self.users()
         customer, _row = self._setup_candidate()
         self.assertFalse(recycle.can_review_customer(customer, actor=u["staff_a"]),
@@ -720,15 +726,17 @@ class TestRecyclePermission(RecycleBase):
                          "跨部门经理禁止")
         self.assertTrue(recycle.can_review_customer(customer, actor=u["gm"]),
                         "总经理允许")
-        self.assertFalse(recycle.can_review_customer(customer, actor=u["super"]),
-                         "系统管理员不参与客户业务动作")
+        self.assertTrue(recycle.can_review_customer(customer, actor=u["super"]),
+                        "超管参与业务且不受部门限制（2026-12-08 裁定）")
 
     def test_can_review_list_matrix(self):
+        """有意翻转：``u["super"]`` 原断言 ``assertFalse``（2026-12-08 之前的旧口径）。"""
         u = self.users()
         self.assertFalse(recycle.can_review_list(user=u["staff_a"]))
         self.assertTrue(recycle.can_review_list(user=u["manager_a"]))
         self.assertTrue(recycle.can_review_list(user=u["gm"]))
-        self.assertFalse(recycle.can_review_list(user=u["super"]))
+        self.assertTrue(recycle.can_review_list(user=u["super"]),
+                        "超管可进回收候选列表（2026-12-08 裁定）")
 
     def test_staff_review_is_rejected_server_side(self):
         u = self.users()
@@ -795,6 +803,9 @@ class TestRecycleHttp(RecycleBase):
         return customer, self.pending(customer.id)
 
     def test_list_access_matrix(self):
+        """有意翻转：``u_super`` 进 ``/crm/recycle`` 原断言 403，编码的是 2026-12-08
+        之前的旧口径「系统管理员不参与客户业务动作」；按该日客户裁定改为 200。
+        """
         u = self.users()
         self._setup_candidate()
         self.customer("H002", "二部客户", stage=rules.STAGE_INTENT,
@@ -805,8 +816,8 @@ class TestRecycleHttp(RecycleBase):
         self.assertEqual(self._login("u_manager_a").get("/crm/recycle").status_code, 200)
         self.assertEqual(self._login("u_manager_b").get("/crm/recycle").status_code, 200)
         self.assertEqual(self._login("u_gm").get("/crm/recycle").status_code, 200)
-        self.assertEqual(self._login("u_super").get("/crm/recycle").status_code, 403,
-                         "系统管理员不参与客户业务动作")
+        self.assertEqual(self._login("u_super").get("/crm/recycle").status_code, 200,
+                         "超管参与业务且不受部门限制（2026-12-08 裁定）")
 
     def test_dept_manager_sees_only_own_dept_rows(self):
         u = self.users()

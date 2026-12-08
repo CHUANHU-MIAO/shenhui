@@ -75,13 +75,20 @@ class PermissionContextPureTest(unittest.TestCase):
         self.assertTrue(ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL))
         self.assertFalse(ctx.has_grant(PermissionCode.CUSTOMER_EDIT_ALL))
 
-    def test_super_has_grant_returns_false_for_business(self):
+    def test_super_has_grant_returns_true_without_any_grant(self):
+        """有意翻转：原用例 ``test_super_has_grant_returns_false_for_business`` 编码的
+        是 2026-12-08 之前的旧口径「超管在业务接口中不通过 grant 获得权限」。
+
+        2026-12-08 客户裁定：超管参与业务且拥有最高权限 —— `has_grant` 对 super
+        恒为 True，无需逐项授权，与 grants 集合内容无关。
+        """
         ctx = PermissionContext.build(
             user_id=1, dept_id=1, role=SUPER,
             grants={PermissionCode.CUSTOMER_VIEW_ALL}
         )
-        # 超管在业务接口中不通过 grant 获得权限
-        self.assertFalse(ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL))
+        self.assertTrue(ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL))
+        # 未下发的授权点同样为 True —— 「最高权限」= 无需逐项授权
+        self.assertTrue(ctx.has_grant(PermissionCode.CUSTOMER_DELETE))
 
     def test_with_grants(self):
         ctx = PermissionContext.build(user_id=1, dept_id=1, role=STAFF)
@@ -90,8 +97,10 @@ class PermissionContextPureTest(unittest.TestCase):
         self.assertFalse(ctx.has_grant(PermissionCode.CUSTOMER_TRANSFER))
 
     def test_can_participate_business(self):
+        """有意翻转：``SUPER`` 一行原断言 ``assertFalse``（2026-12-08 之前的旧口径
+        「系统管理员不参与业务操作」）；按该日客户裁定改为 ``assertTrue``。"""
         self.assertTrue(PermissionContext.build(user_id=1, dept_id=1, role=STAFF).can_participate_business())
-        self.assertFalse(PermissionContext.build(user_id=1, dept_id=1, role=SUPER).can_participate_business())
+        self.assertTrue(PermissionContext.build(user_id=1, dept_id=1, role=SUPER).can_participate_business())
 
     def test_can_transfer_new_signature(self):
         """D3 回归：can_transfer(customer, ctx, ...) 第一个参数必须是客户。"""

@@ -96,17 +96,16 @@ def _deny(message):
 # ---------------------------------------------------------------------------
 
 def can_review_customer(customer, ctx=None, actor=None) -> bool:
-    """能否复核该客户的回收候选：员工禁止 / 部门经理本部门 / 总经理允许。
+    """能否复核该客户的回收候选：员工禁止 / 部门经理本部门 / 总经理与超管允许。
 
-    系统管理员不参与客户业务动作（AGENTS §3.1），与 ``can_release_or_lock``
-    同口径返回 False。判定只看**当前** dept_id，不读缓存（客户移交后自动重算）。
+    2026-12-08 客户裁定：超管参与业务、拥有最高权限、不受部门限制，与
+    ``can_release_or_lock`` 同口径放行（V1.3 §3.4 对系统管理员职责的限定已收口）。
+    判定只看**当前** dept_id，不读缓存（客户移交后自动重算）。
     """
     if customer is None or getattr(customer, "is_deleted", False):
         return False
     ctx = ctx if ctx is not None else build_permission_context(actor or current_user)
-    if ctx.role == SUPER:
-        return False
-    if ctx.role == GM:
+    if ctx.role in (SUPER, GM):
         return True
     if ctx.role == MANAGER:
         dept = getattr(customer, "dept_id", None)
@@ -115,11 +114,9 @@ def can_review_customer(customer, ctx=None, actor=None) -> bool:
 
 
 def can_review_list(ctx=None, user=None) -> bool:
-    """能否进入回收候选列表页（员工一律禁止）。"""
+    """能否进入回收候选列表页（员工一律禁止；超管按 2026-12-08 裁定放行）。"""
     ctx = ctx if ctx is not None else build_permission_context(user or current_user)
-    if ctx.role == SUPER:
-        return False
-    return ctx.role in (GM, MANAGER)
+    return ctx.role in (SUPER, GM, MANAGER)
 
 
 # ---------------------------------------------------------------------------
@@ -448,11 +445,15 @@ def review(candidate_id, decision, actor=None, reason="", release_reason="",
 
 
 def reviewable_query(ctx=None, user=None, status=None):
-    """按数据范围取回收候选列表：总经理全部、部门经理本部门（员工禁止）。"""
+    """按数据范围取回收候选列表：总经理与超管全部、部门经理本部门（员工禁止）。
+
+    超管不受部门限制（2026-12-08 客户裁定），与 ``can_review_list`` 同口径：
+    否则会出现「超管进得去列表页、却看不到任何候选行」的假状态。
+    """
     ctx = ctx if ctx is not None else build_permission_context(user or current_user)
     query = CustomerRecycleCandidate.query.join(
         Customer, Customer.id == CustomerRecycleCandidate.customer_id)
-    if ctx.role == GM:
+    if ctx.role in (SUPER, GM):
         pass
     elif ctx.role == MANAGER:
         if ctx.dept_id is None:

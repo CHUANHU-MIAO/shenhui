@@ -38,7 +38,7 @@ from flask_login import current_user
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 
-from domain.context import MANAGER, STAFF, SUPER
+from domain.context import MANAGER, STAFF
 from domain.customer_pool import PRIVATE
 from extensions import db
 from models import Customer, CustomerRelation, get_setting
@@ -495,12 +495,13 @@ def _pair_detail(a, b, change, operator):
 
 
 def _permission_reason(actor, a, b):
-    """给路由/flash 的可读原因（不改变 403 结论）。"""
-    role = getattr(getattr(actor, "role", None), "name", "")
-    if role == SUPER:
-        return "系统管理员不参与业务操作，不能建立或解除客户关联（AGENTS §3.1）"
+    """给路由/flash 的可读原因（不改变 403 结论）。
+
+    超管不再有专属拒绝分支：2026-12-08 客户裁定「超管参与业务、拥有最高权限、
+    不受部门限制」，超管的关联动作由 `can_create_relation` 直接放行。
+    """
     if a.dept_id != b.dept_id:
-        return "跨部门客户关联仅总经理可操作（V1.3 R7-4 / 表 13-3）"
+        return "跨部门客户关联仅总经理（或超管）可操作（V1.3 R7-4 / 表 13-3）"
     return ("同一主负责人的两个客户由该主负责人操作，同部门不同主负责人由部门经理"
             "操作（V1.3 R7-4）")
 

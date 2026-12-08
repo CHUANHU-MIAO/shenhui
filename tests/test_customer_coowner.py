@@ -1,7 +1,8 @@
 """W4b 协办关系增删 + 认领冷却期（R2-5/D37）+ 通知登记（D38 首写）专项测试。
 
 覆盖派单要求的验证项：
-1. 权限矩阵：员工 403；本部门经理成功；跨部门经理 403；总经理成功；超管禁止。
+1. 权限矩阵：员工 403；本部门经理成功；跨部门经理 403；总经理成功；超管成功
+   （2026-12-08 客户裁定：超管参与业务且不受部门限制）。
 2. 上限：5 名有效协办后第 6 名被拒；解除 1 名后可再加；失效/历史协办不计入。
 3. 协办人不可自行退出：协办人（含身兼协办人的经理）解除自己 → 403。
 4. 不影响归属流水：协办增删前后 ``customer_transfers`` 记录数不变。
@@ -283,16 +284,24 @@ class TestPermissionMatrix(CoownerBase):
         coowners.remove_coowner(c1, u["staff_a"], actor=u["gm"])
         self.assertEqual(self.active(c1.id), 0)
 
-    def test_super_admin_is_denied(self):
+    def test_super_admin_is_allowed(self):
+        """有意翻转：原断言编码的是 2026-12-08 之前的旧口径「超管不参与业务操作」。
+
+        2026-12-08 客户裁定：超管参与业务、拥有最高权限、不受部门限制，
+        因此超管加协办人必须在服务层与 HTTP 两层都成功。
+        """
         u = self.users()
-        c = self.customer("P008", "超管禁加", owner=u["staff_a"])
-        # 超管可以过 module_permission 装饰器（超管直通），但业务层必须拒绝
-        with self.assertRaises(coowners.CoownerPermissionError):
-            coowners.add_coowner(c, u["staff_b"], actor=u["super"])
+        c = self.customer("P008", "超管可加", owner=u["staff_a"])
+        row = coowners.add_coowner(c, u["staff_b"], actor=u["super"])
+        self.assertEqual(row.status, "active")
+        self.assertEqual(self.active(c.id), 1)
+        # HTTP：超管过 module_permission 直通 + 服务层放行 → 302 跳回详情
+        c2 = self.customer("P008B", "超管可加HTTP", owner=u["staff_a"])
         client = self._login("u_super")
-        resp = client.post(f"/crm/customers/{c.id}/coowners/add",
-                           data={"user_id": str(u["staff_b"].id)})
-        self.assertEqual(resp.status_code, 403)
+        resp = client.post(f"/crm/customers/{c2.id}/coowners/add",
+                           data={"user_id": str(u["staff_c"].id)})
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(self.active(c2.id), 1)
 
 
 # ---------------------------------------------------------------- 2. 上限
@@ -765,6 +774,9 @@ class TestCoownerDetailPage(CoownerBase):
 
 class TestServiceHelpers(CoownerBase):
     def test_can_manage_coowners_matrix(self):
+        """【有意翻转】``u_super`` 一行原断言 ``assertFalse``，编码的是 2026-12-08
+        之前的旧口径「超管不参与业务」。按该日客户裁定改为 ``assertTrue``。
+        """
         u = self.users()
         c = self.customer("H001", "权限函数客户", owner=u["staff_a"])
         self.assertTrue(coowners.can_manage_coowners(c, u["mgr1"]))
@@ -772,7 +784,8 @@ class TestServiceHelpers(CoownerBase):
         self.assertFalse(coowners.can_manage_coowners(c, u["staff_a"]))
         self.assertFalse(coowners.can_manage_coowners(c, u["staff_b"]))
         self.assertFalse(coowners.can_manage_coowners(c, u["mgr2"]), "跨部门经理无权")
-        self.assertFalse(coowners.can_manage_coowners(c, u["super"]), "超管不参与业务")
+        self.assertTrue(coowners.can_manage_coowners(c, u["super"]),
+                        "超管参与业务且不受部门限制（2026-12-08 裁定）")
         c2 = self.customer("H002", "二部客户", owner=u["staff_g"], dept=self.dept2)
         self.assertTrue(coowners.can_manage_coowners(c2, u["mgr2"]))
         self.assertFalse(coowners.can_manage_coowners(c2, u["mgr1"]))

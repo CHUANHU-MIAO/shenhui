@@ -1,7 +1,10 @@
 """CRM 客户数据范围：基于 PermissionContext 统一过滤。
 
-规则（V1.3）：
-- 超管：不参与业务操作（业务接口提前拦截）。
+规则（V1.3，超管口径见 2026-12-08 客户裁定）：
+- 超管：参与业务、拥有最高权限、**不受部门限制**（含删除客户）。可见性与归属短路
+  保留（`customer_visible` / `customer_query` 的 SUPER 分支、locked 圈），业务动作
+  闸门（can_edit_customer / can_write_followup / can_transfer / can_release_or_lock /
+  can_approve_claim / can_delete_customer / can_create_relation）对超管一律放行。
 - 总经理：全部销售部门客户。
 - 部门经理：本部门客户。
 - 员工：自己主负责 或 自己协办。
@@ -267,9 +270,8 @@ def customer_get_or_403(cid: int, ctx: PermissionContext) -> Customer:
 # ---------------------------------------------------------------------------
 
 def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
-    """编辑客户主数据权限：主负责、本部门经理、总经理。
-    协办人禁止编辑主数据。系统管理员不参与业务操作。
-    """
+    """编辑客户主数据权限：主负责、本部门经理、总经理、超管。
+    协办人禁止编辑主数据。超管不受部门限制（2026-12-08 客户裁定）。"""
     # 公共池客户在认领形成归属前不提供完整档案维护入口（V1.3 §5.1）：只有
     # PUBLIC_ARCHIVE_ALLOWED_ROLES 里的角色例外，其余角色一律不得编辑其主数据 ——
     # 否则「仅开放名称与地区」会被编辑表单绕开（表单会渲染税号/地址/备注）。
@@ -288,9 +290,7 @@ def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
         return False
     if not customer_visible(customer, ctx):
         return False
-    if ctx.role == SUPER:
-        return False  # 管理员不参与业务操作
-    if ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_EDIT_ALL):
+    if ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_EDIT_ALL):
         return True
     if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_EDIT_DEPT):
         return customer.dept_id == ctx.dept_id
@@ -301,11 +301,7 @@ def can_edit_customer(customer: Customer, ctx: PermissionContext) -> bool:
 
 
 def can_write_followup(customer: Customer, ctx: PermissionContext) -> bool:
-    """写跟进权限：主负责、协办人、部门经理、总经理。
-    系统管理员不参与业务操作。
-    """
-    if ctx.role == SUPER:
-        return False
+    """写跟进权限：主负责、协办人、部门经理、总经理、超管（不受部门限制）。"""
     if can_edit_customer(customer, ctx):
         return True
     if ctx.has_grant(PermissionCode.CUSTOMER_FOLLOWUP):
@@ -316,14 +312,12 @@ def can_write_followup(customer: Customer, ctx: PermissionContext) -> bool:
 
 
 def can_transfer(customer: Customer, ctx: PermissionContext, target: User | None = None, *, cross_dept: bool = False) -> bool:
-    """移交、释放、锁定等流转操作权限。系统管理员不参与业务操作。"""
-    if ctx.role == SUPER:
-        return False
+    """移交、释放、锁定等流转操作权限。超管与总经理不受部门限制（2026-12-08 裁定）。"""
     if not customer_visible(customer, ctx):
         return False
 
-    # 总经理 / 跨部门授权
-    if ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_TRANSFER_CROSS_DEPT):
+    # 总经理 / 超管 / 跨部门授权
+    if ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_TRANSFER_CROSS_DEPT):
         return True
 
     # 部门经理或 transfer 授权：本部门内
@@ -340,25 +334,22 @@ def can_transfer(customer: Customer, ctx: PermissionContext, target: User | None
 
 
 def can_release_or_lock(ctx_or_user: PermissionContext | User) -> bool:
-    """释放到公共池 / 锁定公共客户 / 解锁。系统管理员不参与业务操作。
+    """释放到公共池 / 锁定公共客户 / 解锁。超管与总经理不受部门限制（2026-12-08 裁定）。
 
     兼容旧接口：参数可以是 PermissionContext，也可以是 User。
     """
     ctx = ctx_or_user if isinstance(ctx_or_user, PermissionContext) else build_permission_context(ctx_or_user)
-    if ctx.role == SUPER:
-        return False
-    return ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_LOCK) or ctx.has_grant(PermissionCode.CUSTOMER_RELEASE)
+    return (ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_LOCK)
+            or ctx.has_grant(PermissionCode.CUSTOMER_RELEASE))
 
 
 def can_approve_claim(ctx_or_user: PermissionContext | User, claimant: User | None = None) -> bool:
-    """认领审批：上级部门经理、总经理。系统管理员不参与业务操作。
+    """认领审批：上级部门经理、总经理、超管（不受部门限制，2026-12-08 裁定）。
 
     兼容旧接口：第一个参数可以是 PermissionContext，也可以是 User。
     """
     ctx = ctx_or_user if isinstance(ctx_or_user, PermissionContext) else build_permission_context(ctx_or_user)
-    if ctx.role == SUPER:
-        return False
-    if ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_APPROVE_CLAIM):
+    if ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_APPROVE_CLAIM):
         return True
     if ctx.role == MANAGER and claimant is not None:
         return claimant.dept_id == ctx.dept_id
@@ -366,12 +357,12 @@ def can_approve_claim(ctx_or_user: PermissionContext | User, claimant: User | No
 
 
 def can_delete_customer(ctx: PermissionContext) -> bool:
-    """客户删除仅限管理员，但系统管理员不参与业务操作，
-    因此业务蓝图中实际上由总经理承担删除权限（或 future 授权）。
+    """客户删除：总经理、超管（或持 ``customer.delete`` 授权点）。
+
+    R1-10「客户删除仅限管理员」与 V1.3 §3.4 对系统管理员职责的限定存在原文
+    冲突，按 2026-12-08 客户裁定收口：**超管可参与全部业务动作，含删除客户**。
     """
-    if ctx.role == SUPER:
-        return False
-    return ctx.role == GM or ctx.has_grant(PermissionCode.CUSTOMER_DELETE)
+    return ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_DELETE)
 
 
 # ---------------------------------------------------------------------------
@@ -495,7 +486,7 @@ def export_scope_label(ctx: PermissionContext) -> str:
 #   * 卡片出不出现 —— 由对本客户的 ``customer_visible`` 决定（调用方负责）；
 #   * 点开详情 —— 再走一次 ``can_view_relation_detail``（对方客户归属校验）。
 # 三档授权（R7-4）：同一主负责人的两客户→该主负责人；同部门不同主负责人→
-# 部门经理；跨部门→总经理；其余（含系统管理员）一律 False（路由转 403）。
+# 部门经理；跨部门→总经理或超管（2026-12-08 客户裁定）；其余角色一律 False（路由转 403）。
 # 判定**全部按当前** owner_id / dept_id 实时计算，不读缓存、不读冗余字段
 # （A-13.3：移交 / 释放 / 部门调整后自动重算）。
 # ---------------------------------------------------------------------------
@@ -505,9 +496,9 @@ def can_create_relation(a, b, ctx: PermissionContext) -> bool:
 
     依据 V1.3 R7-4 与表 13-3：
     * 总经理：任意部门之间 → 允许；
+    * 超管：任意部门之间 → 允许（2026-12-08 客户裁定：参与业务且不受部门限制）；
     * 部门经理：本部门客户之间（含本部门不同主负责人）→ 允许；
     * 销售员工：**仅本人主负责的两个客户**之间 → 允许；
-    * 系统管理员不参与业务操作（AGENTS §3.1）→ 拒绝；
     * 其余（含跨部门经理、非本人主负责的员工）→ 拒绝（路由须返回 403）。
 
     只判角色与归属：**记录状态**（已删除 / 合并 / 释放）由服务层各自校验，
@@ -519,9 +510,7 @@ def can_create_relation(a, b, ctx: PermissionContext) -> bool:
     b_id = getattr(b, "id", None)
     if a_id is None or b_id is None or a_id == b_id:
         return False
-    if ctx.role == SUPER:
-        return False
-    if ctx.role == GM:
+    if ctx.role in (SUPER, GM):
         return True
     if ctx.role == MANAGER:
         # 本部门客户之间（要求两侧都确有部门，避免空部门互相“相等”）

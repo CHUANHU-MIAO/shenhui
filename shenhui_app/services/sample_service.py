@@ -200,9 +200,10 @@ def can_link_customer(customer, ctx):
     """能否把样品记录关联到该客户：可编辑该客户才可关联。
 
     关联会让这条寄样记录出现在**对方客户详情页**（L911-913），因此按「编辑该客户」
-    的口径收口（主负责 / 本部门经理 / 总经理）；协办人不可（表 3-3 编辑仅本人主负责）。
-    超管沿用 ``blueprints/customers.py::_scope_allowed`` 的过渡直通语义（D42），
-    保持一致，避免台账与客户详情出现两套口径。
+    的口径收口（主负责 / 本部门经理 / 总经理 / 超管）；协办人不可（表 3-3 编辑仅本人主负责）。
+    超管直通不再是「过渡直通语义(D42)」：2026-12-08 客户裁定「超管参与业务、拥有最高
+    权限、不受部门限制」已正式收口，与 ``blueprints/customers.py::_scope_allowed`` 和
+    ``utils.customer_scope.can_edit_customer`` 三处同口径。
     """
     if customer is None:
         return False

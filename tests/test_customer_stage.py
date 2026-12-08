@@ -299,16 +299,23 @@ class TestR16DealAndPermissions(StageBase):
                          "成交时写入 last_deal_date")
 
     def test_04_coowner_and_stranger_cannot_change_stage(self):
-        """TC-P0-06-006：协办人直连阶段变更 → 拒绝，stage 不变、无流水。"""
+        """TC-P0-06-006：协办人直连阶段变更 → 拒绝，stage 不变、无流水。
+
+        末尾的超管一段为有意翻转：原断言「超管不参与业务动作」编码的是
+        2026-12-08 之前的旧口径；按该日客户裁定「超管参与业务、拥有最高权限、
+        不受部门限制」，超管变更阶段成功。
+        """
         customer = self.customer(with_coowner=self.co_user)
         for actor in (self.co_user, self.owner_b):
             with self.assertRaises(stage_svc.StagePermissionError):
                 stage_svc.change_stage(customer, rules.STAGE_INTENT, actor)
         self.assertEqual(self.fresh(customer.id).stage, "线索")
         self.assertEqual(self.history(customer.id), [])
-        # 超管不参与业务动作
-        with self.assertRaises(stage_svc.StagePermissionError):
-            stage_svc.change_stage(customer, rules.STAGE_INTENT, self.super_user)
+        # 超管允许（有意翻转：原断言「超管不参与业务动作」编码的是 2026-12-08
+        # 之前的旧口径；该日客户裁定「超管参与业务、拥有最高权限、不受部门限制」）
+        stage_svc.change_stage(customer, rules.STAGE_INTENT, self.super_user)
+        self.assertEqual(self.fresh(customer.id).stage, "意向")
+        self.assertEqual(len(self.history(customer.id)), 1)
 
     def test_05_manager_marks_deal_for_employee_with_reason(self):
         """R1-6：部门经理可代本部门员工标记（他人已标记阶段须填原因）。"""

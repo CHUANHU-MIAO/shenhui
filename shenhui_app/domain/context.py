@@ -124,15 +124,28 @@ class PermissionContext:
 
     # -------------------- 授权点检查 --------------------
     def has_grant(self, permission_code: str) -> bool:
-        """是否拥有某个动态授权点。超管在业务接口中不因此获得权限。"""
+        """是否拥有某个动态授权点。
+
+        【2026-12-08 客户裁定】超管参与业务、拥有最高权限、不受部门限制，
+        因此对 super **恒返回 True** —— 这是"最高权限"的自然含义：无需逐项下发。
+        注意 `utils/context_factory.build_permission_context` 对 super **不加载**
+        grants（性能短路），但这不影响本方法的返回值：grants 集合为空与
+        「是否拥有该授权点」是两件事（见 `tests/test_permission_grants.py`）。
+        """
         if self.role == SUPER:
-            return False
+            return True
         return permission_code in self.grants
 
     # -------------------- 业务身份 --------------------
     def can_participate_business(self) -> bool:
-        """系统管理员不参与业务操作；业务接口应以此拦截 super。"""
-        return self.role != SUPER
+        """当前身份是否可以参与客户业务动作。
+
+        【2026-12-08 客户裁定】超管参与业务，拥有最高权限，不受部门限制，
+        **含删除客户**。据此，V1.3 §3.4 对系统管理员职责的限定已收口，
+        故本方法对所有身份一律 True，仅作为语义占位保留（调用方不再据此
+        拦截 super；历史上也没有生产调用点）。
+        """
+        return True
 
     def can_view_public_pool(self) -> bool:
         return self.in_sales_scope()

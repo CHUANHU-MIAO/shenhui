@@ -83,13 +83,10 @@ def _scope_allowed(customer, checker):
     """范围级授权判定：checker 取 utils.customer_scope 的业务动作函数。"""
     ctx = authz_context()
     if ctx.role == SUPER:
-        # 【过渡，收口见 D42】系统管理员在这里沿用本模块既有的
-        # module_permission「超管直通」语义（tests/regression.py 以 admin 驱动全流程）。
-        # 但 V1.3 line 364-365 明确「系统管理员只承担账号初始化、授权点下发、
-        # 参数维护与日志审计，不参与客户业务动作」，故严格说此处属违规；
-        # 收口（改为对 super 直接 403）牵涉多个冻结测试的夹具迁移，且与
-        # R1-10「客户删除仅限管理员」的裁定冲突未定，另开一波处理，不在本波
-        # 安全热修内 —— 行为保持现状不动。
+        # 【2026-12-08 客户裁定】超管参与业务、拥有最高权限、不受部门限制，
+        # 含删除客户。V1.3 line 364-365 对系统管理员职责的限定与 R1-10「客户删除
+        # 仅限管理员」的原文冲突按本裁定收口：超管在本模块与其它角色同权
+        # （且不受部门限制），不再是"过渡直通"，也不需要再收口。
         # 归属改写另有 R1-8 硬拦截，超管同样拦得住（见 test_edit_authz.test_08）。
         return True
     return bool(checker(customer, ctx))
@@ -193,14 +190,13 @@ def relation_entry_allowed(customer) -> bool:
     """编辑页是否展示「关联客户」入口（纯观感；服务端仍独立判定）。
 
     依据 R7-4：同一主负责人的两客户→该主负责人、同部门→部门经理、跨部门→总经理；
-    系统管理员不参与业务操作，不展示入口。
+    超管不受部门限制（2026-12-08 客户裁定：超管参与业务、拥有最高权限），
+    与 ``utils.customer_scope.can_create_relation`` 同口径放行。
     """
     if customer is None:
         return False
     ctx = authz_context()
-    if ctx.role == SUPER:
-        return False
-    if ctx.role == GM:
+    if ctx.role in (SUPER, GM):
         return True
     if ctx.role == MANAGER:
         return customer.dept_id == ctx.dept_id

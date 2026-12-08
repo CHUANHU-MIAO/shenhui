@@ -97,7 +97,7 @@ def can_manage_coowners(customer, actor=None) -> bool:
     """当前操作人是否可以指定/解除该客户的协办人。
 
     员工（含协办人本人）**禁止**；部门经理限**本部门客户**；总经理**全部**；
-    系统管理员不参与业务操作（AGENTS §3.1）。
+    超管**全部**（2026-12-08 客户裁定：超管参与业务、拥有最高权限、不受部门限制）。
     """
     actor = actor or current_user
     if customer is None or actor is None:
@@ -105,7 +105,7 @@ def can_manage_coowners(customer, actor=None) -> bool:
     if not getattr(actor, "is_authenticated", False):
         return False
     role = role_of(actor)
-    if role == GM:
+    if role in (SUPER, GM):
         return True
     if role == MANAGER:
         dept_id = getattr(actor, "dept_id", None)
@@ -118,11 +118,9 @@ def _require_manage(customer, actor):
     if can_manage_coowners(customer, actor):
         return
     role = role_of(actor)
-    if role == SUPER:
-        _deny("系统管理员不参与业务操作，不能指定或解除协办人")
     if role == MANAGER:
         _deny("只能指定或解除本部门客户的协办人（V1.3 权限表）")
-    _deny("员工无权指定或解除协办人，请由部门经理或总经理操作（V1.3 权限表）")
+    _deny("员工无权指定或解除协办人，请由部门经理、总经理或超管操作（V1.3 权限表）")
 
 
 # ---------------------------------------------------------------------------

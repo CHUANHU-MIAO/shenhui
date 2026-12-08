@@ -301,12 +301,22 @@ class CustomerScopeTest(unittest.TestCase):
         self.assertTrue(scope.can_transfer(self.c_private, ctx))
         self.assertFalse(scope.can_transfer(self.c_other_dept, ctx))
 
-    def test_super_does_not_participate_business(self):
+    def test_super_participates_in_business(self):
+        """有意翻转：原用例 ``test_super_does_not_participate_business`` 的断言编码的
+        是 2026-12-08 之前的旧口径「超管不参与业务操作」。
+
+        2026-12-08 客户裁定：超管参与业务、拥有最高权限、不受部门限制（含删除客户），
+        故参与判定与全部业务动作闸门对超管一律放行。
+        """
         ctx = build_permission_context(self.u_super)
-        self.assertFalse(ctx.can_participate_business())
-        self.assertFalse(scope.can_edit_customer(self.c_private, ctx))
-        self.assertFalse(scope.can_transfer(self.c_private, ctx))
-        self.assertFalse(scope.can_release_or_lock(ctx))
+        self.assertTrue(ctx.can_participate_business())
+        self.assertTrue(scope.can_edit_customer(self.c_private, ctx))
+        self.assertTrue(scope.can_transfer(self.c_private, ctx))
+        self.assertTrue(scope.can_release_or_lock(ctx))
+        self.assertTrue(scope.can_delete_customer(ctx))
+        self.assertTrue(scope.can_approve_claim(ctx, self.u_staff))
+        self.assertTrue(scope.can_create_relation(self.c_private, self.c_other_dept, ctx),
+                        "超管跨部门建关联亦允许")
 
     # ------------------------------------------------------------------ PermissionGrant 扩展
     def test_staff_with_view_all_grant_sees_all(self):

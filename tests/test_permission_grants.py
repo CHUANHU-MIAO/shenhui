@@ -225,15 +225,28 @@ class GrantEffectTest(PermissionGrantBase):
             db.session.commit()
         self.assertEqual(self._export_status("staff"), 403)
 
-    def test_05_super_admin_grants_are_never_read(self):
-        """A1 语义：超管本身拥有最高权限，业务判定不读取其授权点。"""
+    def test_05_super_admin_grants_are_never_needed(self):
+        """有意翻转 + 理由改写：2026-12-08 之后的超管授权点语义。
+
+        原用例 ``test_05_super_admin_grants_are_never_read`` 断言的是旧口径
+        「`has_grant` 对 super 恒为 False，故下发到超管无意义」。新口径（同日客户
+        裁定「超管参与业务且拥有最高权限」）分两件事：
+          1. `has_grant` 对 super **恒返回 True**（无需逐项授权）；
+          2. 向超管账号下发仍**拒绝** —— 理由不再是「has_grant 恒 False」，而是
+             「超管已拥有全部权限，逐项下发无意义且会造成假状态」。
+        """
         with self.app.app_context():
             ctx = build_permission_context(self._user("super"))
             self.assertEqual(ctx.role, SUPER)
+            # （1）context_factory 仍不为超管加载 grants（性能短路），
+            #     但 has_grant 不再依赖 grants 集合。
             self.assertEqual(ctx.grants, frozenset())
-            self.assertFalse(ctx.has_grant(CODE), "has_grant 对 super 恒为 False")
-            with self.assertRaises(svc.ValidationError):
+            self.assertTrue(ctx.has_grant(CODE), "has_grant 对 super 恒为 True")
+            # （2）下发仍拒绝，理由已改写
+            with self.assertRaises(svc.ValidationError) as caught:
                 svc.grant(self.ids["super"], CODE, actor=self._user("super"))
+            self.assertIn("超管已拥有全部权限", str(caught.exception))
+            self.assertIn("假状态", str(caught.exception))
             self.assertEqual(self._grant_rows("super"), [],
                              "拒绝下发到超管，不得留下'显示生效、实际不读'的假行")
 

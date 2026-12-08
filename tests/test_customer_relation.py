@@ -5,7 +5,7 @@
 2. R7-2：自身 / 不存在 / 重复 三种拒绝，重复提示「已有关系」。
 3. R7-3：描述必填、51 字拒、50 字过；未确认预览不落库。
 4. R7-4 权限矩阵：同一主负责人员工允许、他人 403、同部门经理允许、
-   跨部门经理 403、总经理跨部门允许、超管禁止。
+   跨部门经理 403、总经理跨部门允许、超管允许（2026-12-08 客户裁定）。
 5. R7-6：达上限第 N+1 条拒、解除一条后可再加、改配置立即生效。
 6. R7-7：建立 / 解除 / 改描述各 1 行日志，含双方、操作人、原值、新值。
 7. A-13.1/A-13.2：卡片可见但详情越权被拒，响应不暴露对方是否存在。
@@ -370,6 +370,12 @@ class TestDescAndPreview(RelationBase):
 # ------------------------------------------------------------ 4. R7-4 权限
 class TestPermissionMatrix(RelationBase):
     def test_scope_function_matrix(self):
+        """R7-4 纯函数矩阵。
+
+        有意翻转：末行 ``ctx_super`` 原断言 ``assertFalse``，编码的是 2026-12-08
+        之前的旧口径「系统管理员不参与业务操作」；按该日客户裁定
+        「超管参与业务、拥有最高权限、不受部门限制」改为 ``assertTrue``。
+        """
         u = self.users()
         a = self.customer("P01", "W4C权限一", owner=u["a"])
         b = self.customer("P02", "W4C权限二", owner=u["a"])
@@ -393,8 +399,9 @@ class TestPermissionMatrix(RelationBase):
         self.assertFalse(can_create_relation(a, c2, ctx_m1))
         self.assertFalse(can_create_relation(a, c2, ctx_a))
         self.assertTrue(can_create_relation(a, c2, ctx_gm))
-        # 系统管理员不参与业务操作
-        self.assertFalse(can_create_relation(a, b, ctx_super))
+        # 超管不受部门限制（2026-12-08 客户裁定；本行由「拒绝」有意翻转）
+        self.assertTrue(can_create_relation(a, b, ctx_super))
+        self.assertTrue(can_create_relation(a, c2, ctx_super), "超管跨部门亦允许")
 
     def test_service_and_http_matrix(self):
         u = self.users()
@@ -426,9 +433,9 @@ class TestPermissionMatrix(RelationBase):
         # 总经理跨部门 → 允许
         row3 = relations.create_relation(a, c2, "总经理跨部门", u["gm"], confirmed=True)
         self.assertEqual(row3.status, "active")
-        # 超管 → 禁止（业务操作）
-        with self.assertRaises(relations.RelationPermissionError):
-            relations.create_relation(b, other, "超管", u["super"], confirmed=True)
+        # 超管 → 允许（2026-12-08 客户裁定；本段由「禁止」有意翻转）
+        row4 = relations.create_relation(b, other, "超管", u["super"], confirmed=True)
+        self.assertEqual(row4.status, "active")
 
     def test_remove_follows_same_rule_and_recomputes(self):
         u = self.users()

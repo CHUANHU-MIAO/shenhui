@@ -16,8 +16,9 @@
 
 分层与事务
 ----------
-* 权限在**本层强制**（``utils.customer_scope.can_edit_customer``）：系统管理员
-  不参与业务动作；协办人不得改阶段；本部门经理与总经理可改（AGENTS §2.2/§2.3）。
+* 权限在**本层强制**（``utils.customer_scope.can_edit_customer``）：超管参与业务、
+  拥有最高权限、不受部门限制（2026-12-08 客户裁定）；协办人不得改阶段；本部门
+  经理与总经理可改（AGENTS §2.2/§2.3）。
 * 一次变更 = 改 ``customers.stage``（成交另写 ``last_deal_date``）
   + 追加 1 行 ``customer_stage_history`` + 1 行 ``op_logs``，**一次提交**；
   ``commit=False`` 供调用方把阶段升级并进自己的事务（R5-4 的进展+升级）。
@@ -30,7 +31,7 @@ from flask_login import current_user
 
 from domain import customer as rules
 from domain import customer_pool as pool_rules
-from domain.context import GM, MANAGER, SUPER
+from domain.context import GM, MANAGER
 from extensions import db
 from models import Customer, CustomerStageHistory
 from utils.audit import write_log
@@ -96,12 +97,14 @@ def _context(actor=None, ctx=None):
 
 
 def can_change_stage(customer, ctx=None, actor=None) -> bool:
-    """当前上下文能否变更该客户阶段（服务端权威判定，模板显隐复用同一函数）。"""
+    """当前上下文能否变更该客户阶段（服务端权威判定，模板显隐复用同一函数）。
+
+    超管不设专属闸门：2026-12-08 客户裁定「超管参与业务、拥有最高权限、不受部门
+    限制」，其权限由 ``can_edit_customer`` 直接判定（对 super 返回 True）。
+    """
     ctx = _context(actor, ctx)
     if customer is None or getattr(customer, "is_deleted", False):
         return False
-    if ctx.role == SUPER:
-        return False            # 系统管理员不参与客户业务动作
     return bool(can_edit_customer(customer, ctx))
 
 
@@ -249,7 +252,7 @@ def change_stage(customer, target_stage, actor=None, *, reason="", deal_date=Non
     # ---- 权限（R1-6：成交由主负责人标记、经理可代本部门员工；协办人 403）
     if not can_change_stage(customer, ctx=ctx, actor=actor):
         _deny("无权变更该客户阶段（V1.3 R1-6：成交由主负责人标记，"
-              "部门经理可代本部门员工标记；协办人与系统管理员不参与）")
+              "部门经理可代本部门员工标记；超管不受部门限制，协办人不参与）")
 
     # ---- R1-6：成交需成交日期 + 判定依据（与建档路径共用 require_deal_evidence）
     deal = None
