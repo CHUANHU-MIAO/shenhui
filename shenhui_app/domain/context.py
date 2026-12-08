@@ -2,9 +2,23 @@
 
 domain 层不触库、不触 HTTP。PermissionGrant 的加载由 `utils/context_factory.py`
 统一完成，调用方只需传入 user 对象即可拿到完整上下文。
+
+权限码闭集与严格模式（PK-02，施工包-权限与数据范围-V1.3 §PK-02）
+----------------------------------------------------------------
+- **单一真源**：权限码只登记在 Python 里 —— 本文件的 `PermissionCode` 常量
+  （14 个）加 :data:`EXTRA_PERMISSION_CODES`（其它模块显式登记的编码，当前只有
+  ``agent.customer_agent``）。一期**闭集**（客户清单 **C8** 建议默认）：不开放
+  客户自定义新增，因此不建权限码表、不允许任意字符串。
+- **严格模式**（yudao B7 / 客户清单 B17）：`has_grant()` 与上下文构造都会先过
+  闭集白名单，**查不到编码 → 判无权限**，绝不因为"库里有一行拼错的编码"而放行。
+  白名单比正则更强，所以保留枚举；正则（:data:`CODE_PATTERN`）只用于格式自检，
+  与 0012 迁移里的库级 ``CHECK`` 同源。
+- 只读边界：本文件不查库；`permission_grants` 行由 `utils/context_factory.py`
+  读入，死编码（未登记/拼错）在这里被丢弃，不会进入 `PermissionContext.grants`。
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional, Set
 
@@ -52,6 +66,65 @@ class PermissionCode:
     CUSTOMER_DELETE = "customer.delete"
 
 
+# ---------------------------------------------------------------- 权限码闭集（PK-02）
+
+#: 权限码格式：``模块.动作`` 或 ``模块.动作.范围``（如 ``customer.view`` /
+#: ``customer.view.dept``）。以小写字母与下划线分段、点号连接；**段数 2～3**：
+#: 现有编码 `PermissionCode` 里有 8 个三段码（``customer.view.dept`` 等），
+#: 不能按"两段"卡死。本正则与 0012 迁移的库级 ``CHECK``
+#: （``ck_permission_grants_code_format``）逐字同源。
+CODE_PATTERN = re.compile(r"^[a-z_]+(\.[a-z_]+){1,2}$")
+
+#: `PermissionCode` 之外、由其它模块显式登记的权限码（同样属于闭集）。
+#: 新增编码必须改这里；**不开放客户自定义新增**（一期闭集，C8）。
+EXTRA_PERMISSION_CODES: tuple[str, ...] = (
+    # V1.3 §12.5 客户关系智能体：services/crm_agent_service.py::AGENT_GRANT
+    "agent.customer_agent",
+)
+
+#: 闭集白名单（顺序 = 界面展示顺序，来自本文件常量，不另抄一份）。
+_CODE_ATTRS: tuple[str, ...] = tuple(
+    value for name, value in vars(PermissionCode).items()
+    if not name.startswith("_") and isinstance(value, str)
+)
+KNOWN_PERMISSION_CODES: tuple[str, ...] = _CODE_ATTRS + EXTRA_PERMISSION_CODES
+KNOWN_PERMISSION_CODE_SET: frozenset[str] = frozenset(KNOWN_PERMISSION_CODES)
+
+
+def is_valid_code(code) -> bool:
+    """编码是否在**闭集白名单**里（严格模式的第一道闸）。
+
+    非字符串、空串、未登记的拼写（``customer.hack``）一律 False ——
+    拼错即"查不到"，查不到即无权限，绝不回落到"放行"。首尾空白按归一处理
+    （``" customer.view "`` 等价于 ``customer.view``，与
+    `permission_grant_service` 的 ``.strip()`` 口径一致）。
+    """
+    if not isinstance(code, str):
+        return False
+    return code.strip() in KNOWN_PERMISSION_CODE_SET
+
+
+def is_valid_format(code) -> bool:
+    """编码是否满足 ``模块.动作[.范围]`` 格式（与库级 CHECK 同源）。
+
+    格式合法 ≠ 已登记：本函数只用于自检/迁移校验，判定权限必须用
+    :func:`is_valid_code`（白名单强于正则，PK-02 要点）。
+    """
+    if not isinstance(code, str):
+        return False
+    return bool(CODE_PATTERN.match(code.strip()))
+
+
+def normalize_code(code) -> Optional[str]:
+    """编码归一：去首尾空白；非字符串或不在闭集内返回 ``None``。
+
+    调用方拿到 ``None`` 必须按"无权限"处理（fail-closed）。
+    """
+    if not is_valid_code(code):
+        return None
+    return code.strip()
+
+
 @dataclass(frozen=True, slots=True)
 class PermissionContext:
     """一次请求/一次智能体调用内的权限上下文。
@@ -78,14 +151,18 @@ class PermissionContext:
               sales_dept_ids: Optional[Set[int]] = None,
               crm_enabled: bool = True,
               grants: Optional[Set[str]] = None) -> "PermissionContext":
-        """纯构造器：不读数据库，由 factory 调用。"""
+        """纯构造器：不读数据库，由 factory 调用。
+
+        ``grants`` 会先过闭集白名单（严格模式）：库里遗留的旧编码/拼错编码在这里
+        就被丢掉，不会进入上下文，避免下游 `in ctx.grants` 之类的写法被死编码放行。
+        """
         return cls(
             user_id=user_id,
             dept_id=dept_id,
             role=role,
             sales_dept_ids=sales_dept_ids or set(),
             crm_enabled=crm_enabled,
-            grants=frozenset(grants) if grants else frozenset(),
+            grants=frozenset(code for code in (grants or ()) if is_valid_code(code)),
         )
 
     # -------------------- 角色快速判断 --------------------
@@ -126,15 +203,22 @@ class PermissionContext:
     def has_grant(self, permission_code: str) -> bool:
         """是否拥有某个动态授权点。
 
+        **严格模式（PK-02）**：编码不在闭集白名单里（拼错 / 未登记 / 非字符串）
+        → 一律 False。顺序上**先查白名单再看超管**：编错了的编码对任何人都不算
+        「拥有」，避免留下"拼错即放行"的口子（yudao B7 / B17）。
+
         【2026-12-08 客户裁定】超管参与业务、拥有最高权限、不受部门限制，
-        因此对 super **恒返回 True** —— 这是"最高权限"的自然含义：无需逐项下发。
-        注意 `utils/context_factory.build_permission_context` 对 super **不加载**
-        grants（性能短路），但这不影响本方法的返回值：grants 集合为空与
-        「是否拥有该授权点」是两件事（见 `tests/test_permission_grants.py`）。
+        因此**已登记的**编码对 super 恒返回 True —— 这是"最高权限"的自然含义：
+        无需逐项下发。注意 `utils/context_factory.build_permission_context` 对
+        super **不加载** grants（性能短路），但这不影响本方法的返回值：grants
+        集合为空与「是否拥有该授权点」是两件事（见 `tests/test_permission_grants.py`）。
         """
+        code = normalize_code(permission_code)
+        if code is None:
+            return False
         if self.role == SUPER:
             return True
-        return permission_code in self.grants
+        return code in self.grants
 
     # -------------------- 业务身份 --------------------
     def can_participate_business(self) -> bool:
@@ -151,12 +235,16 @@ class PermissionContext:
         return self.in_sales_scope()
 
     def with_grants(self, grants: set[str]) -> "PermissionContext":
-        """返回增加授权点后的新上下文（frozen dataclass 不可变）。"""
+        """返回增加授权点后的新上下文（frozen dataclass 不可变）。
+
+        入参与 `self.grants` 都只保留闭集内的编码（严格模式：死编码不进上下文）。
+        """
         return self.__class__(
             user_id=self.user_id,
             dept_id=self.dept_id,
             role=self.role,
             sales_dept_ids=self.sales_dept_ids,
             crm_enabled=self.crm_enabled,
-            grants=frozenset(grants) | self.grants,
+            grants=(frozenset(code for code in grants if is_valid_code(code))
+                    | self.grants),
         )

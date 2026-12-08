@@ -120,12 +120,26 @@
         <span class="tx">修改密码</span>
       </a>
 
-      {% if current_user.is_authenticated and ((current_user.role and current_user.role.name == '超级管理员') or (current_user.is_dept_admin and current_user.has_permission('dept', 'view'))) %}
+      {# 管理组：超管 / 部门经理进 /admin；总经理只用部门负责人页（PK-03 起
+         /admin/dept-leaders 对总经理开放，但 account_admin_required 不放总经理
+         进 /admin，所以这里给总经理单独一个入口，不能只靠直达 URL）。 #}
+      {% set _nav_super = current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
+      {% set _nav_gm = current_user.is_authenticated and current_user.role and current_user.role.name == '总经理' %}
+      {% set _nav_dept_admin = current_user.is_authenticated and current_user.is_dept_admin and current_user.has_permission('dept', 'view') %}
+      {% if _nav_super or _nav_dept_admin or _nav_gm %}
       <div class="group">管理</div>
-      <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') }}">
+      {% if _nav_super or _nav_dept_admin %}
+      <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg></span>
         <span class="tx">部门与权限</span>
       </a>
+      {% endif %}
+      {% if _nav_super or _nav_gm %}
+      <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15.5 20v-1.5a3.5 3.5 0 00-3.5-3.5H7a3.5 3.5 0 00-3.5 3.5V20"/><circle cx="9.5" cy="8" r="3.5"/><path d="M17 11.5l1.6 1.6L22 9.7"/></svg></span>
+        <span class="tx">部门负责人</span>
+      </a>
+      {% endif %}
       {% endif %}
       {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
       <button type="button" class="nav-toggle" data-nav-toggle="settings" aria-expanded="{{ 'true' if request.path.startswith('/settings') else 'false' }}">

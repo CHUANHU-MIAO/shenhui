@@ -272,12 +272,29 @@ class Permission(db.Model):
 
 
 class PermissionGrant(db.Model):
-    """授权点：按角色、部门或个人三层粒度开关功能。"""
+    """授权点：按角色、部门或个人三层粒度开关功能。
+
+    权限码治理（PK-02 / 施工包-权限与数据范围-V1.3 §PK-02）
+    ------------------------------------------------------
+    - **唯一性**：同一主体（角色/部门/个人）+ 同一权限码只有一行
+      （``uq_permission_grant_subject``，由 0002 建立、0012 幂等复核）。
+      这条约束是"权限码在库里唯一"的等价落地：`permissions` 表是
+      **部门 × 模块 × 动作矩阵**（同一权限码按部门重复出现是合法的），
+      不能承载 ``UNIQUE(code)``；权限码真正落库的地方只有本表。
+    - **格式**：``ck_permission_grants_code_format`` 限定 ``模块.动作[.范围]``
+      （小写 + 下划线，2～3 段），与 `domain.context.CODE_PATTERN` 逐字同源；
+      0012 迁移用原生幂等 SQL 建同一条约束。格式合法 ≠ 已登记：判定权限
+      永远走 `domain.context.is_valid_code` 的闭集白名单。
+    """
     __tablename__ = "permission_grants"
     __table_args__ = (
         db.UniqueConstraint(
             "subject_type", "subject_id", "permission_code",
             name="uq_permission_grant_subject",
+        ),
+        db.CheckConstraint(
+            r"permission_code ~ '^[a-z_]+(\.[a-z_]+){1,2}$'",
+            name="ck_permission_grants_code_format",
         ),
         db.Index("ix_permission_grants_code", "permission_code"),
     )
