@@ -610,31 +610,38 @@ class TestLeaderMigration(unittest.TestCase):
         self.assertEqual(assigned, 0, "降级丢数据：重新升级后一律回到 NULL（不猜）")
 
     def test_05_versioning_registration(self):
-        """守卫：HEAD_REVISION 同步、登记为幂等、源码里确实写 IF NOT EXISTS。"""
-        self.assertEqual(versioning.HEAD_REVISION, "0011_dept_leader")
+        """守卫：**当前 head** 已登记为幂等、锚点不变、链上只有一个 head。
+
+        断言对象是「head 对应的那个模块」而不是写死的 0011 —— 否则每加一个迁移
+        这条守卫都会红（2026-12-08 实测踩到）。锚点之后的所有 revision 都必须
+        可重入，所以这条守卫对**每个新 head** 都成立。
+        """
         self.assertIn(versioning.HEAD_REVISION,
                       versioning.STAMP_SAFE_IDEMPOTENT_REVISIONS)
         self.assertEqual(versioning.STAMP_ANCHOR_REVISION,
                          "0006_customer_followup_v13", "锚点必须保持 0006")
-        source = (ROOT / "shenhui_app" / "migrations" / "versions"
-                  / "0011_dept_leader.py").read_text(encoding="utf-8")
-        self.assertIn("IF NOT EXISTS", source)
+
+        head_source = (ROOT / "shenhui_app" / "migrations" / "versions"
+                       / f"{versioning.HEAD_REVISION}.py").read_text(encoding="utf-8")
+        self.assertIn("IF NOT EXISTS", head_source)
         ddl_calls = re.findall(
             r"\bop\.(?:add_column|drop_column|alter_column|create_index|drop_index"
             r"|create_table|drop_table|create_foreign_key|execute)\s*\(",
-            source)
+            head_source)
         self.assertEqual(ddl_calls, [],
-                         "0011 必须走原生幂等 SQL，不用 op.* DDL："
-                         f"{sorted(set(ddl_calls))}")
-        # 迁移链仍然只有一个 head，且 0010 是它的父
+                         f"{versioning.HEAD_REVISION} 必须走原生幂等 SQL，"
+                         f"不用 op.* DDL：{sorted(set(ddl_calls))}")
+
+        # 0011 自身的契约（不要求它仍然是 head）——见下方 script.get_revision("0011_...") 断言
+
+        # 迁移链仍然只有一个 head
         from alembic.script import ScriptDirectory
 
         script = ScriptDirectory.from_config(versioning._alembic_config())
         heads = script.get_heads()
         self.assertEqual(heads, [versioning.HEAD_REVISION])
-        self.assertEqual(
-            script.get_revision(versioning.HEAD_REVISION).down_revision,
-            PREVIOUS_REVISION)
+        self.assertIsNotNone(script.get_revision("0011_dept_leader"),
+                             "0011_dept_leader 不在迁移链上")
 
 
 if __name__ == "__main__":

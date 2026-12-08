@@ -16,7 +16,15 @@ APScheduler**：V1.3 §8.4 的「每日定时任务写统计表」属 P1（看�
 | 停滞客户           | :func:`stale_customers`    | R5-3；复用 `customer_health_service` 的停滞口径 |
 | 跟进频次           | :func:`followup_frequency` | C4：只算**有效**记录（不计作废、更正按 1 条）；分母＝当前有归属客户 |
 | 回收与释放         | :func:`release_and_recycle`| C5 / A5：释放数量与原因分布**从 `customer_transfers.from_dept_id` 取原部门** |
-| 认领转化           | :func:`claim_conversion`   | C3：分母＝**审批通过的认领单**；成交＝认领后阶段变为成交 |
+| 认领转化           | :func:`claim_conversion`   | C3：分母＝**审批通过的认领单**；成交＝认领后阶段变为成交（**默认不限时间窗**，可选 ``crm_claim_deal_window_days``） |
+
+统计窗口配置（AGENTS §2.7 配置优先）
+-------------------------------------
+本模块的窗口**不硬编码**在代码里：``crm_stats_period_days``（「本期」窗口，默认
+30 天）与 ``crm_claim_deal_window_days``（认领后成交窗口，默认空 = 不限）都是系统
+设置项，由 :func:`crm_stats_period_days` / :func:`crm_claim_deal_window_days`
+读取（设置页见 ``blueprints/settings.py`` 的 ``SECTION_KEYS["crm"]``）。读取发生在
+**每次调用**（打开看板即算），因此保存设置后无需重启、下次打开看板就变。
 
 数据范围（AGENTS §2.4 / R5-6）
 -------------------------------
@@ -65,11 +73,19 @@ from utils.context_factory import build_permission_context
 from utils.customer_scope import customer_query
 
 # ---------------------------------------------------------------------------
-# 口径常量（模板不写数字，全部从这里带出去）
+# 口径常量与系统设置（模板不写数字，全部从这里带出去）
 # ---------------------------------------------------------------------------
 
 # 「本期」默认窗口（天）：新增、释放、认领三类指标共用。
+# 这只是**基线默认值**：实际生效值读系统设置 ``crm_stats_period_days``
+# （AGENTS §2.7 配置优先；设置页见 blueprints/settings.py 的 SECTION_KEYS["crm"]）。
 DEFAULT_PERIOD_DAYS = 30
+
+# 系统设置键（设置页「客户维护设置」卡片；值均为正整数或留空）。
+PERIOD_DAYS_SETTING = "crm_stats_period_days"
+# C3：认领后成交窗口。默认**空 = 不限时间窗**（客户已裁定口径），
+# 填正整数才只统计「认领审批通过后 N 天内」变为成交的客户。
+CLAIM_DEAL_WINDOW_DAYS_SETTING = "crm_claim_deal_window_days"
 
 # 「人均周进展条数」的周窗口（天）。
 WEEK_DAYS = 7
@@ -99,6 +115,49 @@ SCOPE_LABELS = {
     MANAGER: "部门经理 · 本部门",
     STAFF: "员工 · 本人主负责/协办",
 }
+
+
+# ---------------------------------------------------------------------------
+# 配置读取（AGENTS §2.7：窗口不得硬编码；改系统设置后下次打开看板即生效）
+# ---------------------------------------------------------------------------
+
+def _positive_int_setting(key: str, default: Optional[int]) -> Optional[int]:
+    """读一个正整数系统设置：未配置/非法/非正数一律回 ``default``。
+
+    与 ``config._positive_int_setting`` 同一口径（fail-safe 不抛错），
+    但不写进 ``config`` 模块，避免与其它线的配置改动冲突。
+    """
+    try:
+        from models import get_setting
+
+        raw = str(get_setting(key, "") or "").strip()
+    except Exception:  # 无库/无上下文：回默认值，别让看板整体报错
+        return default
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def crm_stats_period_days() -> int:
+    """「本期」窗口天数（新增 / 释放 / 认领共用）。
+
+    默认 30 天；系统设置 ``crm_stats_period_days`` 填正整数即生效（留空/非法回默认）。
+    """
+    return _positive_int_setting(PERIOD_DAYS_SETTING, DEFAULT_PERIOD_DAYS) \
+        or DEFAULT_PERIOD_DAYS
+
+
+def crm_claim_deal_window_days() -> Optional[int]:
+    """认领后成交窗口天数（C3）。
+
+    ``None`` = **不限时间窗**（默认口径：认领审批通过后，该客户阶段曾变为成交即计入）；
+    系统设置 ``crm_claim_deal_window_days`` 填正整数则只算「通过后 N 天内」的成交。
+    """
+    return _positive_int_setting(CLAIM_DEAL_WINDOW_DAYS_SETTING, None)
 
 
 # ---------------------------------------------------------------------------
@@ -165,11 +224,14 @@ def _stage_counter(rows: Iterable[Customer]) -> Counter:
 # ---------------------------------------------------------------------------
 
 def customer_totals(rows: list, *, today: date,
-                    period_days: int = DEFAULT_PERIOD_DAYS) -> dict:
+                    period_days: Optional[int] = None) -> dict:
     """客户总量与新增（按阶段 / 按部门 / 按时间段）。
 
     C2：新增一律以 ``customers.created_at``（建档日期）为准，不读更新时间。
+    ``period_days=None`` 时读系统设置 ``crm_stats_period_days``（默认 30）。
     """
+    period_days = (crm_stats_period_days() if period_days is None
+                   else period_days)
     since = _since_date(today, period_days)
     stages = _stage_counter(rows)
 
@@ -215,13 +277,15 @@ def customer_totals(rows: list, *, today: date,
 
 def segment_comparison(rows: list, *, today: date,
                        stale_ids: set | None = None,
-                       period_days: int = DEFAULT_PERIOD_DAYS) -> dict:
+                       period_days: Optional[int] = None) -> dict:
     """国内 / 国外板块的客户量、新增、成交、停滞并列呈现（表 8-2）。
 
     C1：板块取值来自 ``customers.segment``（与部门同源，迁移 0010）；**未分类
     单列**，只报总量、不参与国内/国外对比（否则「未分类」会被当成第三个板块，
     对比失真）。
     """
+    period_days = (crm_stats_period_days() if period_days is None
+                   else period_days)
     since = _since_date(today, period_days)
     stale_ids = stale_ids or set()
 
@@ -376,7 +440,7 @@ def _release_transfer_query(ctx: PermissionContext):
 
 
 def release_and_recycle(ctx: PermissionContext, rows: list, *, today: date,
-                        period_days: int = DEFAULT_PERIOD_DAYS) -> dict:
+                        period_days: Optional[int] = None) -> dict:
     """本期释放数量、原因分布、回收候选处置结果（表 8-2）。
 
     释放数量与原因分布一律来自流水（C5）：``action='release'``、``reason``
@@ -384,6 +448,8 @@ def release_and_recycle(ctx: PermissionContext, rows: list, *, today: date,
 
     回收候选处置结果按可见客户集合过滤：``review_result`` 四值分布。
     """
+    period_days = (crm_stats_period_days() if period_days is None
+                   else period_days)
     since_dt = _since_datetime(today, period_days)
     transfers = list(_release_transfer_query(ctx)
                      .filter(CustomerTransfer.created_at >= since_dt).all())
@@ -455,21 +521,36 @@ def _claim_query(ctx: PermissionContext):
     return query.filter(false())
 
 
-def _claim_deal_after(customer, approved_at: Optional[datetime]) -> bool:
+def _claim_deal_after(customer, approved_at: Optional[datetime],
+                      window_days: Optional[int] = None) -> bool:
     """认领后该客户阶段是否变为「成交」（C3）。
 
     以阶段流水为准：认领审批通过之后存在一条 ``to_stage='成交'`` 的流水。
+
+    **时间窗（C3）**：客户已裁定「成交」不限时间窗 —— ``window_days=None``
+    时认领后曾变为成交即计入（哪怕过了很久）；只有系统设置
+    ``crm_claim_deal_window_days`` 填了正整数才收窄为「通过后 N 天内」。
     历史数据可能没有阶段流水（迁移前的存量行），此时退化为「当前阶段 == 成交」，
     避免把已成为成交的老客户一律算作未转化。
+
+    ``approved_at`` 为空（老库认领行没记审批时间）时无法计算窗口上界，
+    按 fail-open 处理：不施加时间窗，只看是否存在成交流水。
     """
+    window_end = (approved_at + timedelta(days=window_days)
+                  if (window_days and approved_at is not None) else None)
     history = CustomerStageHistory.query.filter(
         CustomerStageHistory.customer_id == customer.id,
         CustomerStageHistory.to_stage == customer_rules.STAGE_DEAL,
     )
     if approved_at is not None:
         history = history.filter(CustomerStageHistory.created_at >= approved_at)
+    if window_end is not None:
+        # 边界取「含第 N 天」：认领后第 N 天当天成交仍算窗口内。
+        history = history.filter(CustomerStageHistory.created_at <= window_end)
     if history.first() is not None:
         return True
+    # 无任何阶段流水的存量行：没有时间信息可判窗口，退化为「当前阶段 == 成交」
+    # （即使配置了窗口也按 fail-open 计入，避免把老成交客户一律算作未转化）。
     has_any_history = CustomerStageHistory.query.filter(
         CustomerStageHistory.customer_id == customer.id).first() is not None
     return (not has_any_history
@@ -477,15 +558,21 @@ def _claim_deal_after(customer, approved_at: Optional[datetime]) -> bool:
 
 
 def claim_conversion(ctx: PermissionContext, *, today: date,
-                     period_days: int = DEFAULT_PERIOD_DAYS) -> dict:
+                     period_days: Optional[int] = None,
+                     deal_window_days: Optional[int] = None) -> dict:
     """公共池认领数、审批通过率、认领后成交率（C3）。
 
     * 认领数 / 通过率：本期（``submitted_at`` 落在窗口内）的认领单；
     * 审批通过率分母＝**已出结论的认领单**（approved + rejected，pending 不计入），
       分子＝approved；同时单列 pending，避免把「还没批」当成「没通过」；
     * 认领后成交率分母＝**审批通过的认领单数**（C3），分子＝其中认领后阶段变为
-      成交的客户数。
+      成交的客户数；成交判定**默认不限时间窗**，可选窗口见
+      ``crm_claim_deal_window_days``。
     """
+    period_days = (crm_stats_period_days() if period_days is None
+                   else period_days)
+    deal_window_days = (crm_claim_deal_window_days()
+                        if deal_window_days is None else deal_window_days)
     since_dt = _since_datetime(today, period_days)
     claims = list(_claim_query(ctx).all())
     # 兼容 submitted_at 为空的历史行：算入本期，不被窗口吞掉
@@ -498,12 +585,14 @@ def claim_conversion(ctx: PermissionContext, *, today: date,
     deals = 0
     for row in approved:
         customer = db.session.get(Customer, row.customer_id)
-        if customer is not None and _claim_deal_after(customer, row.approved_at):
+        if customer is not None and _claim_deal_after(
+                customer, row.approved_at, deal_window_days):
             deals += 1
 
     decided = len(approved) + len(rejected)
     return {
         "period_days": period_days,
+        "deal_window_days": deal_window_days,
         "count": len(in_period),
         "approved": len(approved),
         "rejected": len(rejected),
@@ -559,15 +648,24 @@ def stale_customers(rows: list, *, today: date) -> list:
 
 def board_stats(user=None, *, ctx: PermissionContext | None = None,
                 today: Optional[date] = None,
-                period_days: int = DEFAULT_PERIOD_DAYS,
+                period_days: Optional[int] = None,
+                deal_window_days: Optional[int] = None,
                 week_days: int = WEEK_DAYS) -> dict:
     """维护看板全部指标（V1.3 表 8-2；D55）。
 
     一次取数（``_scoped_customers``）后在本集合上聚合；停滞集合算一次后同时供
     停滞清单与板块对比的「停滞」列复用。``today`` 可注入以便测试固定日期。
+
+    两个统计窗口都**默认读系统设置**（AGENTS §2.7）：``period_days`` →
+    ``crm_stats_period_days``（默认 30），``deal_window_days`` →
+    ``crm_claim_deal_window_days``（默认空 = 不限）；显式传参可覆盖（测试用）。
     """
     context = resolve_context(user, ctx)
     today = today or date.today()
+    period_days = (crm_stats_period_days() if period_days is None
+                   else period_days)
+    deal_window_days = (crm_claim_deal_window_days()
+                        if deal_window_days is None else deal_window_days)
     rows = _scoped_customers(context)
 
     stale = stale_customers(rows, today=today)
@@ -591,5 +689,6 @@ def board_stats(user=None, *, ctx: PermissionContext | None = None,
         "followups": followup_frequency(rows, today=today, week_days=week_days),
         "releases": release_and_recycle(context, rows, today=today,
                                         period_days=period_days),
-        "claims": claim_conversion(context, today=today, period_days=period_days),
+        "claims": claim_conversion(context, today=today, period_days=period_days,
+                                   deal_window_days=deal_window_days),
     }

@@ -8,9 +8,11 @@
 4. 跟进频次：不计作废、更正按 1 条算、分母不含公共池（C4）；
 5. 回收与释放：释放数量按**流水里的原部门**统计，释放后部门被清空、甚至被别的
    部门接手也仍归原部门（C5 / A5）；
-6. 认领转化：分母＝审批通过的认领单（C3）；
+6. 认领转化：分母＝审批通过的认领单（C3）；成交判定**默认不限时间窗**，
+   只有配置 `crm_claim_deal_window_days` 才收窄；
 7. 停滞客户：复用 `customer_health_service` 口径；
-8. 数据范围：员工 / 经理 / 总经理看到的数字不同且符合范围（R5-6）。
+8. 数据范围：员工 / 经理 / 总经理看到的数字不同且符合范围（R5-6）；
+9. 统计窗口配置化：改 `crm_stats_period_days` 后指标数字随之变化（AGENTS §2.7）。
 
 独立 PostgreSQL 库 runtime_board_metrics（D25：setup_env 硬赋值 DATA_DIR 并清污染变量）。
 """
@@ -164,6 +166,10 @@ class BoardMetricsBase(unittest.TestCase):
 
     def setUp(self):
         db.session.rollback()
+        # 统计窗口回到基线：本文件有两个用例会改这两个系统设置，
+        # 用例之间必须互不串味（改坏了也不影响后面的断言）。
+        set_setting(stats.PERIOD_DAYS_SETTING, str(stats.DEFAULT_PERIOD_DAYS))
+        set_setting(stats.CLAIM_DEAL_WINDOW_DAYS_SETTING, "")
         self._clean()
         self._seed_customers()
 
@@ -415,6 +421,7 @@ class BoardMetricsBase(unittest.TestCase):
         self.assertEqual(gm["approval_rate"], 66.7, "2 / (2+1)")
         self.assertEqual(gm["conversion_deals"], 1)
         self.assertEqual(gm["conversion_rate"], 50.0, "分母是审批通过的 2 单，不是 3 单")
+        self.assertIsNone(gm["deal_window_days"], "C3 默认不限成交时间窗")
 
         staff = self.board(self.user("u_staff_cn"))["claims"]
         self.assertEqual(staff["count"], 2, "只算本人提交的认领单")
@@ -422,6 +429,53 @@ class BoardMetricsBase(unittest.TestCase):
         self.assertEqual(staff["conversion_rate"], 100.0)
 
         self.assertEqual(self.board(self.user("u_staff_ov"))["claims"]["count"], 0)
+
+    def test_06b_deal_beyond_window_counted_when_unlimited(self):
+        """C3：成交判定**默认不限时间窗**——认领后很久才成交也必须计入。
+
+        造一笔「审批通过后第 300 天（即 400 天前通过、100 天前成交）」的成交：
+        未配置窗口时必须计入；配置 `crm_claim_deal_window_days=90` 后才落到窗外。
+        """
+        p = self.customer("311", NO + "远期成交", owner=None, dept=None,
+                          segment=SEGMENT_DOMESTIC, pool="public")
+        claim = flow.claim(p, self.u_staff_cn, actor=self.u_staff_cn)
+        flow.approve_claim(claim, True, actor=self.u_gm)
+        row = db.session.get(CustomerClaim, claim.id)
+        self.assertEqual(row.status, "approved")
+        # 审批时间前移 400 天，成交流水落在审批后第 300 天（远超任何常见窗口）
+        row.approved_at = NOW - timedelta(days=400)
+        db.session.add(CustomerStageHistory(
+            customer_id=p.id, from_stage=rules.STAGE_DEFAULT,
+            to_stage=rules.STAGE_DEAL, source="manual",
+            operator_id=self.u_staff_cn.id,
+            operator_name=self.u_staff_cn.real_name,
+            created_at=NOW - timedelta(days=100)))
+        db.session.commit()
+
+        # 1) 默认空 = 不限：认领后曾变为成交即计入，哪怕过了 300 天
+        set_setting(stats.CLAIM_DEAL_WINDOW_DAYS_SETTING, "")
+        db.session.commit()
+        gm = self.board(self.user("u_gm"))["claims"]
+        self.assertEqual(gm["approved"], 1)
+        self.assertIsNone(gm["deal_window_days"], "空配置 = 不限时间窗")
+        self.assertEqual(gm["conversion_deals"], 1,
+                         "不限窗口时，认领后超过窗口才成交的客户必须计入")
+        self.assertEqual(gm["conversion_rate"], 100.0)
+
+        # 2) 配 90 天窗口：同一笔成交（第 300 天）落在窗口外，不再计入
+        set_setting(stats.CLAIM_DEAL_WINDOW_DAYS_SETTING, "90")
+        db.session.commit()
+        narrow = self.board(self.user("u_gm"))["claims"]
+        self.assertEqual(narrow["deal_window_days"], 90)
+        self.assertEqual(narrow["approved"], 1, "分母不受成交窗口影响")
+        self.assertEqual(narrow["conversion_deals"], 0, "90 天窗外的成交不计入")
+        self.assertEqual(narrow["conversion_rate"], 0.0)
+
+        # 3) 窗口内的成交仍要计入（窗口不是「一律不算」）
+        set_setting(stats.CLAIM_DEAL_WINDOW_DAYS_SETTING, "365")
+        db.session.commit()
+        wide = self.board(self.user("u_gm"))["claims"]
+        self.assertEqual(wide["conversion_deals"], 1, "365 天窗内（第 300 天）计入")
 
     # ------------------------------------------------------------ 7. 停滞
     def test_07_stale_reuses_health_threshold(self):
@@ -489,6 +543,53 @@ class BoardMetricsBase(unittest.TestCase):
         for label in ("客户总量与新增", "板块对比", "阶段分布", "跟进频次",
                       "本期释放", "认领转化", "停滞客户"):
             self.assertIn(label, body, f"看板缺少指标区块：{label}")
+
+    # ------------------------------------------------- 10. 统计窗口配置化
+    def test_10_period_days_setting_changes_metrics(self):
+        """AGENTS §2.7：改 `crm_stats_period_days` → 看板数字随之变化。
+
+        不只是断言「配置存进去了」：同一批夹具在 30 天窗口与 5 天窗口下，
+        本期新增（整体与板块两处）必须给出不同的、可判别的数字。
+        """
+        # 夹具建档距今天数：0 / 3 / 5 / 10 / 20 / 40 / 200 / 300
+        wide = self.board(self.user("u_gm"))
+        self.assertEqual(wide["overview"]["period_days"], 30, "未配置时读基线默认 30")
+        self.assertEqual(wide["overview"]["new_in_period"], 5)
+
+        set_setting(stats.PERIOD_DAYS_SETTING, "5")
+        db.session.commit()
+        narrow = self.board(self.user("u_gm"))
+        self.assertEqual(narrow["overview"]["period_days"], 5, "配置立刻生效（无需重启）")
+        self.assertEqual(narrow["overview"]["new_in_period"], 3,
+                         "5 天窗内只有 0 / 3 / 5 天前建档的三家")
+        items = {row["segment"]: row for row in narrow["segments"]["rows"]}
+        self.assertEqual(items[SEGMENT_DOMESTIC]["new"], 1)
+        self.assertEqual(items[SEGMENT_FOREIGN]["new"], 1)
+        # 窗口只影响「新增类」，总量与阶段分布不随窗口变
+        self.assertEqual(narrow["overview"]["total"], wide["overview"]["total"])
+
+        # 非法值（0 / 负数 / 非数字）一律 fail-safe 回基线默认 30，不留脏口径
+        for bad in ("0", "-7", "abc"):
+            set_setting(stats.PERIOD_DAYS_SETTING, bad)
+            db.session.commit()
+            self.assertEqual(self.board(self.user("u_gm"))["overview"]["period_days"], 30,
+                             f"非法值 {bad!r} 必须回落到默认 30")
+
+        set_setting(stats.PERIOD_DAYS_SETTING, "")
+        db.session.commit()
+        self.assertEqual(self.board(self.user("u_gm"))["overview"]["new_in_period"], 5,
+                         "留空 = 用默认窗口")
+
+    def test_10b_claim_deal_window_defaults_to_unlimited(self):
+        """默认空配置 = 不限窗口（不是 0 天、不是 30 天）。"""
+        self.assertIsNone(stats.crm_claim_deal_window_days())
+        self.assertEqual(stats.crm_stats_period_days(), 30)
+        for bad in ("0", "-1", "x", ""):
+            set_setting(stats.CLAIM_DEAL_WINDOW_DAYS_SETTING, bad)
+            db.session.commit()
+            self.assertIsNone(stats.crm_claim_deal_window_days(),
+                              f"{bad!r} 必须当成不限窗口")
+
 
 
 if __name__ == "__main__":

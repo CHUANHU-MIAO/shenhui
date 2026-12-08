@@ -62,6 +62,9 @@ SECTION_KEYS = {
         "crm_dup_scan_limit", "crm_dup_relation_note_required",
         # V1.3 R7-6：单个客户有效关联上限（默认 20 条，可配置）
         "crm_relation_max",
+        # V1.3 表 8-2 / C3：看板统计窗口（原先硬编码在 services/crm_stats_service，
+        # 违反 AGENTS §2.7）。本期窗口默认 30 天；认领后成交窗口默认空 = 不限。
+        "crm_stats_period_days", "crm_claim_deal_window_days",
         # V1.3 表 2-2 / F1-6 / Q-export：导出字段白名单（默认 12 列，
         # 默认排除联系人手机与税号；可配置，不硬编码在页面里）
         "crm_export_fields",
@@ -98,6 +101,13 @@ _AI_TEST_CACHE = {}
 
 # 这些密钥类字段留空表示"不修改"，避免误清空
 SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key", "dingtalk_app_secret"}
+
+# 看板统计窗口：只接受**正整数**或留空（V1.3 表 8-2 / C3，AGENTS §2.7）。
+# 留空语义不同：本期窗口留空 = 回基线默认 30 天；成交窗口留空 = 不限时间窗。
+CRM_STATS_INT_KEYS = {
+    "crm_stats_period_days": "看板「本期」窗口",
+    "crm_claim_deal_window_days": "认领后成交窗口",
+}
 
 
 def admin_required(fn):
@@ -202,6 +212,21 @@ def _crm_deadline_values():
     return recycle_service.settings_snapshot()
 
 
+def _crm_stats_values():
+    """看板统计窗口的当前生效值 + 基线默认（V1.3 表 8-2 / C3，AGENTS §2.7）。
+
+    默认值从 ``services.crm_stats_service`` 取：设置页只渲染，不复制数字，
+    避免「页面显示一套、看板实际另一套」。
+    """
+    from services import crm_stats_service as board_stats
+
+    return {
+        "period_default": board_stats.DEFAULT_PERIOD_DAYS,
+        "period_days": board_stats.crm_stats_period_days(),
+        "deal_window_days": board_stats.crm_claim_deal_window_days(),
+    }
+
+
 def _crm_export_values():
     """导出字段白名单的当前生效值（V1.3 表 2-2 / F1-6 / Q-export）。
 
@@ -300,6 +325,7 @@ def _render_settings(tab):
         extra["deadline"] = _crm_deadline_values()
         extra["export_fields"] = _crm_export_values()
         extra["health"] = _crm_health_values()
+        extra["board_stats"] = _crm_stats_values()
         extra["segments"] = _crm_segment_values()
     return render_template(
         f"settings_{tab}.html",
@@ -426,6 +452,15 @@ def save_settings():
             continue  # 其他页面的字段不在这次提交里，绝不能清掉
         value = request.form.get(key, "")
         if key in SECRET_KEYS and not value:
+            continue
+        # 看板统计窗口：只收正整数，留空按各自语义回落（不写非法值进库）
+        if section == "crm" and key in CRM_STATS_INT_KEYS:
+            raw = value.strip()
+            if raw and not (raw.isdigit() and int(raw) > 0):
+                flash(f"{CRM_STATS_INT_KEYS[key]}必须为正整数（留空表示用默认值），"
+                      "本次未保存该项。", "error")
+                continue
+            set_setting(key, raw)
             continue
         # 字段映射必须是合法 JSON 对象，写错了不覆盖原配置
         if key == "dingtalk_form_field_map" and value.strip():

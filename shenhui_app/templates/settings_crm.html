@@ -78,6 +78,35 @@
   </div>
 
   <div class="card">
+    <h2>看板统计窗口（V1.3 表 8-2 / C3）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      「本期」窗口用于维护看板的<b>新增</b>、<b>释放</b>、<b>认领</b>三类指标；
+      「认领后成交窗口」只作用于<b>认领后成交率</b>。两项都是系统设置项
+      （AGENTS §2.7：窗口不得硬编码），<b>保存后下次打开看板即生效，无需重启</b>。
+    </p>
+    <div class="form-grid cols-3">
+      <div class="field"><label>看板「本期」窗口（天）</label>
+        <input name="crm_stats_period_days" type="number" min="1" max="3650"
+               value="{{ s.crm_stats_period_days or board_stats.period_default }}"
+               placeholder="{{ board_stats.period_default }}">
+        <div class="muted small" style="margin-top:4px">
+          默认 <b>{{ board_stats.period_default }}</b> 天；留空或填非法值回落到该默认值。
+        </div>
+      </div>
+      <div class="field"><label>认领后成交窗口（天）</label>
+        <input name="crm_claim_deal_window_days" type="number" min="1" max="3650"
+               value="{{ s.crm_claim_deal_window_days }}"
+               placeholder="留空 = 不限（C3 默认口径）">
+        <div class="muted small" style="margin-top:4px">
+          C3：<b>默认不限时间窗</b>——认领审批通过后阶段曾变为成交即计入；
+          只有填正整数才收窄为「通过后该天数内」的成交。
+          当前生效：<b>{{ board_stats.deal_window_days or '不限' }}</b>{% if board_stats.deal_window_days %} 天{% endif %}。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>健康度模型（V1.3 §12.4 / D58）</h2>
     <p class="muted small" style="margin:-6px 0 14px">
       健康度由四维度加权（默认 <b>{{ health.weights.followup_freq|int }} /

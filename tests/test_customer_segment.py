@@ -140,7 +140,12 @@ class TestSegmentContract(unittest.TestCase):
         heads = script.get_heads()
         self.assertEqual(len(heads), 1, f"迁移链出现多 head：{heads}")
         self.assertEqual(heads[0], versioning.HEAD_REVISION)
-        self.assertEqual(versioning.HEAD_REVISION, rev.revision)
+        # 不要求 0010 永远是 head（后续迁移会接在它后面）；只要求它仍在迁移链上，
+        # 且 head 模块确实存在（每次新增 revision 都要同步 versioning.HEAD_REVISION）。
+        self.assertIsNotNone(script.get_revision(rev.revision),
+                             f"{rev.revision} 不在迁移链上")
+        self.assertIsNotNone(script.get_revision(versioning.HEAD_REVISION),
+                             f"HEAD_REVISION={versioning.HEAD_REVISION} 不是链上 revision")
         # alembic_version.version_num 是 VARCHAR(32)，超长会在 stamp 时炸
         too_long = [r.revision for r in script.walk_revisions()
                     if len(r.revision) > 32]
