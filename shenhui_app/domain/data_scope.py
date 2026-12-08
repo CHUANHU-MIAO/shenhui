@@ -242,20 +242,26 @@ def combine(*scopes: DataScope) -> DataScope:
 
 
 def _as_int(value: Any) -> int | None:
-    """归一 id：``None`` / 空串 / 非数字都当成"无"（与 ``domain.dept_tree`` 同一口径）。"""
+    """归一 id：``None`` / 空串 / 非数字 / **非正数**都当成"无"。
+
+    与 ``utils/data_scope._as_int`` **同口径**：主键是 SERIAL（从 1 开始），
+    把 ``0`` 当有效 id 会让 ``user_id=0`` 与 ``owner_id=0`` 意外相等而误命中，
+    导致"单对象判定"与"列表判定"分叉（2026-12-08 由 PK-05 测试发现并统一）。
+    """
     if value is None:
         return None
     if isinstance(value, bool):  # bool 是 int 的子类，显式排除
         return None
     if isinstance(value, int):
-        return value
+        return value if value > 0 else None
     text = str(value).strip()
     if not text:
         return None
     try:
-        return int(text)
+        parsed = int(text)
     except (TypeError, ValueError):
         return None
+    return parsed if parsed > 0 else None
 
 
 def _id_set(values: Any) -> set[int]:

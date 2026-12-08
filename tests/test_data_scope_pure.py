@@ -381,11 +381,21 @@ class DataScopePureTest(unittest.TestCase):
             data_scope.led_dept_ids(MANAGER_ID, object())
 
     def test_18_allows_ignores_invalid_ids(self):
+        """非法 / 缺省 id 不得被当成命中（尤其 ``None == None`` 与 ``0 == 0`` 的陷阱）。
+
+        2026-12-08 有意翻转：原断言认为 ``user_id=0`` 与 ``owner_id=0`` 是"有效 id 相等"
+        因而命中。但主键是 SERIAL（从 1 开始），``0`` 不是合法 id；把它当有效会让
+        ``allows()`` 与 ``scoped()`` 在 ``user_id=0`` 边界上口径分叉（PK-05 测试发现）。
+        现统一为「非正数 = 无」，两侧同口径。
+        """
         scope = DataScope(dept_ids=frozenset({10}))
         # 非法 / 缺省 id 不得被当成命中（尤其 None == None 的陷阱）
         self.assertFalse(scope.allows(user_id=None, dept_id=None, owner_id=None))
         self.assertTrue(scope.allows(user_id=None, dept_id=10, owner_id=None))
-        self.assertTrue(DataScope(self_=True).allows(user_id=0, dept_id=None, owner_id=0))
+        self.assertFalse(DataScope(self_=True).allows(user_id=0, dept_id=None, owner_id=0))
+        self.assertFalse(DataScope(self_=True).allows(user_id="0", dept_id=None,
+                                                      owner_id="0"))
+        self.assertTrue(DataScope(self_=True).allows(user_id=3, dept_id=None, owner_id=3))
         self.assertFalse(DataScope(self_=True).allows(user_id="abc", dept_id=None,
                                                       owner_id="abc"))
         self.assertFalse(DataScope(self_=True).allows(user_id=None, dept_id=None,
