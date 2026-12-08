@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}部门负责人{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><b>部门负责人</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>部门负责人</h1>
+    <div class="sub">一个部门一个负责人 · 决定「我负责的部门及子部门」数据范围 · 仅总经理与超级管理员可改</div>
+  </div>
+  <div class="act">
+    {% if is_super %}
+    <a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回部门与权限</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="flash success">
+  只有总经理与超级管理员能维护部门负责人；每次指派/撤销都会写入操作日志。
+  负责人字段为单值：同一个负责人可以负责多个部门，一个部门同时只能有一个负责人。
+  未指派负责人的部门不进入任何人的「我负责的部门」范围（不猜默认负责人）。
+</div>
+
+{% set leader_origin = 'admin.dept_leaders_page' %}
+{% include "admin_dept_leader_block.html" %}
+
+{% endblock %}

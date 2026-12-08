@@ -123,6 +123,12 @@
   {% endif %}
 </div>
 
+{# PK-03 部门负责人区块：只有总经理与超管可见/可改（admin_home 传 can_set_dept_leader）。
+   总经理进不了 /admin，走 /admin/dept-leaders 独立页；这里是给超管的同一份区块。 #}
+{% if can_set_dept_leader %}
+{% include "admin_dept_leader_block.html" %}
+{% endif %}
+
 {% if is_super %}
 <div class="card">
   <div class="card-titlerow">

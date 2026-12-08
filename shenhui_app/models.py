@@ -125,8 +125,20 @@ class Dept(db.Model):
         db.String(16), nullable=False, default=SEGMENT_UNCLASSIFIED,
         server_default=db.text("'未分类'"), index=True,
     )
+    # 部门负责人（PK-03 / 施工包-权限与数据范围 §PK-03）：外键指向 users.id，可空。
+    # **一个部门一个负责人**（``leader_id`` 单值列，客户 2026-12-08 裁定）：不再建
+    # 「多负责人」关联表。用途只有一个——「我负责的部门及子部门」数据范围档
+    # （PK-06）从 ``dept.leader_id`` 推导，**不是**从 ``user.dept_id`` 推导。
+    # 维护入口见 ``blueprints/admin.py`` 的 ``set_dept_leader``：仅总经理与超管可改，
+    # 每次变更写 ``op_logs``。列可空：未指派负责人时该部门不进入任何人的
+    # 「我负责的部门」范围（fail-closed，不猜）。
+    leader_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True,
+                          index=True)
 
     children = db.relationship("Dept", remote_side=[id], backref="parent")
+    # 显式 foreign_keys：depts ↔ users 之间还有 users.dept_id / users.frozen_dept_id
+    # 两条反向外键路径，不指定会报 AmbiguousForeignKeysError。
+    leader = db.relationship("User", foreign_keys=[leader_id])
 
 
 class Role(db.Model):

@@ -21,7 +21,7 @@ from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
 from models import (
     User, Role, Dept, Permission, DictItem, Contract, ExpiryItem, Customer,
-    HandoverBatch,
+    HandoverBatch, USER_STATUS_ACTIVE,
 )
 from utils.audit import write_log
 
@@ -90,6 +90,32 @@ def offboard_required(fn):
         if not current_user.is_authenticated:
             abort(403)
         if role_of(current_user) not in (SUPER, GM, MANAGER):
+            abort(403)
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
+def can_set_dept_leader():
+    """部门负责人维护：**仅总经理与超管**。
+
+    PK-03（施工包-权限与数据范围 §PK-03）：「一个部门一个负责人」，负责人决定
+    「我负责的部门及子部门」这一数据范围档，属于**改数据范围**的动作，
+    因此比普通部门编辑更严：
+    - 员工（STAFF）：403 —— 不得给自己或别人扩范围；
+    - 部门经理（MANAGER）：403 —— 即使矩阵 ``dept:edit`` 打开也不行，
+      否则经理可把自己写成负责人、把范围扩到别的部门；
+    - 总经理（GM）/ 超管（SUPER）：允许（总经理看全部销售部门，超管不受部门限制，
+      2026-12-08 裁定）。
+    服务端强制：前端不显示按钮不构成权限控制（AGENTS §2.3）。
+    """
+    return current_user.is_authenticated and role_of(current_user) in (SUPER, GM)
+
+
+def dept_leader_required(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not can_set_dept_leader():
             abort(403)
         return fn(*args, **kwargs)
 
@@ -170,6 +196,14 @@ def admin_home():
         dict_categories=DICT_CATEGORIES,
         is_super=is_super_admin(),
         is_dept_admin=is_dept_admin(),
+        # 部门负责人区块：只有总经理与超管能看到/能改（见 can_set_dept_leader）。
+        # 总经理进不了 /admin（account_admin_required 只放超管与部门经理），
+        # 走 /admin/dept-leaders 独立页；这里是给超管看的同一份区块。
+        can_set_dept_leader=can_set_dept_leader(),
+        leader_candidates=(
+            User.query.filter_by(status=USER_STATUS_ACTIVE).order_by(User.id).all()
+            if can_set_dept_leader() else []
+        ),
         scoped_admin=bool(
             not is_super_admin()
             and is_dept_admin()
@@ -545,10 +579,20 @@ def delete_user(uid):
         return redirect(url_for("admin.admin_home"))
 
     # 断开关联引用，避免悬空 FK；姓名快照保留
+    # PK-03：depts.leader_id 也指向 users.id。被删账号若是某部门负责人，不先清掉
+    # 就删账号会撞外键（500）。删账号 = 负责人没了，按「未指派」处理并留痕
+    # （不替部门猜一个新负责人）。
+    led_depts = [
+        name for (name,) in db.session.execute(
+            text("SELECT name FROM depts WHERE leader_id = :uid ORDER BY id"),
+            {"uid": uid},
+        ).fetchall()
+    ]
     pairs = [
         ("attachments", "uploader_id"), ("customers", "owner_id"),
         ("customer_followups", "owner_id"), ("contracts", "owner_id"),
         ("contract_status_logs", "operator_id"), ("expiry_items", "owner_id"),
+        ("depts", "leader_id"),
     ]
     for table, id_col in pairs:
         db.session.execute(
@@ -556,7 +600,10 @@ def delete_user(uid):
             {"uid": uid},
         )
     db.session.delete(user)
-    write_log("删除账号", "用户", username, f"{real_name}（工号已释放，历史记录保留姓名）")
+    detail = f"{real_name}（工号已释放，历史记录保留姓名）"
+    if led_depts:
+        detail += f"；原负责部门已置为未指派：{'、'.join(led_depts)}"
+    write_log("删除账号", "用户", username, detail)
     db.session.commit()
     flash(f"账号 {username} 已删除，工号可重新使用；历史记录仍显示 {real_name}", "success")
     return redirect(url_for("admin.admin_home"))
@@ -677,6 +724,103 @@ def toggle_dept(did):
     write_log("切换部门状态", "部门", dept.name, dept.status)
     db.session.commit()
     return redirect(url_for("admin.admin_home"))
+
+
+# ---------------------------------------------------------------- 部门负责人（PK-03）
+
+#: 负责人变更的 op_logs 动作名（PK-03 留痕口径：谁能改、改成谁、改前是谁）。
+LEADER_LOG_ACTION = "设置部门负责人"
+#: 允许的返回页（白名单，防止开放重定向）：admin_home 与负责人独立页。
+LEADER_RETURN_ENDPOINTS = ("admin.admin_home", "admin.dept_leaders_page")
+
+
+def _leader_candidates():
+    """候选负责人：**启用**（在职）账号，按工号排序。
+
+    冻结/停用账号不给选：冻结账号不可登录，把它挂在部门上等于让「我负责的部门」
+    永远无人使用，是隐性数据范围黑洞。已离职用户如仍需要保留范围，应先恢复账号。
+    """
+    return User.query.filter_by(status=USER_STATUS_ACTIVE).order_by(User.id).all()
+
+
+def _leader_label(user_id):
+    if user_id is None:
+        return "未指派"
+    user = db.session.get(User, user_id)
+    if user is None:
+        return f"已删账号#{user_id}"
+    return f"{user.real_name}（{user.username}）"
+
+
+def _leader_redirect(origin):
+    endpoint = origin if origin in LEADER_RETURN_ENDPOINTS else "admin.admin_home"
+    return redirect(url_for(endpoint))
+
+
+@bp.route("/admin/dept-leaders", methods=["GET"])
+@login_required
+@dept_leader_required
+def dept_leaders_page():
+    """部门负责人维护页（仅总经理与超管）。
+
+    独立页面而不是并进 ``/admin``：``/admin`` 由 ``account_admin_required`` 把关，
+    只放超管与部门经理，总经理进不去。负责人改的是**数据范围**（「我负责的部门
+    及子部门」），必须让总经理能直接维护。
+    """
+    return render_template(
+        "admin_dept_leaders.html",
+        depts=Dept.query.order_by(Dept.sort, Dept.id).all(),
+        leader_candidates=_leader_candidates(),
+        is_super=is_super_admin(),
+    )
+
+
+@bp.route("/admin/depts/<int:did>/leader", methods=["POST"])
+@login_required
+@dept_leader_required
+def set_dept_leader(did):
+    """设置/清空部门负责人（仅总经理与超管，服务端强制 + op_logs 留痕）。
+
+    - **一个部门一个负责人**：写 ``depts.leader_id`` 单值列，不新增关联表；
+      「同一个负责人管多个部门」是允许的（唯一索引会拦住它，所以我们用单值列 +
+      普通索引，见 0011 的说明）。
+    - 空值 = 撤销指派（``leader_id = NULL``），不猜默认负责人。
+    - 候选必须是**启用**账号；冻结/停用/已删账号一律拒绝（fail-closed）。
+    """
+    origin = (request.form.get("origin") or "").strip()
+    dept = db.session.get(Dept, did)
+    if dept is None:
+        abort(404)
+
+    raw = (request.form.get("leader_id") or "").strip()
+    if raw in ("", "0", "none", "null", "None"):
+        new_id = None
+    elif raw.isdigit():
+        new_id = int(raw)
+    else:
+        flash("负责人参数不合法", "error")
+        return _leader_redirect(origin)
+
+    if new_id is not None:
+        leader = db.session.get(User, new_id)
+        if leader is None or (leader.status or "") != USER_STATUS_ACTIVE:
+            flash("负责人必须是启用状态的账号（冻结/停用账号不能担任）", "error")
+            return _leader_redirect(origin)
+
+    old_id = dept.leader_id
+    if old_id == new_id:
+        flash(f"部门「{dept.name}」负责人未变化", "success")
+        return _leader_redirect(origin)
+
+    dept.leader_id = new_id
+    write_log(
+        LEADER_LOG_ACTION, "部门", dept.name,
+        f"负责人：{_leader_label(old_id)} → {_leader_label(new_id)}"
+        "（一个部门一个负责人）",
+    )
+    db.session.commit()
+    flash(f"部门「{dept.name}」负责人已设为 {_leader_label(new_id)}", "success")
+    return _leader_redirect(origin)
 
 
 # ---------------------------------------------------------------- 权限与授权

@@ -1,0 +1,56 @@
+{# 部门负责人区块（PK-03 · 施工包-权限与数据范围 §PK-03）。
+
+   被 `admin.html`（超管的部门区）与 `admin_dept_leaders.html`（总经理/超管的独立页）
+   共同 include，避免两处维护。
+
+   调用方必须传入：
+   - depts            部门行（按 sort 排序）
+   - leader_candidates 候选负责人（**启用**账号）
+   - leader_origin     保存后的返回页 endpoint（白名单见 blueprints/admin.py）
+#}
+{% set leader_origin_endpoint = leader_origin | default('admin.admin_home') %}
+<div class="card" id="deptLeaders">
+  <div class="card-titlerow">
+    <h2>部门负责人 <span class="muted small">一个部门一个负责人 · 决定「我负责的部门及子部门」数据范围</span></h2>
+  </div>
+  <p class="muted small" style="margin:-4px 0 0">
+    负责人只能从「启用」账号中指派（冻结/停用账号不可担任）；留空 = 未指派（该部门不进入任何人的「我负责的部门」范围）。
+    仅总经理与超级管理员可修改；每次变更写入操作日志（操作日志页可查）。子系统/子部门范围由部门树按负责人推导。
+  </p>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr>
+        <th>部门</th>
+        <th style="width:180px">上级部门</th>
+        <th style="width:200px">当前负责人</th>
+        <th style="width:320px">指派</th>
+      </tr></thead>
+      <tbody>
+        {% for d in depts %}
+        <tr>
+          <td class="nowrap"><b>{{ d.name }}</b>{% if d.status != '启用' %} <span class="badge danger">{{ d.status }}</span>{% endif %}</td>
+          <td class="nowrap muted">{{ d.parent.name if d.parent else '—' }}</td>
+          <td class="nowrap">
+            {% if d.leader %}{{ d.leader.real_name }}<span class="muted small">（{{ d.leader.username }}）</span>
+            {% else %}<span class="muted">未指派</span>{% endif %}
+          </td>
+          <td>
+            <form method="post" action="{{ url_for('admin.set_dept_leader', did=d.id) }}" class="flex" style="gap:6px">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="origin" value="{{ leader_origin_endpoint }}">
+              <select name="leader_id" style="min-width:180px" data-searchable data-ss-placeholder="筛选姓名/工号">
+                <option value="">— 未指派 —</option>
+                {% for u in leader_candidates %}
+                <option value="{{ u.id }}" {{ 'selected' if u.id == d.leader_id }}>{{ u.real_name }}（{{ u.username }}）</option>
+                {% endfor %}
+              </select>
+              <button class="btn sm" type="submit">保存</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if not depts %}<div class="empty"><p>还没有部门</p><span>先在部门管理中新增部门，再来指派负责人。</span></div>{% endif %}
+</div>
