@@ -58,6 +58,15 @@ FORMAT_CONSTRAINT = "ck_permission_grants_code_format"
 UNIQUE_CONSTRAINT = "uq_permission_grant_subject"
 CODE_INDEX = "ix_permission_grants_code"
 
+#: 「DDL revision」判定：``op.*`` DDL 调用，或原生 SQL 的 CREATE/ALTER/DROP。
+#: 用于**动态**判断「当前 head 是否需要登记为 stamp 幂等」，不把 head 写死。
+_DDL_CALL = re.compile(
+    r"\bop\.(?:add_column|drop_column|alter_column|create_index|drop_index"
+    r"|create_table|drop_table|create_foreign_key|drop_foreign_key"
+    r"|create_unique_constraint|create_check_constraint|execute)\s*\("
+    r"|\b(?:CREATE|ALTER|DROP)\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|COLUMN|CONSTRAINT)\b",
+    re.IGNORECASE)
+
 #: 格式合法但**未登记**的编码 —— 「拼错即放行」的回归样本（真实场景：编码改名后
 #: 库里遗留的旧行）。
 DEAD_CODE = "customer.exportt"
@@ -137,14 +146,49 @@ class TestPermissionCodeClosedSet(unittest.TestCase):
         self.assertTrue(ctx_domain.is_valid_format("customer.transfer.cross_dept"))
 
     def test_04_migration_id_and_chain(self):
+        """0012 自身的契约（id / down_revision）与**动态** head 校验。
+
+        原断言 ``versioning.HEAD_REVISION == 0012 的 revision`` 编码的是
+        「本 revision 即 head」的假设，新增迁移会误红，故改为动态校验：
+        head 是哪个 revision 一律从 ``versioning.HEAD_REVISION`` 读取；
+        0012 只要求仍在迁移链上，head 则要求存在于链上、模块文件存在，
+        且当它是 DDL revision 时必须登记为 stamp 幂等。
+        """
         rev = _load_revision_module()
+        # 0012 的**内容契约**：它永远是这支 revision，但不要求它永远是 head。
         self.assertEqual(rev.revision, "0012_permission_code_unique")
         self.assertEqual(rev.down_revision, PREVIOUS_REVISION)
         self.assertLessEqual(len(rev.revision), 32,
                              "alembic_version.version_num 是 VARCHAR(32)")
+
         script = _migration_script()
-        self.assertEqual(script.get_heads(), [versioning.HEAD_REVISION])
-        self.assertEqual(versioning.HEAD_REVISION, rev.revision)
+        heads = script.get_heads()
+        self.assertEqual(len(heads), 1, f"迁移链出现多 head：{heads}")
+        self.assertEqual(heads[0], versioning.HEAD_REVISION,
+                         "versioning.HEAD_REVISION 与实际 alembic head 不一致")
+
+        # 0012 仍是链上节点（后续迁移会接在它后面，不再假设它是链尾）。
+        self.assertIsNotNone(script.get_revision(rev.revision),
+                             f"{rev.revision} 不在迁移链上")
+
+        # head 必须是链上真实存在的 revision，且 versions/ 下确有对应模块文件。
+        self.assertIsNotNone(script.get_revision(versioning.HEAD_REVISION),
+                             f"HEAD_REVISION={versioning.HEAD_REVISION} 不是链上 revision")
+        head_source_path = (versioning.MIGRATIONS_DIR / "versions"
+                            / f"{versioning.HEAD_REVISION}.py")
+        self.assertTrue(head_source_path.is_file(),
+                        f"head 模块文件不存在：{head_source_path}")
+
+        # head 是 DDL revision 时必须登记为 stamp 幂等：create_all 库走
+        # 「stamp 锚点 + upgrade head」会重跑它，未登记的重复 DDL 会炸。
+        # 纯数据修订（如 0007）天然可重入，不需要登记。
+        head_source = head_source_path.read_text(encoding="utf-8")
+        if _DDL_CALL.search(head_source):
+            self.assertIn(
+                versioning.HEAD_REVISION,
+                versioning.STAMP_SAFE_IDEMPOTENT_REVISIONS,
+                f"{versioning.HEAD_REVISION} 含 DDL，必须登记进 "
+                "STAMP_SAFE_IDEMPOTENT_REVISIONS")
 
     def test_05_models_declare_same_constraints(self):
         names = {c.name for c in PermissionGrant.__table__.constraints}
