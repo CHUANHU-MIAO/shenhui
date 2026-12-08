@@ -45,13 +45,15 @@ from datetime import datetime, timedelta
 from flask_login import current_user
 from sqlalchemy import false
 
-from config import (crm_followup_recent_days, crm_recycle_extend_max_days,
-                    crm_stage_deadline_days, crm_stale_days)
+from config import (DEPT_MANAGER, crm_followup_recent_days,
+                    crm_recycle_extend_max_days, crm_stage_deadline_days,
+                    crm_stale_days)
 from domain import customer as rules
 from domain import customer_pool as pool_rules
 from domain.context import GM, MANAGER, SUPER
 from extensions import db
-from models import (Customer, CustomerRecycleCandidate, NotificationLog, User)
+from models import (Customer, CustomerRecycleCandidate, NotificationLog, Role,
+                    User)
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.people import user_name
@@ -175,11 +177,26 @@ def _open_candidate_ids(customer_ids, now):
 
 
 def _dept_manager(customer):
-    """归属部门的在职部门经理（表 5-3：进入候选清单时向部门经理生成待办）。"""
+    """归属部门的在职部门经理（表 5-3：进入候选清单时向部门经理生成待办）。
+
+    PK-08：不再读 ``User.is_dept_manager`` 布尔列（``domain/context.py`` 已声明
+    该列仅作兼容/查询索引），改按**角色名**判定 —— 与 ``cli/db_init.py`` 把该
+    布尔列按角色回写的口径同源，对现有数据行为等价；且与「谁能复核」的权威
+    判定 :func:`can_review_customer`（角色 = 部门经理 且 同部门）同口径，
+    收件人必然是有权处理该待办的人。
+    """
     if not customer.dept_id:
         return None
-    return User.query.filter_by(
-        dept_id=customer.dept_id, is_dept_manager=True, status="启用").first()
+    return (
+        User.query
+        .join(Role, User.role_id == Role.id)
+        .filter(
+            User.dept_id == customer.dept_id,
+            User.status == "启用",
+            Role.name == DEPT_MANAGER,
+        )
+        .first()
+    )
 
 
 def _notify(user, event, customer):

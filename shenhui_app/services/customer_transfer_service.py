@@ -34,10 +34,11 @@ from flask_login import current_user
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
+from config import DEPT_MANAGER
 from domain import customer_pool as pool_rules
 from extensions import db
 from models import (Customer, CustomerClaim, CustomerCoOwner, CustomerTransfer,
-                     User, get_setting, sync_customer_segment)
+                     Role, User, get_setting, sync_customer_segment)
 from utils.audit import write_log
 from utils.people import user_name
 
@@ -474,8 +475,20 @@ def claim(customer, claimant, actor=None):
     approver = None
     dept_id = getattr(claimant, "dept_id", None)
     if dept_id:
-        approver = User.query.filter_by(
-            dept_id=dept_id, is_dept_manager=True, status="启用").first()
+        # PK-08：按**角色名**判定「部门经理」，不再读 ``User.is_dept_manager``
+        # 布尔列。口径与 `cli/db_init.py` 的角色→布尔回写一致，对现有数据行为
+        # 等价；也与 `utils.customer_scope.can_approve_claim`（部门经理 且 与
+        # 申请人同部门才可审批）同口径，approver 快照不会指向无权审批的人。
+        approver = (
+            User.query
+            .join(Role, User.role_id == Role.id)
+            .filter(
+                User.dept_id == dept_id,
+                User.status == "启用",
+                Role.name == DEPT_MANAGER,
+            )
+            .first()
+        )
     claim_row = CustomerClaim(
         customer_id=customer.id,
         claimant_id=claimant.id,

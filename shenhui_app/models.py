@@ -189,6 +189,8 @@ class User(db.Model, UserMixin):
     # CRM 业务身份：由角色的名字决定（总经理 / 部门经理 / 员工），这两个布尔列
     # 保留为旧库兼容与查询索引（如“找本部门经理”），init-db 会按角色回写。
     # 超管看全部；总经理看全部销售部门；部门经理看本部门；员工只看自己。
+    # 仅供兼容与历史查询，新代码不得读取（PK-08，2026-12-08）：判定一律走
+    # `domain.context.role_of` 的角色口径或 `depts.leader_id`（PK-03）。
     is_dept_manager = db.Column(db.Boolean, default=False)
     is_general_manager = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
