@@ -1,14 +1,57 @@
-"""看板应用服务：待办卷宗、统计聚合。路由只取结果渲染。"""
+"""看板应用服务：待办卷宗、统计聚合。路由只取结果渲染。
+
+客户取数走**统一客户范围**（``utils.customer_scope.customer_query``，D83）：
+默认排除公共池与软删，保留协办语义。非客户模型（合同 / 时效 / 供应商）仍走
+``utils.scope.apply_scope``，本模块不改变它们的口径。
+"""
 import os
 import time
 from datetime import date, timedelta
 from decimal import Decimal
 
+from flask import has_request_context
+from flask_login import current_user
+
 from config import DATA_DIR, module_enabled
 from domain import masterdata
+from domain.context import STAFF
 from models import Contract, ExpiryItem, CustomerFollowup, Customer, Supplier
+from sqlalchemy import select
 from sqlalchemy.orm import joinedload, selectinload
+from utils.context_factory import build_permission_context
+from utils.customer_scope import customer_query
 from utils.scope import apply_scope
+
+
+def _customer_query(ctx):
+    """客户维度的统一取数入口（D83 / D65）。
+
+    * 统一范围：``customer_scope.customer_query(ctx)`` —— 默认
+      ``include_public=False``，SQL 层恒排除软删；私有客户按归属（本人主负责 /
+      协办 / 本部门 / 全局），公共池与 locked 不进私有客户统计。
+    * 员工兼容：统一范围对员工是「本人主负责 ∪ 协办」，而本模块改造前走
+      ``apply_scope`` 的是「本部门 ∪ 本人」。为遵守「员工可见结果不变」，这里
+      给员工补回**本部门私有客户**的 OR 分支（仍不含公共池 / 软删）——否则看板与
+      全局搜索会比改造前少看一整个部门（``tests/test_global_search.py`` 已钉住）。
+    """
+    query = customer_query(ctx)
+    if ctx.role == STAFF and ctx.dept_id is not None and ctx.in_sales_scope():
+        unified_ids = query.with_entities(Customer.id.label("customer_id"))
+        dept_ids = Customer.query.filter(
+            Customer.is_deleted.is_(False),
+            Customer.pool_status == "private",
+            Customer.dept_id == ctx.dept_id,
+        ).with_entities(Customer.id.label("customer_id"))
+        union_ids = unified_ids.union(dept_ids).subquery()
+        query = Customer.query.filter(
+            Customer.id.in_(select(union_ids.c.customer_id)))
+    return query
+
+
+def _current_customer_ctx():
+    """当前请求的权限上下文；无请求上下文时按匿名（恒假）处理。"""
+    user = current_user if has_request_context() else None
+    return build_permission_context(user)
 
 
 def _recent_months(contract_on, today, months=6):
@@ -55,10 +98,11 @@ def _recent_months(contract_on, today, months=6):
     return out
 
 
-def _masterdata_todos(limit=12):
+def _masterdata_todos(ctx, limit=12):
     """主数据缺关键字段 → 首页待办，点进去就是编辑页，补齐即消失。
 
     交付时关掉的模块（如只卖合同、不卖供应商）不再往首页塞对应待办。
+    客户来源走统一客户范围（D83），供应商仍走通用资产范围。
     """
     todos = []
     sources = []
@@ -68,10 +112,12 @@ def _masterdata_todos(limit=12):
         sources.append((masterdata.PARTY_SUPPLIER, Supplier, "/suppliers/"))
     for role, model, url_prefix in sources:
         label = masterdata.role_label(role)
-        query = apply_scope(model.query, model)
         if model is Customer:
+            query = _customer_query(ctx)
             # 缺项判定要看"有没有联系人"，不预取就是每个客户一条 SQL（实测首页 25 条）
             query = query.options(selectinload(Customer.contacts))
+        else:
+            query = apply_scope(model.query, model)
         for row in query.all():
             missing = masterdata.missing_labels(role, row)
             if not missing:
@@ -111,6 +157,7 @@ def build_dashboard():
     contract_on = module_enabled("contract")
     expiry_on = module_enabled("expiry")
     customer_on = module_enabled("customer")
+    customer_ctx = _current_customer_ctx()
 
     contracts = []
     if contract_on:
@@ -174,7 +221,7 @@ def build_dashboard():
         })
     todos.sort(key=lambda x: x["days"] if x["days"] is not None else 9999)
     # 主数据治理类待办放在最后：没有到期日，但需要有人去补
-    todos.extend(_masterdata_todos())
+    todos.extend(_masterdata_todos(customer_ctx))
     todos.extend(_snapshot_todos())
 
     month_start = date(today.year, today.month, 1)
@@ -202,16 +249,18 @@ def build_dashboard():
                 ExpiryItem.query.filter(ExpiryItem.status != "已作废"), ExpiryItem
             ).count() if expiry_on else 0
         ),
-        "total_customers": apply_scope(Customer.query, Customer).count() if customer_on else 0,
+        "total_customers": (
+            _customer_query(customer_ctx).count() if customer_on else 0
+        ),
         "month_contracts": (
             apply_scope(
                 Contract.query.filter(Contract.created_at >= month_start), Contract
             ).count() if contract_on else 0
         ),
         "month_customers": (
-            apply_scope(
-                Customer.query.filter(Customer.created_at >= month_start), Customer
-            ).count() if customer_on else 0
+            _customer_query(customer_ctx)
+            .filter(Customer.created_at >= month_start)
+            .count() if customer_on else 0
         ),
         "usage_mb": _usage_mb(),
     }
