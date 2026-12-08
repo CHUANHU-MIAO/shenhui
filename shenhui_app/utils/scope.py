@@ -53,8 +53,33 @@
 * ``in_scope(User)``（``blueprints/handover.py``）：``User`` 只有 ``dept_id``、无
   ``owner_id``，新出口的 ``SELF`` 档在它身上产不出分支；本壳传的 ``extra_scope``
   正是为这种"只有部门维度"的对象兜底，行为与改造前一致。
+
+请求级缓存（2026-12-08 · 修复 PK-05 兼容壳的性能回退）
+-----------------------------------------------------
+兼容壳每次调用都会经 ``data_scope.current_context()`` 重建一次
+:class:`domain.context.PermissionContext`（crm 设置 + 最多 3 条
+``permission_grants``），再由 ``data_scope.scope_of()`` 查一次 ``depts`` 快照。
+首页看板有 9～11 处 ``apply_scope``，同一请求内重复做这些查询纯属浪费。
+
+现在把「构造好的上下文 + 解析出的 :class:`domain.data_scope.DataScope` / extra」
+按请求缓存：
+
+* **键 = ``(user_id, dept_id)``**：同一请求内切换登录人（测试里很常见）不会串号；
+* **请求级生命周期**：缓存挂在 Flask ``g`` 上，并额外绑定当前 ``Request`` 对象，
+  因此即使测试在同一个 app_context 下手工 push 多个 request_context 也不会串请求；
+* **跨请求不缓存**：下一次请求重新查库，权限点变更立即生效；
+* **无请求上下文（CLI / 后台任务）不缓存**：每次照旧现场构造，避免跨任务串号；
+* 只缓存上下文与解析结果，**不缓存任何查询结果**（列表/计数仍由调用方执行）。
 """
-from domain.data_scope import DataScope, ScopeTier
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from flask import g, has_request_context, request
+from flask_login import current_user
+
+from domain.context import PermissionContext
+from domain.data_scope import ANON, DataScope, ScopeTier, combine
 from utils import data_scope
 
 __all__ = ["apply_scope", "get_scoped_or_404", "in_scope"]
@@ -71,6 +96,103 @@ def _positive_int(value):
     return number if number > 0 else None
 
 
+# ---------------------------------------------------------------- 请求级缓存
+
+#: 缓存挂在 Flask ``g`` 上的属性名。值是 ``(当前 Request 对象, {键: _ScopeEntry})``：
+#: 额外绑定 Request 对象，是因为 ``g`` 的生命周期是 **app_context** 而不是
+#: request_context —— 测试里先 push app_context、再反复 push request_context 时，
+#: 单看 ``g`` 会把两次请求混成一份缓存。绑定后每个 request 各有一桶。
+_CACHE_ATTR = "_scope_context_cache"
+
+
+@dataclass(frozen=True, slots=True)
+class _ScopeEntry:
+    """一次请求内、对某个 ``(user_id, dept_id)`` 解析好的范围快照。
+
+    Attributes:
+        user_id / dept_id: 缓存键（取自当前已登录的 ``User``，不额外查库）。
+        ctx: :func:`utils.data_scope.current_context` 构造出的完整上下文。
+        extra: 旧口径给员工补的「本部门」分支；其它角色为 ``None``。
+        scope: 角色档位与 ``extra`` 合并后的 :class:`DataScope`（真正用于 SQL）。
+        carrier: 传给 :mod:`utils.data_scope` 的"空范围上下文"，见
+            :func:`_build_entry` 的说明。
+    """
+
+    user_id: int | None
+    dept_id: int | None
+    ctx: PermissionContext
+    extra: DataScope | None
+    scope: DataScope
+    carrier: PermissionContext
+
+
+def _current_identity() -> tuple[int | None, int | None]:
+    """当前登录人的缓存键 ``(user_id, dept_id)``；匿名 → ``(None, None)``。
+
+    只读 Flask-Login 已加载的 ``User`` 属性，不查库、不构造上下文。
+    """
+    if not has_request_context():
+        return (None, None)
+    try:
+        user = current_user._get_current_object()
+    except Exception:  # pragma: no cover - 登录管理器未初始化等异常路径
+        return (None, None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return (None, None)
+    return (_positive_int(getattr(user, "id", None)),
+            _positive_int(getattr(user, "dept_id", None)))
+
+
+def _request_cache():
+    """当前请求的 ``{(user_id, dept_id): _ScopeEntry}``；无请求上下文 → ``None``。"""
+    if not has_request_context():
+        return None
+    token = request._get_current_object()
+    bucket = getattr(g, _CACHE_ATTR, None)
+    if bucket is None or bucket[0] is not token:
+        bucket = (token, {})
+        setattr(g, _CACHE_ATTR, bucket)
+    return bucket[1]
+
+
+def _build_entry() -> _ScopeEntry:
+    """现场构造上下文并解析范围（唯一会查库的路径）。"""
+    ctx = data_scope.current_context()
+    extra = _legacy_dept_scope(ctx)
+    scope = data_scope.scope_of(ctx)
+    if extra is not None:
+        scope = combine(scope, extra)
+
+    # 载体：`data_scope.scoped/visible` 只接受上下文对象，不接受"已解析好的范围"。
+    # 传一个 role=anon 的真实 PermissionContext，会让 `scope_of` 在任何 depts
+    # 查询之前短路成空范围（未登记角色 = 恒假），再用官方扩展点 `extra_scope`
+    # 并入上面算好的 scope。`combine(空范围, scope)` 是并集单位元，结果逐字
+    # 等于 scope；范围解析仍全部在 utils/data_scope.py 内完成，本文件不重写条件。
+    carrier = PermissionContext.build(
+        user_id=ctx.user_id, dept_id=ctx.dept_id, role=ANON)
+    return _ScopeEntry(
+        user_id=_positive_int(ctx.user_id),
+        dept_id=_positive_int(ctx.dept_id),
+        ctx=ctx,
+        extra=extra,
+        scope=scope,
+        carrier=carrier,
+    )
+
+
+def _cached_entry() -> _ScopeEntry:
+    """取当前请求、当前登录人的范围快照；无请求上下文时退化为现场构造。"""
+    cache = _request_cache()
+    if cache is None:
+        return _build_entry()
+    key = _current_identity()
+    entry = cache.get(key)
+    if entry is None:
+        entry = _build_entry()
+        cache[key] = entry
+    return entry
+
+
 def _legacy_dept_scope(ctx):
     """旧口径给"员工"补回"本部门"；其余角色返回 ``None``（不补）。"""
     dept_id = _positive_int(getattr(ctx, "dept_id", None))
@@ -85,9 +207,9 @@ def _legacy_dept_scope(ctx):
 
 
 def _context_and_extra():
-    """解析当前上下文，并算出给新出口的 ``extra_scope``（员工补本部门）。"""
-    ctx = data_scope.current_context()
-    return ctx, _legacy_dept_scope(ctx)
+    """当前请求的上下文与「员工补本部门」extra（请求内缓存，无请求时现场构造）。"""
+    entry = _cached_entry()
+    return entry.ctx, entry.extra
 
 
 def apply_scope(query, model):
@@ -95,8 +217,9 @@ def apply_scope(query, model):
 
     签名与返回类型不变；口径见模块 docstring（员工仍含本部门）。
     """
-    ctx, extra = _context_and_extra()
-    return data_scope.scoped(query, model, ctx=ctx, extra_scope=extra)
+    entry = _cached_entry()
+    return data_scope.scoped(query, model, ctx=entry.carrier,
+                             extra_scope=entry.scope)
 
 
 def in_scope(obj):
@@ -104,8 +227,8 @@ def in_scope(obj):
 
     签名与返回类型不变；与 :func:`apply_scope` 共用同一套口径（含员工的部门分支）。
     """
-    ctx, extra = _context_and_extra()
-    return data_scope.visible(obj, ctx=ctx, extra_scope=extra)
+    entry = _cached_entry()
+    return data_scope.visible(obj, ctx=entry.carrier, extra_scope=entry.scope)
 
 
 def get_scoped_or_404(model, obj_id):
@@ -113,5 +236,6 @@ def get_scoped_or_404(model, obj_id):
 
     签名与返回类型不变；转调新出口，口径与 :func:`in_scope` 一致。
     """
-    ctx, extra = _context_and_extra()
-    return data_scope.scoped_or_404(model, obj_id, ctx=ctx, extra_scope=extra)
+    entry = _cached_entry()
+    return data_scope.scoped_or_404(model, obj_id, ctx=entry.carrier,
+                                    extra_scope=entry.scope)
