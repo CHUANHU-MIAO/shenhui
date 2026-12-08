@@ -7,13 +7,20 @@
 - 员工：自己主负责 或 自己协办。
 - 公共池：销售条线可见，但只在 `/crm/public` 列表脱敏展示；认领（形成归属）
   之前不存在「完整档案」入口（§5.1，见 `can_view_full_archive`）。
+  公共池**再叠加板块分区**（C1 / 施工单 0010）：销售员工/部门经理只看
+  「客户板块 == 本人部门板块」的公共客户，总经理/超管不受限。
 - 锁定客户：仅总经理/超管可见。
 
 `pool_status` 与「归属」是两个正交维度，列表查询与单条可见性
 （`customer_visible`）必须同口径：
 - private：按归属过滤（staff 本人主负责∪有效协办、manager 本部门、gm/super 全部）。
-- public：由 `in_sales_scope()` 决定，不看归属（销售条线的可认领区）。
+- public：由 `in_sales_scope()` 决定，不看归属（销售条线的可认领区），
+  **并且**要过 `public_segment_allows()` 的板块闸门。
 - locked：仅 `include_locked=True` 且角色为 GM/SUPER 时可见。
+
+板块闸门必须是**一个函数**（`public_segment_allows`），因为 D13 的教训是「两处
+口径不一致 → 详情看得到、列表看不到」：列表走 `customer_query`（SQL 谓词）、
+详情/认领走 `customer_visible`（Python 判定），两边都只调用它，不允许各写一份。
 `include_public` 默认 False：私有客户列表/导出保持纯净，公共池走 `/crm/public`。
 
 PermissionGrant 可作为角色之外的补充授权：
@@ -31,7 +38,8 @@ from sqlalchemy import and_, false, or_
 
 from domain.context import GM, MANAGER, STAFF, SUPER, PermissionCode, PermissionContext, role_of
 from extensions import db
-from models import Customer, CustomerCoOwner, User
+from models import (SEGMENT_UNCLASSIFIED, Customer, CustomerCoOwner,
+                    normalize_segment, segment_of_dept_id, User)
 from utils.context_factory import build_permission_context
 
 
@@ -39,6 +47,73 @@ from utils.context_factory import build_permission_context
 PUBLIC_FIELDS = (
     "id", "customer_no", "name", "std_name", "region", "region_code", "stage", "pool_status"
 )
+
+
+# ---------------------------------------------------------------------------
+# 业务板块分区（C1 / 施工单 0010）
+#
+# 客户裁定：「公共池里的客户其实也可以分为国内客户和国外客户，国内销售部门开放
+# 国内客户的查看，国外销售部门开放国外客户的查看。」
+#
+# 因此在 `in_sales_scope()` 之后**再叠加**一层板块闸门：销售员工/部门经理看公共池
+# 时，只能看到「客户板块 == 本人部门板块」的客户；总经理/超管走 `unrestricted` 分支，
+# 不受板块限制（他们不参与业务操作，看全是既有口径）。
+#
+# 未打标签（未分类）的部门**按现状可见全部公共池客户**（施工单 §一「部门未打标签时」
+# 一行，过渡期不锁死）。这是**待确认项 1**：若客户要求「未分类只看未分类」，只改
+# `public_segment_allows` 里那一个 return 即可，列表/详情/认领/导出全部跟着变。
+#
+# 注意「已打标签的部门」看「未分类的客户」：按施工单 §一「客户板块 == 本人部门板块」
+# 的严格相等口径，看不到。历史公共池客户在 0010 迁移后都是未分类（不猜），需要业务
+# 人工批量打标后才能被对应部门看到 —— 已列入未决问题，不做自动推断。
+# ---------------------------------------------------------------------------
+
+def _my_segment(ctx: PermissionContext) -> str:
+    """当前上下文（按部门）的板块取值。
+
+    只在**单条判定**里调用（列表/导出的 SQL 分支见 `public_segment_clause`），
+    因此这里按部门主键取一次即可，不做跨请求缓存——板块标签随时可能被设置页改掉，
+    缓存只会制造「刚改完标签还看到旧池子」的假象。
+    """
+    return segment_of_dept_id(getattr(ctx, "dept_id", None))
+
+
+def public_segment_allows(customer, ctx: PermissionContext) -> bool:
+    """公共池板块闸门：该客户是否落在当前用户部门的板块内。
+
+    * 总经理 / 超管：不受限（与既有 `unrestricted` 分支同口径）；
+    * 部门未打标签（未分类）：看全部（施工单默认值，待确认项 1）；
+    * 其余：严格相等——国内部门只看国内，国外部门只看国外。
+    """
+    if ctx.role in (SUPER, GM):
+        return True
+    mine = _my_segment(ctx)
+    if mine == SEGMENT_UNCLASSIFIED:
+        return True
+    return normalize_segment(getattr(customer, "segment", None)) == mine
+
+
+def public_segment_clause(ctx: PermissionContext):
+    """板块闸门的 SQL 版本（与 `public_segment_allows` 同一口径，供列表/导出使用）。
+
+    返回 ``None`` 表示不加限制（GM/SUPER 或未打标签部门）。
+    """
+    if ctx.role in (SUPER, GM):
+        return None
+    mine = _my_segment(ctx)
+    if mine == SEGMENT_UNCLASSIFIED:
+        return None
+    return Customer.segment == mine
+
+
+def public_segment_scope_label(ctx: PermissionContext) -> str:
+    """公共池当前板块范围的人话标签（页面提示用，与闸门同源，不复制判断）。"""
+    if ctx.role in (SUPER, GM):
+        return "全部板块（总经理/超管不受限）"
+    mine = _my_segment(ctx)
+    if mine == SEGMENT_UNCLASSIFIED:
+        return "全部板块（本部门未打板块标签，按现状显示全部）"
+    return f"仅「{mine}」板块的公共客户"
 
 
 def _active_coowner_subquery(user_id: int):
@@ -82,9 +157,14 @@ def customer_query(ctx: PermissionContext, *, include_public: bool = False, incl
 
     branches = []
 
-    # 1. 公共池：销售条线的可认领区，不看 owner_id / dept_id。
+    # 1. 公共池：销售条线的可认领区，不看 owner_id / dept_id；再叠加板块闸门
+    #    （C1 / 施工单 0010：国内部门只看国内，国外部门只看国外）。
     if include_public and ctx.in_sales_scope():
-        branches.append(Customer.pool_status == "public")
+        segment_clause = public_segment_clause(ctx)
+        branches.append(
+            Customer.pool_status == "public" if segment_clause is None
+            else and_(Customer.pool_status == "public", segment_clause)
+        )
 
     # 2. 私有客户：按归属维度过滤。
     if ctx.role in (SUPER, GM) or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
@@ -132,12 +212,16 @@ def customer_visible(customer: Customer, ctx: PermissionContext) -> bool:
     # 锁定客户先于动态授权判定：customer.view.all 也不能绕过总经理锁定。
     if customer.pool_status == "locked":
         return ctx.role in (SUPER, GM)
+
+    # 公共池：先判销售条线，再叠加板块闸门（与列表的 SQL 分支同口径）。
+    # **必须排在 customer.view.all 之前**：授权点放宽的是「私有客户」的归属维度
+    # （staff → 全部部门），公共池的板块分区是另一个维度。若让它先返回 True，
+    # 会出现「列表按板块过滤掉、详情却点得开」——正是 D13 那类自相矛盾。
+    if customer.pool_status == "public":
+        return ctx.in_sales_scope() and public_segment_allows(customer, ctx)
+
     if ctx.has_grant(PermissionCode.CUSTOMER_VIEW_ALL):
         return True
-
-    # 公共池
-    if customer.pool_status == "public":
-        return ctx.in_sales_scope()
 
     # private
     if ctx.role == MANAGER or ctx.has_grant(PermissionCode.CUSTOMER_VIEW_DEPT):
@@ -547,12 +631,23 @@ def _compat_user(user: User | None):
     return current_user if has_request_context() else None
 
 
-def public_query(q: str = "", region: str = ""):
-    """兼容旧接口：返回公共池查询对象（仅名称/地区筛选，排除锁定）。"""
+def public_query(q: str = "", region: str = "", ctx: PermissionContext | None = None):
+    """返回公共池查询对象（名称/地区筛选 + 排除锁定 + 板块分区）。
+
+    C1 / 施工单 0010：公共池**列表**也必须过板块闸门。列表走这里、详情/认领走
+    `customer_visible`，两处必须由同一个 `public_segment_clause` /
+    `public_segment_allows` 决定，否则会出现「列表看得到、点进去 403」的
+    D13 自相矛盾。``ctx`` 省略时按当前登录用户构造（兼容旧调用方）。
+    """
+    if ctx is None:
+        ctx = build_permission_context(_compat_user(None))
     query = Customer.query.filter(
         Customer.is_deleted.is_(False),
         Customer.pool_status == "public",
     )
+    segment_clause = public_segment_clause(ctx)
+    if segment_clause is not None:
+        query = query.filter(segment_clause)
     if q:
         query = query.filter(Customer.name.ilike(f"%{q}%"))
     if region:

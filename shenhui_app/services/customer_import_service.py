@@ -18,7 +18,7 @@ from domain import customer as customer_rules
 from domain.custom_field import FieldError, validate_value
 from domain.masterdata import name_key, tax_no_key
 from extensions import db
-from models import Customer, User
+from models import Customer, User, segment_of_dept_id
 from repositories import customer_repo as repo
 from services import custom_field_service as custom_fields
 from utils import customer_excel
@@ -332,6 +332,9 @@ def commit_preview(preview, actor):
             owner_id=data.get("owner_id") or actor.id,
             owner_name=data.get("owner_name") or getattr(actor, "real_name", ""),
             dept_id=getattr(actor, "dept_id", None),
+            # C1 / 施工单 0010：导入与手工建档同口径——板块随归属部门（导入人的部门）
+            # 在同一 insert 里落库，Excel 里就算有「板块」列也不采信（部门是唯一来源）。
+            segment=segment_of_dept_id(getattr(actor, "dept_id", None)),
             address=(data.get("address") or "").strip() or None,
             remark=(data.get("remark") or "").strip() or None,
         )

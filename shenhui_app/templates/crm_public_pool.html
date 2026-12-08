@@ -7,7 +7,8 @@
   <div>
     <h1>公共客户池</h1>
     <div class="sub">共 <b>{{ total }}</b> 家 · 认领前仅显示企业名称与地区 · 认领后需部门经理审批 ·
-      分区按释放原因归类映射（无效客户仍可认领）</div>
+      分区按释放原因归类映射（无效客户仍可认领）<br>
+      板块范围：<b>{{ segment_scope }}</b>（国内／国外由部门标签决定，客户随归属部门同步）</div>
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>

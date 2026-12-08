@@ -37,7 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from domain import customer_pool as pool_rules
 from extensions import db
 from models import (Customer, CustomerClaim, CustomerCoOwner, CustomerTransfer,
-                     User, get_setting)
+                     User, get_setting, sync_customer_segment)
 from utils.audit import write_log
 from utils.people import user_name
 
@@ -317,6 +317,9 @@ def transfer(customer, to_user, actor=None, reason="", note="", source="manual",
     # 接收人没有部门时归属部门随之为空（最小可见：只有本人/总经理能看到），
     # 不能沿用原部门——那会让原部门经理继续管辖别人的客户（D66 同类）。
     customer.dept_id = to_user.dept_id
+    # C1 / 施工单 0010：板块与归属部门同源、同事务——dept_id 变了，同一行的
+    # segment 立刻跟随新部门，避免「部门是国内、客户算国外」的口径漂移。
+    sync_customer_segment(customer)
     # 私有客户不再挂释放原因（§5.6 三字段共同表达池内状态）
     customer.release_reason = None
     cleared = _clear_coowners(customer, actor) if clear_coowners else 0
@@ -352,6 +355,8 @@ def release(customer, actor=None, reason="", note="", source="manual"):
     # D66：释放即回到「无归属」——归属部门一起清，否则会出现「无主负责人却有归属部门」，
     # 且原部门经理仍能按 dept_id 匹配到该客户（与 §5.1「公共池仅开放名称与地区」相悖）。
     # 原部门已在下面写进 customer_transfers.from_dept_id，审计不丢。
+    # C1 / 施工单 0010：**segment 不清**——公共池客户仍要分国内/国外，它不是归属部门
+    # 的镜像，而是「这条客户属于哪个板块」的持久属性（同 §一「释放 / 锁定」一行）。
     customer.dept_id = None
     customer.claim_status = pool_rules.CLAIM_STATUS_NONE
     customer.release_reason = reason_code
@@ -382,6 +387,7 @@ def lock(customer, actor=None, reason=""):
     # D66：锁定只能来自公共池（状态机里 private → locked 非法），锁定态同样「无归属」。
     # 正常路径上公共池客户的 dept_id 已为空，这里清的是 0007 之前的历史残留，
     # 否则「锁定客户带部门」会与 release/unlock 的同口径自相矛盾。
+    # C1 / 施工单 0010：segment 保持——锁定区同样要能按国内/国外区分。
     customer.dept_id = None
     _log(customer, ACTION_LOCK, customer.owner, None, actor, reason_code)
     write_log("锁定公共客户", "客户", customer.customer_no,
@@ -523,6 +529,8 @@ def approve_claim(claim_row, approved, actor=None, opinion=""):
         # 在「释放保留 dept_id」的旧口径下，认领人没有部门时会静默继承原部门，
         # 造成「主负责人是他、归属部门却是原部门」的不一致（D66 的连带缺陷）。
         customer.dept_id = claimant.dept_id
+        # C1 / 施工单 0010：认领通过即形成归属，板块随认领人部门同事务写入。
+        sync_customer_segment(customer)
         customer.claim_status = pool_rules.CLAIM_STATUS_NONE
         customer.release_reason = None
         # R3-3 / AGENTS §2.6：归属变更必须留痕——认领通过把客户从「无归属」变成
@@ -617,7 +625,8 @@ def batch_release_detailed(from_user, actor=None, reason="", note="",
                 old_dept_id = customer.dept_id
                 customer.owner_id = None
                 customer.owner_name = None
-                # D66：与单条 release 同口径——释放即无归属，部门一并清
+                # D66：与单条 release 同口径——释放即无归属，部门一并清；
+                # segment 保留（C1 / 施工单 0010：释放只清 dept_id）。
                 customer.dept_id = None
                 customer.claim_status = pool_rules.CLAIM_STATUS_NONE
                 customer.release_reason = reason_code
@@ -664,8 +673,10 @@ def batch_transfer_detailed(from_user, to_user, actor=None, reason="离职批量
                 old_dept_id = customer.dept_id
                 customer.owner_id = to_user.id
                 customer.owner_name = to_user.real_name
-                # R3-3 同口径：归属部门无条件取接收人部门
+                # R3-3 同口径：归属部门无条件取接收人部门；板块同事务跟随
+                # （C1 / 施工单 0010）。
                 customer.dept_id = to_user.dept_id
+                sync_customer_segment(customer)
                 customer.release_reason = None
                 _log(customer, ACTION_TRANSFER, from_user_obj, to_user, actor, reason,
                      "manual", note or "离职批量移交", old_dept_id, customer.dept_id)

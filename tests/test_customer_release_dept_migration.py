@@ -18,6 +18,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
@@ -332,8 +333,26 @@ class TestMigration0007Data(unittest.TestCase):
         return db.session.get(Customer, row.id)
 
     def fresh(self, cid):
+        """按 ID 读回本类断言用到的两列（**原生 SQL**，不取整行）。
+
+        2026-12-08 的 0010 给 ``models.Customer`` 加了 ``customers.segment``（C1 业务
+        板块）。本类会把库退到 0006 重跑 0007 的存量清理，而 0006 的结构里没有
+        segment 列——用 ORM 读 ``Customer`` 会 UndefinedColumn，与本类要验证的
+        「非私有客户不得带归属部门」无关。这里只取 ``dept_id`` / ``owner_id``，
+        让断言在任意 revision 下都成立（验证意图一字未改）。
+        """
         db.session.expire_all()
-        return db.session.get(Customer, cid)
+        # 用短连接读：`db.session` 上的读取会留下一段 idle-in-transaction，持
+        # ACCESS SHARE 锁；随后的 0010 upgrade 要 `ALTER TABLE customers`（ACCESS
+        # EXCLUSIVE），会被它挡到 lock_timeout（本机实测 5s 后 LockNotAvailable）。
+        with db.engine.connect() as connection:
+            row = connection.execute(
+                text("SELECT dept_id, owner_id FROM customers WHERE id = :cid"),
+                {"cid": cid},
+            ).first()
+        if row is None:
+            return None
+        return SimpleNamespace(dept_id=row[0], owner_id=row[1])
 
     # ------------------------------------------------------------ 用例
     def test_10_upgrade_clears_only_non_private_dept(self):

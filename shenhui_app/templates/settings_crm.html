@@ -158,6 +158,36 @@
   </div>
 
   <div class="card">
+    <h2>业务板块（国内 / 国外）</h2>
+    <p class="muted small" style="margin:-6px 0 12px">
+      板块<b>挂在部门上</b>（只有「销售」类型的部门可打标签）：打标后
+      ① 客户建档／导入／认领／移交／离职交接时<b>随归属部门自动同步</b>；
+      ② 公共池只看得到<b>与本部门同板块</b>的客户，总经理／超管不受限；
+      ③ 未打标签（未分类）的部门按现状显示<b>全部</b>公共池客户。
+      每次变更写操作日志；改标签会同时同步该部门名下私有客户的板块，
+      公共池/锁定客户（已无归属部门）不会被猜测，需人工批量打标。
+    </p>
+    {% if segments.rows %}
+    <div class="form-grid cols-3">
+      {% for d in segments.rows %}
+      <div class="field"><label>{{ d.name }}</label>
+        <select name="segment_{{ d.id }}" aria-label="{{ d.name }} 的业务板块">
+          {% for choice in segments.choices %}
+          <option value="{{ choice }}" {{ 'selected' if d.segment == choice }}>{{ choice }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted small">
+      尚无「销售」类型的部门。请先到「员工与部门」把销售部门的类型设为「销售」，
+      再回来打板块标签。
+    </p>
+    {% endif %}
+  </div>
+
+  <div class="card">
     <h2>查重规则（V1.3 §7）</h2>
     <p class="muted small" style="margin:-6px 0 14px">
       名称标准化（去空格、去标点、去括号字符、去后缀）在入库前完成并写入标准名称字段，

@@ -14,7 +14,7 @@ from domain import customer_pool as pool_rules
 from domain.masterdata import name_key, tax_no_key
 from extensions import db
 from models import (Customer, CustomerCoOwner, CustomerContact, CustomerFollowup,
-                    CustomerStageHistory)
+                    CustomerStageHistory, normalize_segment, sync_customer_segment)
 from repositories import customer_repo as repo
 from utils import customer_duplicate as duplicate
 from utils.audit import write_log
@@ -209,6 +209,9 @@ def build_customer(data, actor):
         entity.owner_name = user_name(entity.owner_id)
     if not entity.dept_id:
         entity.dept_id = actor.dept_id
+    # C1 / 施工单 0010：板块随归属部门同步（与 dept_id **同事务**）。客户不手工选
+    # 板块，表单里就算塞了 segment 也在这里被覆盖成部门板块，杜绝口径漂移。
+    sync_customer_segment(entity)
     # CRM 默认私有池：权威字段是 pool_status（旧 pool 由模型钩子单向双写，
     # 清单 #5）；customer_type 未显式给出时按旧 type 字段派生（与查重同一份映射）
     if not entity.pool_status:
@@ -216,6 +219,27 @@ def build_customer(data, actor):
     if not entity.customer_type:
         entity.customer_type = duplicate.resolve_customer_type(data)
     return entity
+
+
+def sync_dept_customers_segment(dept, segment=None):
+    """部门改板块标签时，把该部门名下**私有客户**的板块一起同步（返回更新行数）。
+
+    C1 / 施工单 0010 §二.2 要求历史客户板块「从当前归属部门取」；但迁移执行那一刻
+    没有任何部门打过标签，所以真正的补正在**给部门打标签/改标签**的这一刻发生，
+    否则会永久留下「部门是国内、客户仍是未分类」的口径漂移。
+
+    只动 ``pool_status='private' AND dept_id=本部门`` 的行：公共池/锁定客户的
+    ``dept_id`` 已清空（D66），按施工单「不猜」保持原值，等业务人工批量打标
+    （待确认项 3）。释放/锁定路径永不调用本函数（只清 dept_id、不清 segment）。
+    """
+    value = normalize_segment(segment if segment is not None else dept.segment)
+    return (
+        Customer.query
+        .filter(Customer.dept_id == dept.id,
+                Customer.pool_status == pool_rules.PRIVATE)
+        .update({"segment": value, "updated_at": datetime.now()},
+                synchronize_session="fetch")
+    )
 
 
 def _duplicate_error(candidates, data):
@@ -245,8 +269,9 @@ def create_customer(data, actor, save_files=None):
     from services import custom_field_service as custom_fields
     raw_custom = data.pop("__custom__", None) or {}
     data.pop(CONFIRM_FIELD, None)  # 二次确认标记只用于编辑链路
-    # std_name / pool_status 由服务端派生，不接受表单直接输入（TC-P0-03-007）
-    for derived in ("std_name", "pool_status"):
+    # std_name / pool_status / segment 由服务端派生，不接受表单直接输入（TC-P0-03-007；
+    # segment 是部门板块的冗余副本，随 dept_id 同步，C1 / 施工单 0010）。
+    for derived in ("std_name", "pool_status", "segment"):
         data.pop(derived, None)
 
     if not data.get("name"):
@@ -376,8 +401,9 @@ def update_customer(customer, data, actor, save_files=None):
     _confirmed = str(data.pop(CONFIRM_FIELD, "") or "").strip() == "1"
     from services import custom_field_service as custom_fields
     raw_custom = data.pop("__custom__", None) or {}
-    # std_name / pool_status 由服务端派生，不接受表单直接输入（TC-P0-03-007）
-    for derived in ("std_name", "pool_status"):
+    # std_name / pool_status / segment 由服务端派生，不接受表单直接输入（TC-P0-03-007；
+    # segment 是部门板块的冗余副本，随 dept_id 同步，C1 / 施工单 0010）。
+    for derived in ("std_name", "pool_status", "segment"):
         data.pop(derived, None)
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)

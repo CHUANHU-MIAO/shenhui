@@ -29,7 +29,7 @@ from datetime import datetime
 from extensions import db
 from models import (
     Contract, Customer, CustomerFollowup, CustomerTransfer, ExpiryItem,
-    HandoverBatch, HandoverBatchItem,
+    HandoverBatch, HandoverBatchItem, sync_customer_segment,
 )
 from utils.audit import write_log
 
@@ -98,6 +98,9 @@ def apply(from_user, to_user, scopes, actor):
             row.owner_id = to_user.id
             row.owner_name = name
             row.dept_id = to_user.dept_id
+            # C1 / 施工单 0010：离职交接也是「改 dept_id 的地方」，板块同事务跟随，
+            # 与 customer_transfer_service.transfer 完全同口径。
+            sync_customer_segment(row)
             row.release_reason = None
             db.session.add(CustomerTransfer(
                 customer_id=row.id,

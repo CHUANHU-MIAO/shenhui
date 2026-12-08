@@ -19,6 +19,18 @@ USER_STATUS_FROZEN = "冻结"
 USER_STATUS_DISABLED = "停用"
 USER_STATUSES = (USER_STATUS_ACTIVE, USER_STATUS_FROZEN, USER_STATUS_DISABLED)
 
+# 业务板块（C1 / 施工单 0010，客户 2026-12-08 裁定）：
+#   「板块从各个部门的数据里来，销售部添加国内、国外的标签，分类统计就行了」。
+# 因此板块**挂在部门上**（``depts.segment``），客户表冗余一份（``customers.segment``）
+# 以便按板块聚合与过滤公共池；客户不手工选板块，只随归属部门同步。
+# 取值先固定三值（未分类是兜底值，不是业务板块），可配置留待客户确认（待确认项 2）。
+SEGMENT_DOMESTIC = "国内"
+SEGMENT_FOREIGN = "国外"
+SEGMENT_UNCLASSIFIED = "未分类"
+SEGMENT_VALUES = (SEGMENT_DOMESTIC, SEGMENT_FOREIGN, SEGMENT_UNCLASSIFIED)
+# 部门可以主动打标签的取值（「未分类」只能作为兜底/清空值）
+SEGMENT_LABELS = (SEGMENT_DOMESTIC, SEGMENT_FOREIGN)
+
 
 class Money(db.TypeDecorator):
     """金额列类型：PostgreSQL numeric(14,2)，读写统一量化到分。"""
@@ -107,6 +119,12 @@ class Dept(db.Model):
     # 部门类型（general/sales/finance/tech/other）：只决定默认套哪套权限模板，
     # 不参与运行时判定；改成别的类型不会自动改权限，需在权限页显式套用。
     dept_type = db.Column(db.String(16), default="other")
+    # 业务板块（C1 / 施工单 0010）：国内 / 国外 / 未分类（兜底）。只有
+    # ``dept_type='sales'`` 的部门可打标签，入口在 CRM 设置页；客户板块从这里派生。
+    segment = db.Column(
+        db.String(16), nullable=False, default=SEGMENT_UNCLASSIFIED,
+        server_default=db.text("'未分类'"), index=True,
+    )
 
     children = db.relationship("Dept", remote_side=[id], backref="parent")
 
@@ -404,6 +422,14 @@ class Customer(db.Model):
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     owner_name = db.Column(db.String(64))
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
+    # 业务板块（C1 / 施工单 0010）：与 ``dept_id`` **同源、同事务**同步——
+    # 建档/导入/认领/移交/离职交接凡改 dept_id 的地方，同一行 segment 一起改
+    # （唯一入口 ``sync_customer_segment``）；释放/锁定只清 dept_id、**不清**本列，
+    # 公共池客户仍要能按国内/国外分区。未分类是兜底值（迁移不猜，见 0010）。
+    segment = db.Column(
+        db.String(16), nullable=False, default=SEGMENT_UNCLASSIFIED,
+        server_default=db.text("'未分类'"), index=True,
+    )
     address = db.Column(db.String(255))
     remark = db.Column(db.Text)
     # 池状态（V1.3 §5.4/§5.5）：pool_status 是唯一权威，三值 private/public/locked。
@@ -470,6 +496,54 @@ def _canonical_tax_no(value):
     from domain.masterdata import tax_no_key
 
     return tax_no_key(value)
+
+
+# ------------------------------------------------------------------ 业务板块
+#
+# C1 / 施工单 0010：板块唯一来源是**部门**；客户表的 ``segment`` 只是冗余副本，
+# 只允许通过下面两个函数写入，避免五个同步点各写一份口径（AGENTS §7.1）。
+
+def normalize_segment(value, default=SEGMENT_UNCLASSIFIED):
+    """板块取值归一：只认 国内 / 国外 / 未分类，其余（含 None/空串）回兜底值。
+
+    不抛异常是刻意的：老库行、被手工改脏的行都应退化为「未分类」而不是让页面 500。
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if text in SEGMENT_VALUES:
+            return text
+    return default
+
+
+def segment_of_dept(dept):
+    """部门对象 → 板块取值（未打标签/无部门 → 未分类）。"""
+    return normalize_segment(getattr(dept, "segment", None))
+
+
+def segment_of_dept_id(dept_id):
+    """部门 ID → 板块取值（同上；无部门/查无此部门 → 未分类）。"""
+    if not dept_id:
+        return SEGMENT_UNCLASSIFIED
+    dept = db.session.get(Dept, dept_id)
+    return segment_of_dept(dept)
+
+
+_UNSET = object()
+
+
+def sync_customer_segment(customer, dept_id=_UNSET):
+    """把客户的板块同步成其归属部门的板块（**与 dept_id 同事务**写入）。
+
+    施工单 0010 §二.4 的一句话口径：凡是要改 ``dept_id`` 的地方，同一行
+    ``segment`` 一起改。五个同步点（建档 / 导入 / 认领 / 移交 / 离职交接）都调
+    本函数，口径不复制。
+
+    释放、锁定只清 ``dept_id``、**不清** ``segment``：公共池客户仍要能按国内/国外
+    分区（施工单 §一「释放 / 锁定」一行），所以那两条路径**不调用**本函数。
+    """
+    target = customer.dept_id if dept_id is _UNSET else dept_id
+    customer.segment = segment_of_dept_id(target)
+    return customer.segment
 
 
 @event.listens_for(Customer.pool_status, "set")

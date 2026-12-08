@@ -16,7 +16,8 @@
 :data:`STAMP_ANCHOR_REVISION`（0006，锚点之后全是可重入的链尾修订），再
 ``upgrade head``。W6-A 起链尾出现了 DDL revision（0008 加 ``users`` 列与交接批次
 表，0009 扩 ``sample_mails`` 并建 ``sample_express_items`` /
-``sample_reconcile_logs``），它们不是纯数据修订——之所以能安全重跑，是因为**全部
+``sample_reconcile_logs``，0010 加 ``depts.segment`` / ``customers.segment``），
+它们不是纯数据修订——之所以能安全重跑，是因为**全部
 写成原生 SQL + IF NOT EXISTS**（``op.*`` DDL 调用会被守卫拦下）；这类 revision
 登记在 :data:`STAMP_SAFE_IDEMPOTENT_REVISIONS`。守卫测试
 ``tests/test_customer_release_dept_migration.py`` 会扫描 ``STAMP_ANCHOR_REVISION``
@@ -46,7 +47,9 @@ CUSTOMER_NAME_KEY_REVISION = "0005_customer_name_key"
 CUSTOMER_FOLLOWUP_REVISION = "0006_customer_followup_v13"
 CUSTOMER_RELEASE_DEPT_REVISION = "0007_customer_release_dept"
 USER_SESSION_HANDOVER_REVISION = "0008_user_session_handover"
-HEAD_REVISION = "0009_sample_express_ledger"
+SAMPLE_EXPRESS_LEDGER_REVISION = "0009_sample_express_ledger"
+DEPT_CUSTOMER_SEGMENT_REVISION = "0010_dept_customer_segment"
+HEAD_REVISION = DEPT_CUSTOMER_SEGMENT_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -58,13 +61,16 @@ HEAD_REVISION = "0009_sample_express_ledger"
 # 先查 pg_constraint 的 FK），因此对「结构已含这些列/表」的 create_all 库可重入。
 # 0009（W6-B 样品快递台账）同理：扩 sample_mails 列、建 sample_express_items 与
 # sample_reconcile_logs，全部 IF NOT EXISTS / 先查 pg_constraint，可重入。
+# 0010（C1 业务板块）：depts.segment + customers.segment 两列与两个普通索引全部
+# IF NOT EXISTS，回填用 IS DISTINCT FROM 收敛（重复执行 0 行更新），同样可重入。
 # STAMP_SAFE_IDEMPOTENT_REVISIONS 登记这类「锚点之后的幂等 DDL」revision；
 # 守卫测试要求它们既在名单里、源码里又确实出现 IF NOT EXISTS。
 STAMP_ANCHOR_REVISION = CUSTOMER_FOLLOWUP_REVISION
 
 STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     "0008_user_session_handover",
-    HEAD_REVISION,          # 0009_sample_express_ledger
+    SAMPLE_EXPRESS_LEDGER_REVISION,   # 0009_sample_express_ledger
+    HEAD_REVISION,                    # 0010_dept_customer_segment
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -80,6 +86,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
 # 0009（样品快递台账）扩 sample_mails 列、建 sample_express_items /
 # sample_reconcile_logs 两张新表，**不新增唯一索引**（明细与对账日志都允许重复行），
 # 清单仍不变。
+# 0010（C1 业务板块）只加 depts.segment / customers.segment 两个**普通**索引
+# （ix_depts_segment / ix_customers_segment），不新增唯一索引，清单仍不变。
 HEAD_INDEXES = (
     "ux_customers_std_name_active",
     "ux_customers_tax_no_active",
@@ -254,7 +262,7 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "stamp_head",
                     "customers 已含 V1.3 结构：stamp 到 "
                     f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
-                    "修订与幂等 DDL（0008 的 IF NOT EXISTS 不会重复建列/表）",
+                    "修订与幂等 DDL（0008/0009/0010 的 IF NOT EXISTS 不会重复建列/表）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
                 return (
@@ -282,23 +290,30 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0006，执行 0007 的非私有客户归属部门清理（D66："
                     "释放即无归属，清掉存量 public/locked 行的 dept_id）、0008 的"
-                    "会话纪元/冻结快照与交接批次表，以及 0009 的样品快递台账"
+                    "会话纪元/冻结快照与交接批次表，0009 的样品快递台账"
                     "（sample_mails 客户关联/起止时间扩列 + sample_express_items 明细"
-                    "子表 + sample_reconcile_logs 对账日志）",
+                    "子表 + sample_reconcile_logs 对账日志），以及 0010 的业务板块"
+                    "（depts.segment / customers.segment，C1）",
                 )
             if probe.revision == CUSTOMER_RELEASE_DEPT_REVISION:
                 return (
                     "upgrade",
                     "库停在 0007，执行 0008 的 users 会话纪元/冻结快照列与离职交接"
-                    "批次表（handover_batches / handover_batch_items）与 0009 的"
-                    "样品快递台账（W6-B / D78、D79）",
+                    "批次表（handover_batches / handover_batch_items）、0009 的"
+                    "样品快递台账（W6-B / D78、D79）与 0010 的业务板块（C1）",
                 )
             if probe.revision == USER_SESSION_HANDOVER_REVISION:
                 return (
                     "upgrade",
-                    "库停在 0008，执行 0009 的样品快递台账：sample_mails 扩"
-                    "客户关联/申请人/起止时间/审批状态列，建 sample_express_items"
-                    "明细子表与 sample_reconcile_logs 对账日志表",
+                    "库停在 0008，执行 0009 的样品快递台账（W6-B / D78、D79）与 "
+                    "0010 的业务板块（depts.segment / customers.segment，C1）",
+                )
+            if probe.revision == SAMPLE_EXPRESS_LEDGER_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0009，执行 0010 的业务板块：depts.segment 与 "
+                    "customers.segment 两列（国内/国外/未分类）与两个普通索引，"
+                    "并按当前归属部门回填私有客户的板块（公共池/锁定保持未分类）",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

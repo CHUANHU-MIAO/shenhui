@@ -26,8 +26,9 @@ from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.customer_scope import (can_approve_claim, can_release_or_lock,
-                                  can_transfer, crm_mode, in_sales_scope,
-                                  public_masked, public_query, role_of,
+                                  can_transfer, crm_mode, in_scope,
+                                  in_sales_scope, public_masked, public_query,
+                                  public_segment_scope_label, role_of,
                                   visible_customer_query)
 
 bp = Blueprint("crm", __name__)
@@ -142,10 +143,11 @@ def public_pool():
     且仍可被认领（§5.5）。总经理可在此看到已锁定客户并发起解锁。
     """
     _guard()
+    ctx = build_permission_context(current_user)
     q = (request.args.get("q") or "").strip()
     region = (request.args.get("region") or "").strip()
     zone = (request.args.get("zone") or "").strip()
-    query = _zone_query(public_query(q, region), zone)
+    query = _zone_query(public_query(q, region, ctx=ctx), zone)
     total = query.count()
     page = max(1, request.args.get("page", 1, type=int) or 1)
     pages = max(1, (total + PER_PAGE - 1) // PER_PAGE)
@@ -170,6 +172,8 @@ def public_pool():
         total=total, page_num=page, pages=pages,
         filters=request.args.to_dict(),
         can_lock=can_lock,
+        # C1 / 施工单 0010：公共池按「客户板块 == 本人部门板块」分区，页面提示当前范围。
+        segment_scope=public_segment_scope_label(ctx),
         locked_customers=[_pool_row(c) for c in locked],
         zones=(pool_rules.ZONE_CLAIMABLE, pool_rules.ZONE_INVALID,
                pool_rules.ZONE_ARCHIVED),
@@ -181,9 +185,16 @@ def public_pool():
 @login_required
 @module_permission("customer", "edit")
 def claim(cid):
-    """员工认领公共客户 → 生成纸条给部门经理审批。"""
+    """员工认领公共客户 → 生成纸条给部门经理审批。
+
+    C1 / 施工单 0010：**认领也必须过板块闸门**——列表里看不到的跨板块公共客户，
+    直接 POST 客户 ID 同样 403。四处（列表/详情/认领/导出）同口径，即 D13 的教训。
+    ``customer_visible`` 已把「销售条线 + 板块分区」合并判定，这里只调它一次。
+    """
     _guard()
     customer = _customer(cid)
+    if not in_scope(customer, current_user):
+        abort(403)
     try:
         row = flow.claim(customer, current_user)
     except flow.TransferError as exc:

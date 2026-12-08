@@ -232,6 +232,64 @@ def _crm_health_values():
     return health.snapshot()
 
 
+def _crm_segment_values():
+    """部门业务板块（国内/国外）的当前值：只列 ``dept_type='sales'`` 的部门。
+
+    C1 / 施工单 0010：板块挂在部门上，只有销售部门可打标签。取值清单来自
+    ``models.SEGMENT_*``（页面不复制字面量），未打标签的部门显示兜底值「未分类」。
+    """
+    from models import SEGMENT_VALUES, normalize_segment
+
+    rows = (
+        Dept.query.filter(Dept.dept_type == "sales")
+        .order_by(Dept.sort, Dept.id)
+        .all()
+    )
+    return {
+        "choices": SEGMENT_VALUES,
+        "rows": [
+            {"id": d.id, "name": d.name, "segment": normalize_segment(d.segment)}
+            for d in rows
+        ],
+    }
+
+
+def _save_dept_segments():
+    """保存部门板块标签：只认销售部门、只认字典取值，每次变更写 ``op_logs``。
+
+    C1 / 施工单 0010 §二.3：板块维护入口 + 参数修改留痕（AGENTS §2.6）。
+
+    改标签时**同事务**把该部门名下私有客户的 ``segment`` 一起同步
+    （``customer_service.sync_dept_customers_segment``）：迁移那一刻还没有部门打过
+    标签，历史私有客户只能在这一刻被补齐，否则永远停在「未分类」。公共池/锁定
+    客户的 ``dept_id`` 已清空，按施工单「不猜」保持原值（待确认项 3）。
+    """
+    from models import SEGMENT_VALUES, normalize_segment
+    from services import customer_service
+
+    changed = 0
+    for dept in Dept.query.filter(Dept.dept_type == "sales").all():
+        field = f"segment_{dept.id}"
+        if field not in request.form:
+            continue  # 本页没提交该部门：保持原值（不误清）
+        raw = (request.form.get(field) or "").strip()
+        if raw not in SEGMENT_VALUES:
+            flash(f"部门「{dept.name}」的板块取值「{raw}」不合法，该项未保存。", "error")
+            continue
+        new_value = normalize_segment(raw)
+        old_value = normalize_segment(dept.segment)
+        if new_value == old_value:
+            continue
+        dept.segment = new_value
+        synced = customer_service.sync_dept_customers_segment(dept)
+        write_log("部门板块", "部门", dept.name,
+                  f"{old_value} → {new_value}（该部门私有客户同步 {synced} 家）")
+        changed += 1
+    if changed:
+        flash(f"已更新 {changed} 个销售部门的业务板块，私有客户板块已同步。", "success")
+    return changed
+
+
 def _render_settings(tab):
     from jobs.backup_job import list_backups
 
@@ -242,6 +300,7 @@ def _render_settings(tab):
         extra["deadline"] = _crm_deadline_values()
         extra["export_fields"] = _crm_export_values()
         extra["health"] = _crm_health_values()
+        extra["segments"] = _crm_segment_values()
     return render_template(
         f"settings_{tab}.html",
         s=_settings_values(),
@@ -387,6 +446,9 @@ def save_settings():
                    if k in request.form}
         if health.save_health_config(payload, updated_by=current_user.id):
             flash("健康度参数已更新（改完即生效，无需改代码）。", "success")
+        # 部门业务板块（C1 / 施工单 0010）：按部门逐项写 dept.segment + op_logs；
+        # 与上面的 system_settings 分开处理，避免混进 SECTION_KEYS 被空值清掉。
+        _save_dept_segments()
 
     # 老库兼容：加密方式同步回 smtp_use_tls（老作业只读这个键）
     if "smtp_security" in request.form:
