@@ -6,6 +6,8 @@
 
 全部入口受 crm_enabled() 开关保护：关闭时 404，避免存量部署出现半成品页面。
 """
+from collections import Counter
+
 from flask import (Blueprint, abort, flash, redirect, render_template,
                    request, url_for)
 from flask_login import current_user, login_required
@@ -15,9 +17,10 @@ from config import crm_enabled
 from decorators import module_permission
 from domain import customer as customer_rules
 from domain import customer_pool as pool_rules
-from domain.context import MANAGER
+from domain.context import GM, MANAGER, SUPER
 from extensions import db
-from models import Customer, CustomerClaim, CustomerCoOwner, User
+from models import (SEGMENT_VALUES, Customer, CustomerClaim, CustomerCoOwner,
+                    User, normalize_segment)
 from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
 from services import customer_transfer_service as flow
@@ -172,13 +175,89 @@ def public_pool():
         total=total, page_num=page, pages=pages,
         filters=request.args.to_dict(),
         can_lock=can_lock,
-        # C1 / 施工单 0010：公共池按「客户板块 == 本人部门板块」分区，页面提示当前范围。
+        # C1 / 施工单 0010（2026-12-08 追加裁定）：公共池按「本板块 ∪ 未分类」分区，
+        # 页面提示当前范围；存量「未分类」客户由总经理/超管在本页批量打标收敛。
         segment_scope=public_segment_scope_label(ctx),
+        can_segment=ctx.role in (GM, SUPER),
+        segment_values=SEGMENT_VALUES,
         locked_customers=[_pool_row(c) for c in locked],
         zones=(pool_rules.ZONE_CLAIMABLE, pool_rules.ZONE_INVALID,
                pool_rules.ZONE_ARCHIVED),
         reason_items=pool_rules.lock_reason_items(),
     )
+
+
+@bp.route("/crm/public/segment", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def public_pool_segment():
+    """公共池批量打标（C1 追加裁定 2026-12-08）：把存量「未分类」客户人工归类。
+
+    为什么需要这个入口：0010 迁移时没有部门打过标签，存量公共池客户（``dept_id``
+    已清空）的 ``segment`` 全是「未分类」。公共池闸门已改为「本板块 ∪ 未分类」，
+    这些客户对每个已打标签的部门照旧可见；本入口让它们能被**逐批**归入真实板块，
+    收敛掉兜底集合（见 `utils/customer_scope.py` 的板块分区说明）。
+
+    规则（口径唯一，路由只做参数校验与转发，不复制业务判定）：
+    * **仅总经理 / 超管**：销售员工与部门经理一律 403（服务端强制；前端隐藏按钮
+      不构成权限控制，AGENTS §2.3）；
+    * **只认非私有客户**（``pool_status`` 为 public / locked）：私有客户的板块随
+      归属部门，由 ``models.sync_customer_segment`` 单一口径派生，禁止手工改，
+      否则会出现「部门标签说国内、客户字段说国外」的两套口径；
+    * **只写 ``segment``**：``pool_status`` / ``owner_id`` / ``dept_id`` 一律不动
+      —— 打标 ≠ 认领，不形成归属、不改池状态；
+    * 留痕：写一条汇总 ``op_logs``（操作人 / 勾选数量 / 原值分布 → 新值 / 时间由
+      ``created_at`` 记录），并**逐条**再写一条，否则无法按客户审计（AGENTS §2.6）。
+    """
+    _guard()
+    ctx = build_permission_context(current_user)
+    if ctx.role not in (GM, SUPER):
+        abort(403)  # 员工 / 部门经理：403，且此行之前不做任何写库动作
+
+    # 新板块取值必须是字典内的三项（含「未分类」，允许人工撤销打标）
+    raw = (request.form.get("segment") or "").strip()
+    if raw not in SEGMENT_VALUES:
+        flash(f"板块取值「{raw}」不在字典范围，未做任何变更", "error")
+        return redirect(url_for("crm.public_pool"))
+    new_segment = normalize_segment(raw)
+
+    ids = [int(x) for x in request.form.getlist("customer_ids") if x.isdigit()]
+    if not ids:
+        flash("请先勾选要打标的公共池客户", "error")
+        return redirect(url_for("crm.public_pool"))
+
+    rows = Customer.query.filter(
+        Customer.id.in_(ids),
+        Customer.is_deleted.is_(False),
+        Customer.pool_status != pool_rules.PRIVATE,  # 私有客户板块随归属部门，禁止手工改
+    ).all()
+
+    selected = len(ids)
+    skipped = selected - len(rows)
+    changed = 0
+    old_counts = Counter()
+    for row in rows:
+        old_value = normalize_segment(row.segment)
+        if old_value == new_segment:
+            continue
+        old_counts[old_value] += 1
+        row.segment = new_segment  # 只改 segment：不打标池状态/归属
+        write_log("公共池打标", "客户", row.customer_no,
+                  f"{old_value} → {new_segment}")
+        changed += 1
+
+    distribution = "、".join(f"{k} {v} 家" for k, v in sorted(old_counts.items())) or "无"
+    write_log(
+        "公共池批量打标", "公共池", None,
+        f"勾选 {selected} 家，打标 {changed} 家，跳过 {skipped} 家；"
+        f"原值分布：{distribution} → {new_segment}",
+    )
+    db.session.commit()
+    message = f"已为 {changed} 家公共池客户打上「{new_segment}」板块"
+    if skipped:
+        message += f"，跳过 {skipped} 家（不存在 / 已删除 / 私有客户）"
+    flash(message, "success")
+    return redirect(url_for("crm.public_pool"))
 
 
 @bp.route("/crm/public/<int:cid>/claim", methods=["POST"])

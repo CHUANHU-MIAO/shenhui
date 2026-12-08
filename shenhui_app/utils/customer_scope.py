@@ -7,8 +7,9 @@
 - 员工：自己主负责 或 自己协办。
 - 公共池：销售条线可见，但只在 `/crm/public` 列表脱敏展示；认领（形成归属）
   之前不存在「完整档案」入口（§5.1，见 `can_view_full_archive`）。
-  公共池**再叠加板块分区**（C1 / 施工单 0010）：销售员工/部门经理只看
-  「客户板块 == 本人部门板块」的公共客户，总经理/超管不受限。
+  公共池**再叠加板块分区**（C1 / 施工单 0010，2026-12-08 追加裁定）：
+  销售员工/部门经理只看「本板块 ∪ 未分类」的公共客户（0010 的严格相等口径
+  已被客户裁定修正，原因见下方板块分区说明），总经理/超管不受限。
 - 锁定客户：仅总经理/超管可见。
 
 `pool_status` 与「归属」是两个正交维度，列表查询与单条可见性
@@ -18,9 +19,11 @@
   **并且**要过 `public_segment_allows()` 的板块闸门。
 - locked：仅 `include_locked=True` 且角色为 GM/SUPER 时可见。
 
-板块闸门必须是**一个函数**（`public_segment_allows`），因为 D13 的教训是「两处
-口径不一致 → 详情看得到、列表看不到」：列表走 `customer_query`（SQL 谓词）、
-详情/认领走 `customer_visible`（Python 判定），两边都只调用它，不允许各写一份。
+板块闸门必须**同口径成对实现**：`public_segment_allows`（Python 判定，详情/认领走
+`customer_visible` 调它）与 `public_segment_clause`（SQL 谓词，列表/导出走
+`customer_query` / `public_query` 用它）。D13 的教训是「两处口径不一致 → 列表看不到、
+详情点得开」，所以两处不允许各写一份规则：改一处必须同时改另一处，并由
+`tests/test_customer_segment.py` 的矩阵守卫钉住。
 `include_public` 默认 False：私有客户列表/导出保持纯净，公共池走 `/crm/public`。
 
 PermissionGrant 可作为角色之外的补充授权：
@@ -50,22 +53,29 @@ PUBLIC_FIELDS = (
 
 
 # ---------------------------------------------------------------------------
-# 业务板块分区（C1 / 施工单 0010）
+# 业务板块分区（C1 / 施工单 0010；口径修正见 2026-12-08 追加裁定）
 #
 # 客户裁定：「公共池里的客户其实也可以分为国内客户和国外客户，国内销售部门开放
 # 国内客户的查看，国外销售部门开放国外客户的查看。」
 #
-# 因此在 `in_sales_scope()` 之后**再叠加**一层板块闸门：销售员工/部门经理看公共池
-# 时，只能看到「客户板块 == 本人部门板块」的客户；总经理/超管走 `unrestricted` 分支，
-# 不受板块限制（他们不参与业务操作，看全是既有口径）。
+# 【2026-12-08 追加裁定】**公共池可见性 = 「本板块 ∪ 未分类」**：
+#   * 部门已打标签（国内 / 国外）：可见「客户板块 == 本人部门板块」**或**
+#     「客户板块 == 未分类」的公共客户（0010 的「严格等于」已被此裁定取代）；
+#   * 部门未打标签（未分类）：**维持 0010 原口径**，可见全部公共池客户；
+#   * 总经理 / 超管：走 `unrestricted` 分支，不受板块限制（既有口径，不改）。
 #
-# 未打标签（未分类）的部门**按现状可见全部公共池客户**（施工单 §一「部门未打标签时」
-# 一行，过渡期不锁死）。这是**待确认项 1**：若客户要求「未分类只看未分类」，只改
-# `public_segment_allows` 里那一个 return 即可，列表/详情/认领/导出全部跟着变。
+# 为什么要并上「未分类」（死循环）：0010 迁移时没有任何部门打过标签，存量公共池
+# 客户的 ``dept_id`` 已清空，回填时按「不猜」全部落在「未分类」。若沿用严格相等，
+# 销售部一旦打上「国内 / 国外」标签，这批存量客户立刻对它全部不可见，而它们又必须
+# 先被认领（形成归属）才能补上板块 —— 于是谁也认领不了、板块永远补不上。
+# 并上「未分类」后，存量客户对每个已打标签的部门照旧可见；再由新增的
+# 「公共池批量打标」入口（**仅总经理 / 超管**，见 blueprints/crm.py）人工归类，
+# 逐步收敛掉这个兜底集合，而不是自动推断（施工单 §二.2「不猜」仍然有效）。
 #
-# 注意「已打标签的部门」看「未分类的客户」：按施工单 §一「客户板块 == 本人部门板块」
-# 的严格相等口径，看不到。历史公共池客户在 0010 迁移后都是未分类（不猜），需要业务
-# 人工批量打标后才能被对应部门看到 —— 已列入未决问题，不做自动推断。
+# D13 的口径一致性：列表 / 认领 / 导出走 `public_segment_clause`（SQL 谓词），
+# 详情走 `public_segment_allows`（Python 判定）。**改任何一处必须同时改另一处**，
+# `tests/test_customer_segment.py` 用「SQL 集合 == Python 逐条判定」的矩阵把它们
+# 钉在一起，避免再出现「列表看不到、详情点得开」。
 # ---------------------------------------------------------------------------
 
 def _my_segment(ctx: PermissionContext) -> str:
@@ -79,31 +89,40 @@ def _my_segment(ctx: PermissionContext) -> str:
 
 
 def public_segment_allows(customer, ctx: PermissionContext) -> bool:
-    """公共池板块闸门：该客户是否落在当前用户部门的板块内。
+    """公共池板块闸门（Python 版）：该客户是否落在当前用户可见的板块内。
 
     * 总经理 / 超管：不受限（与既有 `unrestricted` 分支同口径）；
-    * 部门未打标签（未分类）：看全部（施工单默认值，待确认项 1）；
-    * 其余：严格相等——国内部门只看国内，国外部门只看国外。
+    * 部门未打标签（未分类）：看全部（0010 原口径，**不变**）；
+    * 部门为 国内/国外：可见 ``本板块 ∪ 未分类``（2026-12-08 追加裁定）。
     """
     if ctx.role in (SUPER, GM):
         return True
     mine = _my_segment(ctx)
     if mine == SEGMENT_UNCLASSIFIED:
         return True
-    return normalize_segment(getattr(customer, "segment", None)) == mine
+    return normalize_segment(getattr(customer, "segment", None)) in (
+        mine, SEGMENT_UNCLASSIFIED)
 
 
 def public_segment_clause(ctx: PermissionContext):
     """板块闸门的 SQL 版本（与 `public_segment_allows` 同一口径，供列表/导出使用）。
 
-    返回 ``None`` 表示不加限制（GM/SUPER 或未打标签部门）。
+    返回 ``None`` 表示不加限制（GM/SUPER 或未打标签部门）；否则返回
+    ``segment = 本板块 OR segment = 未分类``，与 Python 版的
+    ``normalize_segment(...) in (mine, 未分类)`` 一句一句对应。
+
+    字典外取值/``NULL`` 在库层不可能出现（0010 是 NOT NULL + server_default，且
+    迁移末尾有字典校验），所以这里的等值比较与 Python 的归一化等价；``NULL``
+    仍然显式并上，属纵深防御（历史脏行不许「列表看不见、详情看得见」）。
     """
     if ctx.role in (SUPER, GM):
         return None
     mine = _my_segment(ctx)
     if mine == SEGMENT_UNCLASSIFIED:
         return None
-    return Customer.segment == mine
+    return or_(Customer.segment == mine,
+               Customer.segment == SEGMENT_UNCLASSIFIED,
+               Customer.segment.is_(None))
 
 
 def public_segment_scope_label(ctx: PermissionContext) -> str:
@@ -113,7 +132,7 @@ def public_segment_scope_label(ctx: PermissionContext) -> str:
     mine = _my_segment(ctx)
     if mine == SEGMENT_UNCLASSIFIED:
         return "全部板块（本部门未打板块标签，按现状显示全部）"
-    return f"仅「{mine}」板块的公共客户"
+    return f"「{mine}」板块 ∪ 未分类（存量未分类客户对已打标签部门保持可见）"
 
 
 def _active_coowner_subquery(user_id: int):
@@ -158,7 +177,7 @@ def customer_query(ctx: PermissionContext, *, include_public: bool = False, incl
     branches = []
 
     # 1. 公共池：销售条线的可认领区，不看 owner_id / dept_id；再叠加板块闸门
-    #    （C1 / 施工单 0010：国内部门只看国内，国外部门只看国外）。
+    #    （C1 / 施工单 0010 + 2026-12-08 追加裁定：本板块 ∪ 未分类）。
     if include_public and ctx.in_sales_scope():
         segment_clause = public_segment_clause(ctx)
         branches.append(

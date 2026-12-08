@@ -7,8 +7,12 @@
 2. **同步点（连库）**：建档 / 导入 / 认领 / 移交 / 批量移交 / 离职交接五处都随
    ``dept_id`` 同步 ``segment``；释放 / 锁定只清 ``dept_id``、保留 ``segment``；
    部门改标签时同事务同步该部门私有客户，并写 ``op_logs``；
-3. **公共池分区（连库 + HTTP）**：四类角色 × 国内/国外公共池，列表 / 详情 /
-   认领 / 导出**四处同口径**（D13 的教训：列表看得到、详情 403 就是缺陷）；
+3. **公共池分区（连库 + HTTP）**：四类角色 × 国内/国外/未分类公共池，列表 / 详情 /
+   认领 / 导出**四处同口径**（D13 的教训：列表看得到、详情 403 就是缺陷）。可见
+   口径是 **「本板块 ∪ 未分类」**（2026-12-08 客户追加裁定），它**取代**了 0010 的
+   「严格相等」；本文件里凡编码过旧口径的用例都在 docstring 里注明「原断言」。
+   另有 `TestPublicPoolBatchTag`：公共池批量打标入口（仅总经理/超管、只改
+   `segment`、逐条 + 汇总写 `op_logs`）；
 4. **迁移（真实 alembic）**：空库到 head 由 ``init_db`` 覆盖；stamp 路径
    （create_all 库）可重入且回填生效；``downgrade -1`` 可回滚后重新升级；
    ``segment`` 全部非空、两个索引存在。
@@ -553,22 +557,32 @@ class TestPublicPoolSegmentMatrix(SegmentFixture):
         body = self._login(key).get(f"/crm/public{query}").get_data(as_text=True)
         return {mark: (NO + mark) in body for mark in ("P001", "P002", "P003")}
 
-    def test_30_list_only_shows_own_segment(self):
+    def test_30_list_shows_own_segment_union_unclassified(self):
+        """列表口径 = **本板块 ∪ 未分类**（2026-12-08 追加裁定，有意翻转）。
+
+        原断言（已作废）：编码的是施工单 0010 的「严格相等」——`cn["P003"]` 与
+        `en["P003"]` 都被要求为 False（已打标签部门看不到未分类客户）。该口径在
+        存量数据上会死锁：0010 迁移时没有任何部门打过标签，公共池客户全是「未分类」，
+        部门一打标签就再也看不到它们，而它们又必须先被认领才能补板块。
+        新断言：国内部门看得到「国内 + 未分类」，看不到「国外」；国外部门对称。
+        """
         cn = self._listed("staff_cn")
         self.assertTrue(cn["P001"], "国内部门必须看到国内公共客户")
         self.assertFalse(cn["P002"], "国内部门不得看到国外公共客户")
-        self.assertFalse(cn["P003"],
-                         "已打标签部门看「未分类」客户：按施工单严格相等口径不可见")
+        self.assertTrue(cn["P003"],
+                        "国内部门必须看到「未分类」公共客户（本板块 ∪ 未分类）")
         en = self._listed("staff_en")
         self.assertTrue(en["P002"])
         self.assertFalse(en["P001"])
-        self.assertFalse(en["P003"])
+        self.assertTrue(en["P003"],
+                        "国外部门必须看到「未分类」公共客户（本板块 ∪ 未分类）")
         mgr = self._listed("mgr_cn")
         self.assertTrue(mgr["P001"])
         self.assertFalse(mgr["P002"])
+        self.assertTrue(mgr["P003"], "部门经理与员工同口径")
 
     def test_31_unlabeled_dept_sees_all_pool(self):
-        """施工单默认值：未打标签的部门按现状可见全部（待确认项 1）。"""
+        """施工单默认值（0010 原口径，未被追加裁定改动）：未打标签部门看全部。"""
         self.assertEqual(self.dept_row("none").segment, SEGMENT_UNCLASSIFIED)
         # 把国内员工临时挪到「未打标签」销售部，模拟过渡期场景
         staff = self.user("staff_cn")
@@ -595,28 +609,42 @@ class TestPublicPoolSegmentMatrix(SegmentFixture):
 
     # ---------------------------------------------------------- 详情
     def test_33_detail_matches_list(self):
-        """详情（/customers/<id>）与列表同口径：跨板块 → 403，同板块 → 302（§5.1）。"""
+        """详情（/customers/<id>）与列表同口径：跨板块 → 403，可见 → 302（§5.1）。
+
+        原断言（已作废）：只覆盖了国内/国外两侧，未分类公共客户当时按「严格相等」
+        不可见，因此没有对应断言。追加裁定后可见性 = 本板块 ∪ 未分类，故此处补上
+        「未分类公共客户对国内/国外部门都 302（可见后被 §5.1 引导回池列表）」。
+        """
         cn_client = self._login("staff_cn")
         self.assertEqual(cn_client.get(f"/customers/{self.pool_cn.id}").status_code, 302,
                          "同板块公共客户：可见（随后被 §5.1 脱敏禁令引导回池列表）")
         self.assertEqual(cn_client.get(f"/customers/{self.pool_en.id}").status_code, 403,
                          "跨板块公共客户：连详情入口都不得通过（D13 同口径）")
+        self.assertEqual(cn_client.get(f"/customers/{self.pool_none.id}").status_code, 302,
+                         "未分类公共客户：本板块 ∪ 未分类，国内员工可见")
         en_client = self._login("staff_en")
         self.assertEqual(en_client.get(f"/customers/{self.pool_en.id}").status_code, 302)
         self.assertEqual(en_client.get(f"/customers/{self.pool_cn.id}").status_code, 403)
+        self.assertEqual(en_client.get(f"/customers/{self.pool_none.id}").status_code, 302,
+                         "未分类公共客户：本板块 ∪ 未分类，国外员工可见")
         # 总经理/超管不受限（A2 裁定：可看公共池完整档案）
         for key in ("gm", "super"):
             client = self._login(key)
-            for cid in (self.pool_cn.id, self.pool_en.id):
+            for cid in (self.pool_cn.id, self.pool_en.id, self.pool_none.id):
                 self.assertEqual(client.get(f"/customers/{cid}").status_code, 200,
                                  f"{key} 应能查看公共池档案")
 
     def test_34_scope_function_matches_http_matrix(self):
-        """`customer_visible` 是详情/认领共用的闸门，逐角色断言（纯函数层）。"""
+        """`customer_visible` 是详情/认领共用的闸门，逐角色断言（纯函数层）。
+
+        原断言（已作废）：`none_ok`（未分类公共客户）对 staff_cn / mgr_cn /
+        staff_en 都是 False —— 那是 0010 的严格相等口径。现按追加裁定全部为 True。
+        """
         expected = {
-            "staff_cn": (True, False, False),
-            "mgr_cn": (True, False, False),
-            "staff_en": (False, True, False),
+            "staff_cn": (True, False, True),
+            "mgr_cn": (True, False, True),
+            "staff_en": (False, True, True),
+            "mgr_en": (False, True, True),
             "gm": (True, True, True),
             "super": (True, True, True),
         }
@@ -694,6 +722,245 @@ class TestPublicPoolSegmentMatrix(SegmentFixture):
             PermissionGrant.query.filter_by(
                 subject_id=self.u["staff_cn"]).delete(synchronize_session=False)
             db.session.commit()
+
+    def test_41_python_and_sql_clause_agree_per_role(self):
+        """D13 守卫：`public_segment_allows`（Python）与 `public_segment_clause`（SQL）
+        必须逐条给出同一答案 —— 两处不一致就是「列表看不到、详情点得开」。
+
+        原断言：本用例为追加裁定（2026-12-08）新增，此前没有把两个函数直接对拍的
+        用例，只有 test_39 对拍了两条 SQL 查询。
+        """
+        for key in ("staff_cn", "mgr_cn", "staff_en", "mgr_en", "gm", "super"):
+            ctx = self.ctx(key)
+            listed = {c.id for c in scope.public_query(ctx=ctx).all()}
+            for pool in (self.pool_cn, self.pool_en, self.pool_none):
+                self.assertEqual(
+                    pool.id in listed,
+                    scope.public_segment_allows(pool, ctx),
+                    f"{key}：SQL 谓词与 Python 判定不一致（{pool.name}）")
+
+    def test_42_claim_unclassified_customer_allowed(self):
+        """未分类公共客户对已打标签部门可见 → 认领同样放行（四处之一）。
+
+        原断言（已作废）：旧口径下未分类客户对已打标签部门不可见，因此不存在本用例。
+        """
+        before = CustomerClaim.query.count()
+        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_none.id}/claim")
+        self.assertEqual(resp.status_code, 302,
+                         "未分类客户属「本板块 ∪ 未分类」，认领必须放行")
+        self.assertEqual(CustomerClaim.query.count(), before + 1)
+        claim = CustomerClaim.query.filter_by(customer_id=self.pool_none.id).first()
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim.status, "pending")
+
+    def test_43_four_places_agree_under_new_rule(self):
+        """列表 / 详情 / 认领 / 导出四处同口径（沿用 test_30/33/35/37 的写法）。
+
+        原断言（已作废）：旧版本此处没有聚合用例，未分类客户在四个入口都被判不可见。
+        新口径下未分类对国内/国外部门一致放行，四处必须同步。
+        """
+        matrix = {
+            "staff_cn": (True, False, True),
+            "mgr_cn": (True, False, True),
+            "staff_en": (False, True, True),
+            "mgr_en": (False, True, True),
+            "gm": (True, True, True),
+            "super": (True, True, True),
+        }
+        for key, (cn_ok, en_ok, none_ok) in matrix.items():
+            ctx = self.ctx(key)
+            listed = self._listed(key)
+            visible = {c.id for c in scope.customer_query(ctx, include_public=True).all()}
+            exported = {c.id for c in scope.customer_export_query(
+                ctx, include_public=True).all()}
+            for mark, pool, ok in (("P001", self.pool_cn, cn_ok),
+                                   ("P002", self.pool_en, en_ok),
+                                   ("P003", self.pool_none, none_ok)):
+                self.assertEqual(listed[mark], ok, f"{key}/{mark}：列表")
+                self.assertEqual(scope.customer_visible(pool, ctx), ok,
+                                 f"{key}/{mark}：详情（customer_visible）")
+                self.assertEqual(pool.id in visible, ok, f"{key}/{mark}：列表查询 SQL")
+                if not ok:
+                    self.assertNotIn(pool.id, exported, f"{key}/{mark}：导出泄漏")
+                    resp = self._login(key).post(f"/crm/public/{pool.id}/claim")
+                    self.assertEqual(resp.status_code, 403,
+                                     f"{key}/{mark}：不可见的客户 POST 认领也必须 403")
+            # 导出恒为可见的子集（可见侧另有表 3-2/3-3 的授权收窄，沿用 test_37 写法）
+            self.assertTrue(exported <= visible, f"{key}：导出结果超出了可见范围")
+
+
+# ---------------------------------------------------------------- 3b. 批量打标
+
+
+class TestPublicPoolBatchTag(SegmentFixture):
+    """公共池批量打标入口（2026-12-08 追加裁定，全部为本轮新增）。
+
+    覆盖：仅总经理/超管可用（员工/部门经理 403 且**零写库**）；只改 ``segment``
+    （``pool_status`` / ``owner_id`` / ``dept_id`` 不动）；打标后可见性随之变化；
+    私有客户禁止打标；字典外取值拒绝；汇总 + 逐条 ``op_logs``；入口只对
+    GM/超管渲染。
+    """
+
+    TAG_SUMMARY = "公共池批量打标"
+    TAG_ROW = "公共池打标"
+
+    def setUp(self):
+        super().setUp()
+        self.pool_none = self.make_customer(
+            "B001", NO + "批量打标未分类客户", pool_status=pool_rules.PUBLIC,
+            segment=SEGMENT_UNCLASSIFIED, reason="LONG_NO_DEAL")
+        self.pool_cn = self.make_customer(
+            "B002", NO + "批量打标国内客户", pool_status=pool_rules.PUBLIC,
+            segment=SEGMENT_DOMESTIC, reason="LONG_NO_DEAL")
+        self.private = self.make_customer(
+            "B003", NO + "私有客户禁止打标", dept_key="cn", owner_key="staff_cn",
+            segment=SEGMENT_DOMESTIC)
+
+    # ------------------------------------------------------------ 助手
+    def _listed(self, key, mark):
+        body = self._login(key).get("/crm/public").get_data(as_text=True)
+        return (NO + mark) in body
+
+    def _logs(self, action=None):
+        query = OpLog.query.filter(OpLog.action.in_((self.TAG_SUMMARY, self.TAG_ROW)))
+        if action is not None:
+            query = query.filter(OpLog.action == action)
+        return query.count()
+
+    def _tag(self, key, ids, segment):
+        return self._login(key).post(
+            "/crm/public/segment",
+            data={"customer_ids": [str(i) for i in ids], "segment": segment})
+
+    # ------------------------------------------------------------ 权限
+    def test_60_staff_and_manager_are_403_with_zero_writes(self):
+        """销售员工 / 部门经理调批量打标：服务端 403，且**零写库**。
+
+        前端隐藏按钮不算权限控制（AGENTS §2.3）：这里直接 POST 客户 ID，
+        必须 403，而且 ``segment`` 与 ``op_logs`` 都不许变。
+        """
+        for key in ("staff_cn", "mgr_cn", "staff_en", "mgr_en"):
+            before_segment = self.fresh(self.pool_none.id).segment
+            before_logs = self._logs()
+            resp = self._tag(key, [self.pool_none.id], SEGMENT_FOREIGN)
+            self.assertEqual(resp.status_code, 403, f"{key} 必须 403")
+            db.session.expire_all()
+            self.assertEqual(self.fresh(self.pool_none.id).segment, before_segment,
+                             f"{key}：403 不得改动 segment")
+            self.assertEqual(self._logs(), before_logs, f"{key}：403 不得写 op_logs")
+
+    # ------------------------------------------------------------ 总经理 / 超管
+    def test_61_gm_can_tag_and_visibility_follows(self):
+        """总经理把未分类客户标为国外：只改 segment，原部门可见性随打标变化。"""
+        before = self.fresh(self.pool_none.id)
+        before_state = (before.pool_status, before.owner_id, before.dept_id)
+        self.assertTrue(self._listed("staff_cn", "B001"), "打标前：未分类对国内部门可见")
+        self.assertTrue(self._listed("staff_en", "B001"), "打标前：未分类对国外部门可见")
+        before_summary = self._logs(self.TAG_SUMMARY)
+        before_row = self._logs(self.TAG_ROW)
+
+        resp = self._tag("gm", [self.pool_none.id], SEGMENT_FOREIGN)
+        self.assertEqual(resp.status_code, 302)
+
+        db.session.expire_all()
+        fresh = self.fresh(self.pool_none.id)
+        self.assertEqual(fresh.segment, SEGMENT_FOREIGN)
+        self.assertEqual((fresh.pool_status, fresh.owner_id, fresh.dept_id),
+                         before_state,
+                         "打标不得改动 pool_status / owner_id / dept_id（打标 ≠ 认领）")
+        self.assertFalse(self._listed("staff_cn", "B001"),
+                         "打标后：国内部门不再可见「国外」客户")
+        self.assertTrue(self._listed("staff_en", "B001"),
+                        "打标后：国外部门可见（原部门可见性随之变化）")
+
+        # 留痕：一次批量写 1 条汇总 + 逐客户 1 条
+        self.assertEqual(self._logs(self.TAG_SUMMARY), before_summary + 1, "汇总日志")
+        self.assertEqual(self._logs(self.TAG_ROW), before_row + 1, "逐条日志")
+        summary = (OpLog.query.filter_by(action=self.TAG_SUMMARY)
+                   .order_by(OpLog.id.desc()).first())
+        self.assertEqual(summary.operator, "板块总经理", "汇总必须记操作人")
+        self.assertIn("勾选 1 家", summary.detail or "")
+        self.assertIn("打标 1 家", summary.detail or "")
+        self.assertIn(SEGMENT_UNCLASSIFIED, summary.detail or "", "汇总必须记原值分布")
+        self.assertIn(SEGMENT_FOREIGN, summary.detail or "", "汇总必须记新值")
+        row_log = (OpLog.query.filter_by(action=self.TAG_ROW)
+                   .order_by(OpLog.id.desc()).first())
+        self.assertIsNotNone(row_log, "必须逐条留痕（否则无法按客户审计）")
+        self.assertIn(NO + "B001", row_log.object_id or "")
+        self.assertIn(f"{SEGMENT_UNCLASSIFIED} → {SEGMENT_FOREIGN}", row_log.detail or "")
+
+    def test_62_super_can_tag(self):
+        """超管同样可用（与总经理同权），且留痕操作人是本人。"""
+        resp = self._tag("super", [self.pool_none.id], SEGMENT_DOMESTIC)
+        self.assertEqual(resp.status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(self.fresh(self.pool_none.id).segment, SEGMENT_DOMESTIC)
+        self.assertTrue(self._listed("staff_cn", "B001"))
+        self.assertFalse(self._listed("staff_en", "B001"))
+        summary = (OpLog.query.filter_by(action=self.TAG_SUMMARY)
+                   .order_by(OpLog.id.desc()).first())
+        self.assertEqual(summary.operator, "板块超管")
+
+    # ------------------------------------------------------------ 边界
+    def test_63_private_customer_cannot_be_tagged(self):
+        """私有客户板块随归属部门派生（sync_customer_segment 单一口径），禁止手工打标。"""
+        before = self.fresh(self.private.id).segment
+        before_row = self._logs(self.TAG_ROW)
+        resp = self._tag("gm", [self.private.id], SEGMENT_FOREIGN)
+        self.assertEqual(resp.status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(self.fresh(self.private.id).segment, before,
+                         "私有客户不得被打标（否则与部门同步口径冲突）")
+        self.assertEqual(self._logs(self.TAG_ROW), before_row,
+                         "被跳过的私有客户不得留下逐条打标日志")
+        summary = (OpLog.query.filter_by(action=self.TAG_SUMMARY)
+                   .order_by(OpLog.id.desc()).first())
+        self.assertIn("跳过 1 家", summary.detail or "")
+
+    def test_64_bogus_segment_value_is_rejected_without_writes(self):
+        """字典外取值（东亚）拒绝：不写 segment、不写 op_logs。"""
+        before = self.fresh(self.pool_none.id).segment
+        before_summary = self._logs(self.TAG_SUMMARY)
+        before_row = self._logs(self.TAG_ROW)
+        resp = self._tag("gm", [self.pool_none.id], "东亚")
+        self.assertIn(resp.status_code, (302, 400))
+        db.session.expire_all()
+        self.assertEqual(self.fresh(self.pool_none.id).segment, before)
+        self.assertEqual(self._logs(self.TAG_SUMMARY), before_summary)
+        self.assertEqual(self._logs(self.TAG_ROW), before_row)
+
+    def test_65_batch_tag_marks_each_selected_customer(self):
+        """多选逐条生效：勾选的都改、未勾选的不动，逐条留痕 + 一条汇总。"""
+        second = self.make_customer("B004", NO + "第二家未分类客户",
+                                    pool_status=pool_rules.PUBLIC,
+                                    segment=SEGMENT_UNCLASSIFIED)
+        keep = self.make_customer("B005", NO + "未勾选未分类客户",
+                                  pool_status=pool_rules.PUBLIC,
+                                  segment=SEGMENT_UNCLASSIFIED)
+        before_summary = self._logs(self.TAG_SUMMARY)
+        before_row = self._logs(self.TAG_ROW)
+        resp = self._tag("gm", [self.pool_none.id, second.id], SEGMENT_FOREIGN)
+        self.assertEqual(resp.status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(self.fresh(self.pool_none.id).segment, SEGMENT_FOREIGN)
+        self.assertEqual(self.fresh(second.id).segment, SEGMENT_FOREIGN)
+        self.assertEqual(self.fresh(keep.id).segment, SEGMENT_UNCLASSIFIED,
+                         "未勾选的客户不得被改动")
+        self.assertEqual(self._logs(self.TAG_ROW), before_row + 2, "必须逐条留痕")
+        self.assertEqual(self._logs(self.TAG_SUMMARY), before_summary + 1,
+                         "一次批量只写一条汇总")
+
+    def test_66_batch_form_exposed_only_to_gm_and_super(self):
+        """入口渲染：GM/超管页面出现批量打标表单，员工/经理页面不出现（观感层）。"""
+        for key in ("gm", "super"):
+            page = self._login(key).get("/crm/public").get_data(as_text=True)
+            self.assertIn('id="pool-segment-form"', page, f"{key} 应有批量打标表单")
+            self.assertIn('name="customer_ids"', page, f"{key} 应有逐客户勾选框")
+        for key in ("staff_cn", "mgr_cn", "staff_en", "mgr_en"):
+            page = self._login(key).get("/crm/public").get_data(as_text=True)
+            self.assertNotIn('id="pool-segment-form"', page,
+                             f"{key} 不得出现批量打标表单")
+            self.assertNotIn('name="customer_ids"', page, f"{key} 不得出现勾选框")
 
 
 # ---------------------------------------------------------------- 4. 迁移

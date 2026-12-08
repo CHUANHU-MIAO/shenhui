@@ -19,6 +19,21 @@
   </div>
 </div>
 
+{% if can_segment %}
+{# 公共池批量打标（C1 追加裁定 2026-12-08）：仅总经理/超管可见（服务端另有 403 强制）。
+   勾选框在表格行内，用 HTML5 的 form 属性关联到本表单，避免与行内认领/锁定表单嵌套。 #}
+<form method="post" action="{{ url_for('crm.public_pool_segment') }}" id="pool-segment-form" class="fbar">
+  <div class="fb-i">
+    <select name="segment" aria-label="批量板块取值">
+      {% for v in segment_values %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn sm" type="submit"
+          onclick="return confirm('把勾选的公共池客户批量设为该板块？只改板块，不影响认领与池状态。')">批量打标</button>
+  <span class="muted small">勾选下表客户后提交；仅总经理/超管可用，仅对公共池客户生效。</span>
+</form>
+{% endif %}
+
 <form method="get" class="fbar" role="search" aria-label="公共池筛选">
   <div class="fb-i grow"><input name="q" value="{{ filters.get('q','') }}" placeholder="企业名称"></div>
   <div class="fb-i"><input name="region" value="{{ filters.get('region','') }}" placeholder="所在地区"></div>
@@ -38,6 +53,7 @@
   <div class="tbl-wrap tbl-scroll">
   <table class="has-act">
     <thead><tr>
+      {% if can_segment %}<th style="width:36px">选</th>{% endif %}
       <th style="width:120px">客户编号</th>
       <th style="min-width:260px">企业名称</th>
       <th style="width:130px">所在地区</th>
@@ -48,6 +64,10 @@
     <tbody>
     {% for c in customers %}
       <tr>
+        {% if can_segment %}
+        <td><input type="checkbox" form="pool-segment-form" name="customer_ids"
+                   value="{{ c.id }}" aria-label="选择 {{ c.name }}"></td>
+        {% endif %}
         <td>{{ c.customer_no }}</td>
         <td>
           <b>{{ c.name }}</b>
@@ -77,7 +97,7 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>公共池暂无客户</p></td></tr>
+      <tr><td colspan="{{ 7 if can_segment else 6 }}" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>公共池暂无客户</p></td></tr>
     {% endfor %}
     </tbody>
   </table>
