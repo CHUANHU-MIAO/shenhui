@@ -3,6 +3,8 @@
 {% block title %}{{ customer.name }}{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>详情</b>{% endblock %}
 {% block content %}
+{% set direct_release_allowed = crm_enabled() and can_direct_release_customer(customer) %}
+{% set apply_release_allowed = crm_enabled() and can_apply_customer_release(customer) %}
 
 <div class="profile">
   <div class="av">{{ customer.name[0] if customer.name else '客' }}</div>
@@ -26,6 +28,9 @@
     <span class="badge" title="V1.3 客户阶段：线索/意向/成交/流失/停业/无效">{{ customer.stage or '线索' }}</span>
     {% if linked_supplier %}
     <a class="badge" href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" title="同一单位在供应商维护中的档案">兼供应商 · {{ linked_supplier.supplier_no }}</a>
+    {% endif %}
+    {% if direct_release_allowed %}
+    <a class="btn sm ghost" href="{{ url_for('crm.release_requests') }}">释放审批</a>
     {% endif %}
     {% if can_edit_scope %}
     <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false">编辑档案</a>
@@ -101,6 +106,72 @@
   </div>
   {% endif %}
 </div>
+
+{# 客户释放：主负责人提交申请；部门经理本部门 / GM / 超管直接释放。
+   模板显隐复用 utils.release_scope 的唯一口径，POST 路由仍会服务端强制校验。 #}
+{% if direct_release_allowed or apply_release_allowed %}
+<div class="card">
+  <h2>客户释放
+    {% if direct_release_allowed %}<span class="badge navy">管理操作</span>
+    {% else %}<span class="badge warn">待审批</span>{% endif %}
+  </h2>
+  {% if direct_release_allowed %}
+  <p class="muted small">
+    你有该客户的直接释放权限。释放后将清空主负责人与协办关系，客户进入公共客户池；
+    释放原因会写入归属流水。
+  </p>
+  <form method="post" action="{{ url_for('crm.release', cid=customer.id) }}"
+        onsubmit="return confirm('确认将该客户直接释放到公共客户池？此操作会立即变更客户归属。')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid cols-2">
+      <div class="field">
+        <label for="direct-release-reason">释放原因 *</label>
+        <select id="direct-release-reason" name="reason" required>
+          <option value="">请选择 V1.3 表 5-4 原因</option>
+          {% for item in release_reason_items() %}
+          <option value="{{ item.code }}">{{ item.name }}（{{ item.zone }}）</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="direct-release-note">备注</label>
+        <textarea id="direct-release-note" name="note" rows="2" maxlength="500"
+                  placeholder="补充释放说明（选填）"></textarea>
+      </div>
+    </div>
+    <button class="btn danger sm mt8" type="submit">直接释放</button>
+  </form>
+  {% endif %}
+  {% if apply_release_allowed %}
+  {% if direct_release_allowed %}
+  <div class="mt16" style="border-top:1px solid var(--line-2);padding-top:14px"></div>
+  {% endif %}
+  <p class="muted small">
+    提交后进入部门经理审批，审批完成前客户归属与协办关系保持不变。
+  </p>
+  <form method="post" action="{{ url_for('crm.release_apply', cid=customer.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid cols-2">
+      <div class="field">
+        <label for="apply-release-reason">释放原因 *</label>
+        <select id="apply-release-reason" name="reason" required>
+          <option value="">请选择 V1.3 表 5-4 原因</option>
+          {% for item in release_reason_items() %}
+          <option value="{{ item.code }}">{{ item.name }}（{{ item.zone }}）</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="apply-release-note">备注</label>
+        <textarea id="apply-release-note" name="note" rows="2" maxlength="500"
+                  placeholder="补充申请说明（选填）"></textarea>
+      </div>
+    </div>
+    <button class="btn sm mt8" type="submit">申请释放</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
 
 {% if can_delete is defined and can_delete %}
 <div class="card" style="border-color:var(--danger)">

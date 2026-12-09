@@ -429,13 +429,13 @@ class ReleaseFlowTest(unittest.TestCase):
         ).one()
 
         manager_body = self.login("d4rel_manager_a").get(
-            "/crm/release-requests"
+            "/crm/release-requests?format=json"
         ).get_json()
         manager_ids = {row["id"] for row in manager_body}
         self.assertIn(request.id, manager_ids)
 
         other_body = self.login("d4rel_manager_b").get(
-            "/crm/release-requests"
+            "/crm/release-requests?format=json"
         ).get_json()
         self.assertNotIn(request.id, {row["id"] for row in other_body})
 

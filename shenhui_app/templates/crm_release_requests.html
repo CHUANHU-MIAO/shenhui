@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}释放审批{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>释放审批</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>释放审批</h1>
+    <div class="sub">
+      主负责人提交的私有客户释放申请在此审批；批准后客户立即释放至公共客户池，
+      驳回后客户归属保持不变。当前待审批 <b>{{ rows|length }}</b> 条。
+    </div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
+    <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
+    <a class="btn" href="{{ url_for('customers.list_customers') }}">私有客户</a>
+  </div>
+</div>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+    <table class="has-act">
+      <thead>
+        <tr>
+          <th style="width:120px">客户编号</th>
+          <th style="min-width:210px">客户</th>
+          <th style="width:120px">申请人</th>
+          <th style="width:150px">释放原因</th>
+          <th style="min-width:180px">备注</th>
+          <th style="width:140px">申请时间</th>
+          <th style="width:100px">状态</th>
+          <th class="right" style="min-width:330px">审批</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td class="mono">{{ row.customer.customer_no if row.customer else '—' }}</td>
+          <td>
+            {% if row.customer %}
+            <b><a href="{{ url_for('customers.customer_detail', cid=row.customer.id) }}">{{ row.customer.name }}</a></b>
+            <div class="muted small">
+              {{ row.customer.region or '—' }}
+              {% if row.customer.dept %}· {{ row.customer.dept.name }}{% endif %}
+            </div>
+            {% else %}<span class="muted">客户已不存在</span>{% endif %}
+          </td>
+          <td>{{ row.applicant.real_name if row.applicant else ('申请人 #' ~ row.applicant_id) }}</td>
+          <td>
+            <b>{{ release_reason_name(row.reason_code) or row.reason_code }}</b>
+            <div class="muted small mono">{{ row.reason_code }}</div>
+          </td>
+          <td>{{ row.note or '—' }}</td>
+          <td class="muted small nowrap">{{ row.created_at.strftime('%Y-%m-%d %H:%M') if row.created_at else '—' }}</td>
+          <td>
+            <span class="badge warn">待审批</span>
+            {% if row.id in can_approve_ids %}
+            <div><span class="badge ok">我可审批</span></div>
+            {% else %}
+            <div><span class="badge">不可审批</span></div>
+            {% endif %}
+          </td>
+          <td class="right">
+            {% if row.id in can_approve_ids %}
+            <form method="post" action="{{ url_for('crm.release_decide', rid=row.id) }}"
+                  style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input name="opinion" maxlength="500" placeholder="审批意见（选填）"
+                     aria-label="审批意见" style="width:150px">
+              <button class="btn sm" type="submit" name="decision" value="approve"
+                      onclick="return confirm('确认批准该释放申请？客户将立即进入公共客户池。')">
+                批准
+              </button>
+              <button class="btn ghost sm" type="submit" name="decision" value="reject"
+                      onclick="return confirm('确认驳回该释放申请？客户归属将保持不变。')">
+                驳回
+              </button>
+            </form>
+            {% else %}
+            <span class="muted small">当前账号无权处理</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h6M8 17h4"/>
+            </svg>
+            <p>暂无待审批的释放申请</p>
+            <span>主负责人提交释放申请后会显示在这里。</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>审批说明</h2>
+  <ul class="muted small" style="line-height:1.9">
+    <li>部门经理只能处理本部门客户的待审批申请；总经理与超管可处理全部部门。</li>
+    <li>批准与驳回均调用现有释放审批服务，审批意见、申请人、原因和决定时间会留痕。</li>
+    <li>批准前会再次校验客户仍在审批人的权限范围内；越权请求由服务端返回 403。</li>
+  </ul>
+</div>
+{% endblock %}

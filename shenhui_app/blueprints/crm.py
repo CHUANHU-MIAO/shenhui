@@ -35,7 +35,11 @@ from utils.customer_scope import (can_approve_claim, can_lock_customer,
                                   in_sales_scope, public_masked, public_query,
                                   public_segment_scope_label, role_of)
 from utils.data_scope import ScopeViolationError
-from utils.release_scope import can_direct_release
+from utils.release_scope import (
+    can_apply_release,
+    can_approve_release,
+    can_direct_release,
+)
 
 bp = Blueprint("crm", __name__)
 
@@ -100,6 +104,28 @@ def _tpl_can_use_agent():
     from services import crm_agent_service as agent
 
     return agent.agent_authorized(build_permission_context(current_user))
+
+
+@bp.app_template_global("can_apply_customer_release")
+def _tpl_can_apply_customer_release(customer):
+    """模板显隐：仅当前主负责人可看到释放申请入口。"""
+    return can_apply_release(customer, build_permission_context(current_user))
+
+
+@bp.app_template_global("can_direct_release_customer")
+def _tpl_can_direct_release_customer(customer):
+    """模板显隐：本部门经理 / GM / 超管可看到直接释放与审批入口。"""
+    return can_direct_release(customer, build_permission_context(current_user))
+
+
+@bp.app_template_global("release_reason_items")
+def _tpl_release_reason_items():
+    return pool_rules.reason_display_items()
+
+
+@bp.app_template_global("release_reason_name")
+def _tpl_release_reason_name(code):
+    return pool_rules.release_reason_label(code)
 
 
 # -------------------------------------------------------------- 公共客户池
@@ -518,7 +544,7 @@ def release_apply(cid):
 @login_required
 @module_permission("customer", "view")
 def release_requests():
-    """待审批释放申请 JSON 列表；页面 UI 待补。"""
+    """待审批释放申请：默认 HTML，``?format=json`` 保留 JSON 兼容接口。"""
     _guard()
     ctx = build_permission_context(current_user)
     if ctx.role not in (MANAGER, GM, SUPER):
@@ -532,23 +558,34 @@ def release_requests():
         query = query.filter(Customer.dept_id == ctx.dept_id)
     rows = query.order_by(CustomerReleaseRequest.created_at,
                           CustomerReleaseRequest.id).all()
-    return jsonify([
-        {
-            "id": row.id,
-            "customer_id": row.customer_id,
-            "customer_no": row.customer.customer_no,
-            "customer_name": row.customer.name,
-            "applicant_id": row.applicant_id,
-            "applicant_name": (
-                row.applicant.real_name if row.applicant else None
-            ),
-            "reason_code": row.reason_code,
-            "note": row.note,
-            "status": row.status,
-            "created_at": row.created_at.isoformat() if row.created_at else None,
-        }
-        for row in rows
-    ])
+    if (request.args.get("format") or "").strip().lower() == "json":
+        return jsonify([
+            {
+                "id": row.id,
+                "customer_id": row.customer_id,
+                "customer_no": row.customer.customer_no,
+                "customer_name": row.customer.name,
+                "applicant_id": row.applicant_id,
+                "applicant_name": (
+                    row.applicant.real_name if row.applicant else None
+                ),
+                "reason_code": row.reason_code,
+                "note": row.note,
+                "status": row.status,
+                "created_at": (
+                    row.created_at.isoformat() if row.created_at else None
+                ),
+            }
+            for row in rows
+        ])
+    return render_template(
+        "crm_release_requests.html",
+        rows=rows,
+        can_approve_ids={
+            row.id for row in rows
+            if can_approve_release(row.customer, ctx)
+        },
+    )
 
 
 @bp.route("/crm/release-requests/<int:rid>/decide", methods=["POST"])
