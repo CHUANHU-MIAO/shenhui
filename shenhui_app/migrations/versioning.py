@@ -53,7 +53,8 @@ DEPT_CUSTOMER_SEGMENT_REVISION = "0010_dept_customer_segment"
 DEPT_LEADER_REVISION = "0011_dept_leader"
 PERMISSION_CODE_UNIQUE_REVISION = "0012_permission_code_unique"
 CUSTOMER_CREATED_BY_REVISION = "0013_customer_created_by"
-HEAD_REVISION = CUSTOMER_CREATED_BY_REVISION
+CUSTOMER_RELEASE_REQUEST_REVISION = "0014_customer_release_requests"
+HEAD_REVISION = CUSTOMER_RELEASE_REQUEST_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -86,7 +87,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     DEPT_CUSTOMER_SEGMENT_REVISION,   # 0010_dept_customer_segment
     DEPT_LEADER_REVISION,             # 0011_dept_leader
     PERMISSION_CODE_UNIQUE_REVISION,  # 0012_permission_code_unique
-    CUSTOMER_CREATED_BY_REVISION,     # 0013_customer_created_by（当前 head）
+    CUSTOMER_CREATED_BY_REVISION,     # 0013_customer_created_by
+    CUSTOMER_RELEASE_REQUEST_REVISION,  # 0014_customer_release_requests（当前 head）
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -284,7 +286,7 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "stamp_head",
                     "customers 已含 V1.3 结构：stamp 到 "
                     f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
-                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013 的 IF NOT EXISTS "
+                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013/0014 的 IF NOT EXISTS "
                     "不会重复建列/表/约束）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
@@ -368,6 +370,13 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0012，执行 0013 的 customers.created_by_id（记录手工建档/"
                     "Excel 导入的操作人，供锁定通知“上传人”使用；幂等 DDL，无数据回填）",
+                )
+            if probe.revision == CUSTOMER_CREATED_BY_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0013，执行 0014 的客户释放申请表"
+                    "（customer_release_requests + 单客户 pending 部分唯一索引，"
+                    "支撑“主负责人申请 → 部门经理审批”的释放流程）",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

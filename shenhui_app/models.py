@@ -1413,6 +1413,50 @@ class CustomerClaim(db.Model):
     approver = db.relationship("User", foreign_keys=[approver_id])
 
 
+class CustomerReleaseRequest(db.Model):
+    """客户释放申请表：主负责人申请，部门经理/GM/SUPER 审批。"""
+
+    __tablename__ = "customer_release_requests"
+    __table_args__ = (
+        db.Index(
+            "ux_release_request_pending",
+            "customer_id",
+            unique=True,
+            postgresql_where=db.text("status = 'pending'"),
+        ),
+        db.Index(
+            "ix_release_requests_customer_status", "customer_id", "status"
+        ),
+        db.Index(
+            "ix_release_requests_applicant_status", "applicant_id", "status"
+        ),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False
+    )
+    applicant_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    reason_code = db.Column(db.String(32), nullable=False)
+    note = db.Column(db.Text)
+    status = db.Column(
+        db.String(16), nullable=False, default="pending",
+        server_default=db.text("'pending'"),
+    )
+    approver_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    opinion = db.Column(db.Text)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        server_default=db.func.now(),
+    )
+    decided_at = db.Column(db.DateTime)
+
+    customer = db.relationship("Customer")
+    applicant = db.relationship("User", foreign_keys=[applicant_id])
+    approver = db.relationship("User", foreign_keys=[approver_id])
+
+
 # ---------------------------------------------------------------- 钉钉 / 外部集成
 
 class ExternalIdMap(db.Model):
@@ -1618,4 +1662,3 @@ class AiAction(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     conversation = db.relationship("AiConversation")
-

@@ -20,9 +20,10 @@ from domain import customer_pool as pool_rules
 from domain.context import GM, MANAGER, SUPER
 from extensions import db
 from models import (SEGMENT_VALUES, Customer, CustomerClaim, CustomerCoOwner,
-                    User, normalize_segment)
+                    CustomerReleaseRequest, User, normalize_segment)
 from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
+from services import customer_release_service as release_service
 from services import customer_transfer_service as flow
 from services import crm_stats_service as crm_stats
 from services import customer_map_service as map_svc
@@ -30,11 +31,11 @@ from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.customer_scope import (can_approve_claim, can_lock_customer,
-                                  can_release_or_lock, can_transfer, crm_mode,
-                                  in_scope,
+                                  can_transfer, crm_mode, in_scope,
                                   in_sales_scope, public_masked, public_query,
                                   public_segment_scope_label, role_of)
 from utils.data_scope import ScopeViolationError
+from utils.release_scope import can_direct_release
 
 bp = Blueprint("crm", __name__)
 
@@ -461,23 +462,126 @@ def transfer(cid):
 @login_required
 @module_permission("customer", "edit")
 def release(cid):
-    """总经理把私有客户释放回公共池：原因必填且必须是表 5-4 编码（R2-8）。"""
+    """经理本部门/GM/SUPER 直接释放：原因必须是表 5-4 编码。"""
     _guard()
-    if not can_release_or_lock(current_user):
-        abort(403)
     customer = _customer(cid)
+    if not can_direct_release(customer, build_permission_context(current_user)):
+        abort(403)
     reason = (request.form.get("reason") or "").strip()
     if not pool_rules.is_release_reason(reason):
         flash("释放必须选择原因（表 5-4 字典编码），未做任何变更", "error")
         return redirect(url_for("customers.list_customers"))
     try:
-        flow.release(customer, actor=current_user, reason=reason,
-                     note=(request.form.get("note") or "").strip())
-    except flow.TransferError as exc:
+        release_service.direct_release(
+            customer,
+            actor=current_user,
+            reason_code=reason,
+            note=(request.form.get("note") or "").strip(),
+        )
+    except release_service.ReleaseError as exc:
+        if exc.permission:
+            abort(403)
         flash(str(exc), "error")
     else:
         flash("已释放到公共客户池", "success")
     return redirect(url_for("customers.list_customers"))
+
+
+@bp.route("/crm/customers/<int:cid>/release/apply", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def release_apply(cid):
+    """主负责人提交释放申请，客户归属保持不变。"""
+    _guard()
+    customer = _customer(cid)
+    reason = (request.form.get("reason") or "").strip()
+    if not pool_rules.is_release_reason(reason):
+        flash("释放必须选择原因（表 5-4 字典编码），未做任何变更", "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    try:
+        release_service.apply(
+            customer,
+            current_user,
+            reason,
+            note=(request.form.get("note") or "").strip(),
+        )
+    except release_service.ReleaseError as exc:
+        if exc.permission:
+            abort(403)
+        flash(str(exc), "error")
+    else:
+        flash("释放申请已提交，等待部门经理审批", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/crm/release-requests")
+@login_required
+@module_permission("customer", "view")
+def release_requests():
+    """待审批释放申请 JSON 列表；页面 UI 待补。"""
+    _guard()
+    ctx = build_permission_context(current_user)
+    if ctx.role not in (MANAGER, GM, SUPER):
+        abort(403)
+    query = (
+        CustomerReleaseRequest.query
+        .join(Customer, CustomerReleaseRequest.customer_id == Customer.id)
+        .filter(CustomerReleaseRequest.status == "pending")
+    )
+    if ctx.role == MANAGER:
+        query = query.filter(Customer.dept_id == ctx.dept_id)
+    rows = query.order_by(CustomerReleaseRequest.created_at,
+                          CustomerReleaseRequest.id).all()
+    return jsonify([
+        {
+            "id": row.id,
+            "customer_id": row.customer_id,
+            "customer_no": row.customer.customer_no,
+            "customer_name": row.customer.name,
+            "applicant_id": row.applicant_id,
+            "applicant_name": (
+                row.applicant.real_name if row.applicant else None
+            ),
+            "reason_code": row.reason_code,
+            "note": row.note,
+            "status": row.status,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ])
+
+
+@bp.route("/crm/release-requests/<int:rid>/decide", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def release_decide(rid):
+    """通过或驳回释放申请。"""
+    _guard()
+    decision = (
+        request.form.get("decision")
+        or request.form.get("action")
+        or ""
+    ).strip().lower()
+    if decision not in ("approve", "reject"):
+        abort(400)
+    row = db.session.get(CustomerReleaseRequest, rid)
+    if row is None:
+        abort(404)
+    try:
+        release_service.decide(
+            row,
+            approved=decision == "approve",
+            actor=current_user,
+            opinion=(request.form.get("opinion") or "").strip(),
+        )
+    except release_service.ReleaseError as exc:
+        if exc.permission:
+            abort(403)
+        flash(str(exc), "error")
+    else:
+        flash("释放申请已通过" if decision == "approve" else "释放申请已驳回",
+              "success")
+    return redirect(url_for("customers.customer_detail", cid=row.customer_id))
 
 
 # -------------------------------------------------------------- 回收候选复核
