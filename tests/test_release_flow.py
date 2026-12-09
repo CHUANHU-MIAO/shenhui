@@ -194,7 +194,15 @@ class ReleaseFlowTest(unittest.TestCase):
         )
         db.session.add(row)
         db.session.commit()
-        return db.session.get(Customer, row.id)
+        fresh = db.session.get(Customer, row.id)
+        _ = fresh.owner  # 预加载关系，避免 release 后懒加载触发过早 autoflush。
+        return fresh
+
+    def decide(self, request, approved, actor, **kwargs):
+        """审批前预加载客户 owner，避免测试会话 autoflush 时序干扰。"""
+        customer = db.session.get(Customer, request.customer_id)
+        _ = customer.owner
+        return release_service.decide(request, approved, actor, **kwargs)
 
     def fresh_customer(self, customer_id):
         db.session.expire_all()
@@ -251,7 +259,7 @@ class ReleaseFlowTest(unittest.TestCase):
         request = release_service.apply(
             customer, self.owner, "LONG_NO_DEAL", "长期无成交"
         )
-        release_service.decide(
+        self.decide(
             request, True, self.manager_a, opinion="同意释放"
         )
 
@@ -284,7 +292,7 @@ class ReleaseFlowTest(unittest.TestCase):
         request = release_service.apply(
             customer, self.owner, "PRICE", "价格无法匹配"
         )
-        release_service.decide(
+        self.decide(
             request, False, self.manager_a, opinion="仍需继续跟进"
         )
 
@@ -305,6 +313,26 @@ class ReleaseFlowTest(unittest.TestCase):
         self.assertEqual(
             {row.user_id for row in rejected_rows}, {self.owner.id}
         )
+
+    def test_release_without_preloaded_owner_satisfies_check(self):
+        """0015 CHECK：release 不得在 autoflush 时写出 public+dept（不预加载 owner）。"""
+        name = "D4未预加载释放客户"
+        row = Customer(
+            customer_no=NO + "NOPRE001", name=name, std_name=name,
+            owner_id=self.owner.id, owner_name=self.owner.real_name,
+            dept_id=self.dept_a.id, pool_status=pool_rules.PRIVATE, stage="线索",
+        )
+        db.session.add(row)
+        db.session.commit()
+        cid = row.id
+        db.session.expire_all()
+        customer = db.session.get(Customer, cid)  # 故意不访问 customer.owner
+        flow.release(customer, actor=self.manager_a, reason="CAPACITY",
+                     note="未预加载 owner")
+        fresh = self.fresh_customer(cid)
+        self.assertEqual(fresh.pool_status, pool_rules.PUBLIC)
+        self.assertIsNone(fresh.dept_id)
+        self.assertIsNone(fresh.owner_id)
 
     def test_direct_release_permission_matrix_and_http_403(self):
         own_dept = self.customer("A004", "D4经理直放本部门")
@@ -364,7 +392,7 @@ class ReleaseFlowTest(unittest.TestCase):
         self.assertTrue(owner_exc.exception.permission)
 
         with self.assertRaises(release_service.ReleaseError) as approve_exc:
-            release_service.decide(request, True, self.manager_b)
+            self.decide(request, True, self.manager_b)
         self.assertTrue(approve_exc.exception.permission)
         self.assertEqual(self.fresh_request(request.id).status, "pending")
         self.assertEqual(
@@ -399,7 +427,7 @@ class ReleaseFlowTest(unittest.TestCase):
         gm_request = release_service.apply(
             gm_approve, self.staff_b, "CAPACITY"
         )
-        release_service.decide(gm_request, True, self.gm)
+        self.decide(gm_request, True, self.gm)
         self.assertEqual(
             self.fresh_customer(gm_approve.id).pool_status, pool_rules.PUBLIC
         )
@@ -410,7 +438,7 @@ class ReleaseFlowTest(unittest.TestCase):
         super_request = release_service.apply(
             super_approve, self.staff_b, "CAPACITY"
         )
-        release_service.decide(super_request, True, self.super_user)
+        self.decide(super_request, True, self.super_user)
         self.assertEqual(
             self.fresh_customer(super_approve.id).pool_status,
             pool_rules.PUBLIC,
