@@ -36,7 +36,9 @@ from blueprints.grants import bp as grants_bp  # noqa: E402
 from domain.context import (GM, MANAGER, STAFF, SUPER,  # noqa: E402
                             PermissionCode)
 from extensions import db  # noqa: E402
-from models import Dept, OpLog, Permission, PermissionGrant, Role, User  # noqa: E402
+from models import (  # noqa: E402
+    Customer, Dept, OpLog, Permission, PermissionGrant, Role, User,
+)
 from services import crm_agent_service  # noqa: E402
 from services import permission_grant_service as svc  # noqa: E402
 from utils.context_factory import build_permission_context  # noqa: E402
@@ -164,6 +166,14 @@ class PermissionGrantBase(unittest.TestCase):
 class GrantEffectTest(PermissionGrantBase):
     """授予/撤销/过期：真实 context_factory + 真实路由的端到端效果。"""
 
+    def setUp(self):
+        # D98 起导出随可见性：清掉本类造的客户，避免上一个用例的可见客户串场。
+        with self.app.app_context():
+            Customer.query.filter(
+                Customer.customer_no.like("D4PG-%")
+            ).delete(synchronize_session=False)
+            db.session.commit()
+
     def test_01_grant_takes_effect_in_real_context_factory(self):
         with self.app.app_context():
             user = self._user("staff")
@@ -176,28 +186,42 @@ class GrantEffectTest(PermissionGrantBase):
             self.assertEqual(svc.effective_grants(self.ids["staff"]), set(ctx.grants))
             self.assertEqual(ctx.grants, {CODE})
 
-    def test_02_grant_opens_export_route_immediately(self):
-        """T5 验收门：授予 customer.export → 该员工导出立刻放行（403 → 200）。"""
-        self.assertEqual(self._export_status("staff"), 403, "未授权员工导出应 403")
+    def test_02_export_follows_visibility_not_grant(self):
+        """D98：私有客户“能看就能导”，授权点不再是导出的前提。"""
+        self.assertEqual(self._export_status("staff"), 403, "没有可见客户时导出 403")
         with self.app.app_context():
-            svc.grant(self.ids["staff"], CODE, expires_at=datetime.now() + timedelta(days=30),
-                      note="临时开导出", actor=self._user("super"))
+            Customer.query.filter_by(customer_no="D4PG-EXPORT-001").delete()
+            db.session.add(Customer(
+                customer_no="D4PG-EXPORT-001", name="D4 授权导出客户",
+                std_name="D4 授权导出客户", owner_id=self.ids["staff"],
+                status="合作中", stage="线索", pool_status="private",
+            ))
+            db.session.commit()
+            self.assertEqual(svc.effective_grants(self.ids["staff"]), set(),
+                             "本用例不依赖任何授权点")
         resp = self._client(self.ids["staff"]).get("/customers/export")
-        self.assertEqual(resp.status_code, 200, "授予后导出应立刻放行")
+        self.assertEqual(resp.status_code, 200, "有可见客户即可导出")
         self.assertGreater(len(resp.data), 0, "应返回真实的 xlsx 字节")
-        # 授权点不会外溢到另一个员工
-        self.assertEqual(self._export_status("staff2"), 403)
+        self.assertEqual(self._export_status("staff2"), 403, "不可见的人仍不可导")
 
-    def test_03_revoke_takes_effect_immediately(self):
+    def test_03_export_lost_when_visibility_lost(self):
+        """D98：失去可见性（客户转给别人）后导出立即 403。"""
         with self.app.app_context():
-            svc.grant(self.ids["staff"], CODE, actor=self._user("super"))
+            Customer.query.filter_by(customer_no="D4PG-EXPORT-002").delete()
+            customer = Customer(
+                customer_no="D4PG-EXPORT-002", name="D4 可见性导出客户",
+                std_name="D4 可见性导出客户", owner_id=self.ids["staff"],
+                status="合作中", stage="线索", pool_status="private",
+            )
+            db.session.add(customer)
+            db.session.commit()
+            customer_id = customer.id
         self.assertEqual(self._export_status("staff"), 200)
         with self.app.app_context():
-            svc.revoke(self.ids["staff"], CODE, actor=self._user("super"))
-            ctx = build_permission_context(self._user("staff"))
-            self.assertFalse(ctx.has_grant(CODE), "撤销后上下文不得再有该授权点")
-            self.assertEqual(svc.effective_grants(self.ids["staff"]), set())
-        self.assertEqual(self._export_status("staff"), 403, "撤销后导出立刻 403")
+            row = db.session.get(Customer, customer_id)
+            row.owner_id = self.ids["staff2"]
+            db.session.commit()
+        self.assertEqual(self._export_status("staff"), 403, "失去可见性后导出 403")
 
     def test_04_expired_grant_does_not_take_effect_both_sides(self):
         """过期过滤：effective_grants 与 context_factory 同口径（含边界值）。"""

@@ -390,7 +390,7 @@ class TestMigrationContract(unittest.TestCase):
 
         config = versioning._alembic_config()
         try:
-            command.downgrade(config, "-1")
+            command.downgrade(config, "0012_permission_code_unique")
             columns = {
                 row["name"]
                 for row in inspect(db.engine).get_columns("customers")

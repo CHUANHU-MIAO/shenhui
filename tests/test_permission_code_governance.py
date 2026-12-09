@@ -46,7 +46,9 @@ from domain.context import (  # noqa: E402
 )
 from extensions import db  # noqa: E402
 from migrations import versioning  # noqa: E402
-from models import Dept, OpLog, Permission, PermissionGrant, Role, User  # noqa: E402
+from models import (  # noqa: E402
+    Customer, Dept, OpLog, Permission, PermissionGrant, Role, User,
+)
 from services import permission_grant_service as svc  # noqa: E402
 from utils.context_factory import build_permission_context  # noqa: E402
 
@@ -361,13 +363,28 @@ class TestStrictModeDatabase(GovernanceBase):
                              "库里有一行拼错的编码，不得让任何人拿到权限")
             self.assertEqual(ctx.grants, frozenset(),
                              "死编码不得进入上下文（严格模式在域层过滤）")
-        # 端到端：入口仍是 403（不是 200，也不是 500）
+        # 端到端：入口仍是 403（没有可见客户，死编码不会打开它）
         self.assertEqual(self._client().get("/customers/export").status_code, 403)
-        # 对照组：登记过的编码一旦下发，同一路由立刻放行（证明夹具本身可用）
+
+        # 对照组（D98）：导出随“可见性”而非授权点——给该员工一条本人主负责客户，
+        # 无需任何授权点即可导出；同时证明夹具本身可用。
         with self.app.app_context():
             self._clean()
-        self._insert_grant(PermissionCode.CUSTOMER_EXPORT)
+            Customer.query.filter_by(customer_no="D4GOV-EXPORT-001").delete()
+            db.session.add(Customer(
+                customer_no="D4GOV-EXPORT-001",
+                name="D4 治理导出客户",
+                std_name="D4 治理导出客户",
+                owner_id=self.user_id,
+                status="合作中",
+                stage="线索",
+                pool_status="private",
+            ))
+            db.session.commit()
         self.assertEqual(self._client().get("/customers/export").status_code, 200)
+        with self.app.app_context():
+            ctx = build_permission_context(db.session.get(User, self.user_id))
+            self.assertEqual(ctx.grants, frozenset(), "导出成功不是因为死编码生效")
 
     def test_02_service_rejects_unregistered_and_malformed_codes(self):
         with self.app.app_context():
