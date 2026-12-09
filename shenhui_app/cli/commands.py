@@ -47,6 +47,58 @@ def register_commands(app):
         result = run()
         click.echo(str(result))
 
+    @app.cli.command("migrate-legacy-data")
+    @click.option("--apply", "apply_flag", is_flag=True,
+                  help="确认执行历史数据搬运并写库；默认只做 dry-run，零写库。")
+    @click.option("--drop-legacy-grants", "drop_legacy_grants", is_flag=True,
+                  help="允许删除历史 grants 表；默认只报告是否存在，不删除。")
+    def migrate_legacy_data_command(apply_flag, drop_legacy_grants):
+        """割接前人工执行的历史数据搬运（默认 dry-run，零写库）。
+
+        搬运三件事：owner_name 等姓名快照回填、存量合同按对方单位挂接主数据、
+        历史权限 edit⊆view 口径修正。dry-run 只 SELECT 计数并打印计划，不写
+        数据、不写操作日志；``--apply`` 才落库并写一条 op_logs。
+        历史 ``grants`` 表默认只报告存在，``--drop-legacy-grants`` 才删除。
+        """
+        from cli.db_init import migrate_columns
+
+        with app.app_context():
+            report = migrate_columns(
+                dry_run=not apply_flag, drop_legacy_grants=drop_legacy_grants)
+
+            if apply_flag:
+                click.echo("历史数据搬运：apply（已执行）")
+                click.echo(f"已回填姓名快照 {report['names_filled']} 行")
+                click.echo(f"已挂接合同 {report['contracts_linked']} 行")
+                click.echo(f"已修正 edit⊆view {report['permissions_fixed']} 行")
+                if report["legacy_grants_dropped"]:
+                    click.echo("legacy grants 表：已删除")
+                elif report["legacy_grants_present"]:
+                    click.echo("legacy grants 表：存在（未删除；如需删除加 --drop-legacy-grants）")
+                else:
+                    click.echo("legacy grants 表：不存在")
+                click.echo("已写入 1 条操作日志（动作：历史数据搬运）")
+                return
+
+            click.echo("历史数据搬运：dry-run（只统计，不写库）")
+            click.echo(f"将回填姓名快照 {report['names_filled']} 行")
+            click.echo(f"将挂接合同 {report['contracts_linked']} 行")
+            click.echo(f"将修正 edit⊆view {report['permissions_fixed']} 行")
+            if report["legacy_grants_present"]:
+                if drop_legacy_grants:
+                    click.echo(
+                        "legacy grants 表：存在"
+                        "（dry-run 不删除；加 --apply 才会删除）")
+                else:
+                    click.echo(
+                        "legacy grants 表：存在"
+                        "（默认不删除；确认无业务数据后加 --drop-legacy-grants）")
+            else:
+                click.echo("legacy grants 表：不存在")
+            if drop_legacy_grants:
+                click.echo("（--drop-legacy-grants 只在 --apply 时生效）")
+            click.echo("（dry-run：未写入任何数据；确认无误后加 --apply 执行）")
+
     @app.cli.command("customer-recalc-stdname")
     @click.option("--apply", "apply_flag", is_flag=True,
                   help="确认执行重算并写库；默认只做 dry-run，不写任何数据。")

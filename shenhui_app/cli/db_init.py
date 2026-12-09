@@ -48,54 +48,120 @@ def ensure_schema():
     return prepare_database()
 
 
-def migrate_columns():
+#: 历史数据搬运的操作日志动作名（割接前人工执行，一次 apply 留一条汇总）。
+LEGACY_MIGRATE_ACTION = "历史数据搬运"
+
+#: 姓名快照回填口径：表 / 外键列 / 冗余姓名列。
+_NAME_SNAPSHOT_PAIRS = (
+    ("attachments", "uploader_id", "uploader_name"),
+    ("customers", "owner_id", "owner_name"),
+    ("customer_followups", "owner_id", "owner_name"),
+    ("contracts", "owner_id", "owner_name"),
+    ("contract_status_logs", "operator_id", "operator_name"),
+    ("expiry_items", "owner_id", "owner_name"),
+)
+
+
+def migrate_columns(dry_run=True, drop_legacy_grants=False):
     """历史数据回填（兼容旧调用点，不再承担建表/补列）。
 
     DDL 已全部交给 Alembic；这里只做旧字段的数据搬运与权限口径清洗，
-    仅用于人工维护旧库，``init-db`` 不再调用。
+    仅用于人工维护旧库，``init-db`` 不再调用，割接前通过
+    ``flask migrate-legacy-data`` 人工执行。
+
+    ``dry_run=True``（默认）
+        只做 SELECT 计数并返回报告：不 UPDATE、不 DROP、不 commit、不写
+        ``op_logs``。这是面向割接的安全默认值，旧调用点若要真正落库必须
+        显式传 ``dry_run=False``。
+    ``drop_legacy_grants=False``（默认）
+        历史 ``grants`` 表只报告是否存在，不删除；确认无业务数据后显式传
+        ``True`` 才 ``DROP TABLE``。
+
+    返回统计字典（dry-run 与 apply 同结构），供 CLI 打印与测试断言。
     """
     from sqlalchemy import text
 
-    # 跨部门授权功能已移除：删除历史 grants 表（确认无业务数据）
-    if "grants" in _table_names():
+    # 跨部门授权功能已移除：历史 grants 表默认只报告，显式允许才删除
+    legacy_grants_present = "grants" in _table_names()
+    legacy_grants_dropped = False
+    if not dry_run and drop_legacy_grants and legacy_grants_present:
         db.session.execute(text("DROP TABLE grants"))
         db.session.commit()
+        legacy_grants_dropped = True
 
-    # 回填姓名快照：老记录只有 id 时，按当前用户姓名补齐
+    names_filled = _backfill_name_snapshots(dry_run=dry_run)
+    contracts_linked = _backfill_contract_parties(dry_run=dry_run)
+    permissions_fixed = _enforce_edit_requires_view(dry_run=dry_run)
+
+    report = {
+        "dry_run": dry_run,
+        "names_filled": names_filled,
+        "contracts_linked": contracts_linked,
+        "permissions_fixed": permissions_fixed,
+        "legacy_grants_present": legacy_grants_present,
+        "legacy_grants_dropped": legacy_grants_dropped,
+    }
+    if not dry_run:
+        # apply 留一条汇总日志：谁在何时搬了什么、各项计数多少（AGENTS §2.6）。
+        from utils.audit import write_log
+
+        write_log(LEGACY_MIGRATE_ACTION, detail=_legacy_migrate_detail(report))
+        db.session.commit()
+    return report
+
+
+def _legacy_migrate_detail(report):
+    """op_logs.detail：一次 apply 的计数汇总（与 CLI 输出同口径）。"""
+    if report["legacy_grants_dropped"]:
+        grants = "已删除"
+    elif report["legacy_grants_present"]:
+        grants = "存在（未删除）"
+    else:
+        grants = "不存在"
+    return (
+        f"姓名快照回填 {report['names_filled']} 行；"
+        f"合同挂接 {report['contracts_linked']} 行；"
+        f"edit⊆view 修正 {report['permissions_fixed']} 行；"
+        f"legacy grants 表：{grants}"
+    )
+
+
+def _backfill_name_snapshots(dry_run=False):
+    """姓名快照回填：老记录只有 id 时，按当前用户姓名补齐。
+
+    dry-run 只 SELECT 计数；apply 沿用原逻辑逐行 UPDATE 后一次性提交。
+    返回「将回填 / 已回填」的行数。
+    """
+    from sqlalchemy import text
+
     users = {u.id: u.real_name for u in User.query.all()}
-    pairs = [
-        ("attachments", "uploader_id", "uploader_name"),
-        ("customers", "owner_id", "owner_name"),
-        ("customer_followups", "owner_id", "owner_name"),
-        ("contracts", "owner_id", "owner_name"),
-        ("contract_status_logs", "operator_id", "operator_name"),
-        ("expiry_items", "owner_id", "owner_name"),
-    ]
-    filled = False
-    for table, id_col, name_col in pairs:
+    count = 0
+    for table, id_col, name_col in _NAME_SNAPSHOT_PAIRS:
         if not _columns(table):
             continue
         rows = db.session.execute(
             text(f"SELECT id, {id_col} FROM {table} WHERE {name_col} IS NULL AND {id_col} IS NOT NULL")
         ).fetchall()
         for row_id, uid in rows:
-            if uid in users:
-                db.session.execute(
-                    text(f"UPDATE {table} SET {name_col} = :nm WHERE id = :rid"),
-                    {"nm": users[uid], "rid": row_id},
-                )
-                filled = True
-    if filled:
+            if uid not in users:
+                continue
+            count += 1
+            if dry_run:
+                continue
+            db.session.execute(
+                text(f"UPDATE {table} SET {name_col} = :nm WHERE id = :rid"),
+                {"nm": users[uid], "rid": row_id},
+            )
+    if count and not dry_run:
         db.session.commit()
-
-    _backfill_contract_parties()
-    _enforce_edit_requires_view()
+    return count
 
 
-def _enforce_edit_requires_view():
+def _enforce_edit_requires_view(dry_run=False):
     """编辑必须建立在可查看之上：老库里 view 关闭却有 edit 的行，一律置为 False。
 
     矩阵界面已做联动、保存时也强制，这里负责把历史数据拉回一致口径。
+    返回「将修正 / 已修正」的行数；dry-run 只读不写。
     """
     if not _columns("permissions"):
         return 0
@@ -104,24 +170,26 @@ def _enforce_edit_requires_view():
         for p in Permission.query.filter_by(action="view", allowed=True).all()
     }
     fixed = 0
-    for p in Permission.query.filter(Permission.action != "view", Permission.allowed.is_(True)).all():
+    for p in Permission.query.filter(
+        Permission.action != "view", Permission.allowed.is_(True)
+    ).all():
         if (p.dept_id, p.module) not in view_ok:
-            p.allowed = False
             fixed += 1
-    if fixed:
+            if not dry_run:
+                p.allowed = False
+    if fixed and not dry_run:
         db.session.commit()
     return fixed
 
 
-def _backfill_contract_parties():
-    """存量合同回填：按对方单位名称挂到客户/供应商档案，并补签约快照。
+def _contract_party_plan():
+    """只读扫描存量合同：返回 (待挂接 [(contract, role, party_id)], 待补快照 [contract])。
 
-    只在缺关联/缺快照时执行，重复运行无副作用；匹配不上的保留文本写法，
-    不自动建档（存量数据来历不明，建档交给人工或导入流程）。
+    与 :func:`_backfill_contract_parties` 共用同一份匹配口径，dry-run 才能
+    准确报出 apply 会改动多少行。
     """
     from domain import masterdata
     from models import Contract, Customer, Supplier
-    from services import masterdata_service
 
     customers = Customer.query.all()
     suppliers = Supplier.query.all()
@@ -129,26 +197,61 @@ def _backfill_contract_parties():
         masterdata.PARTY_CUSTOMER: {masterdata.name_key(c.name): c for c in customers},
         masterdata.PARTY_SUPPLIER: {masterdata.name_key(s.name): s for s in suppliers},
     }
-    touched = 0
+    by_id = {
+        masterdata.PARTY_CUSTOMER: {c.id: c for c in customers},
+        masterdata.PARTY_SUPPLIER: {s.id: s for s in suppliers},
+    }
+
+    links = []
+    snapshots = []
     for contract in Contract.query.all():
         role = masterdata.party_role(contract.type)
+        party = None
         if contract.customer_id is None and contract.supplier_id is None and contract.counterparty:
             key = masterdata.name_key(contract.counterparty)
             roles = [role] if role else [masterdata.PARTY_CUSTOMER, masterdata.PARTY_SUPPLIER]
             for candidate in roles:
-                party = by_role[candidate].get(key)
-                if party is None:
+                found = by_role[candidate].get(key)
+                if found is None:
                     continue
-                if candidate == masterdata.PARTY_CUSTOMER:
-                    contract.customer_id = party.id
-                else:
-                    contract.supplier_id = party.id
-                touched += 1
+                links.append((contract, candidate, found.id))
+                party = found
                 break
-        if masterdata_service.freeze_snapshot(contract):
-            touched += 1
-    if touched:
+        if party is None:
+            # 已关联的老合同：按 party_of 的优先级（supplier 优先）取主体
+            if contract.supplier_id:
+                party = by_id[masterdata.PARTY_SUPPLIER].get(contract.supplier_id)
+            elif contract.customer_id:
+                party = by_id[masterdata.PARTY_CUSTOMER].get(contract.customer_id)
+        if party is not None and not contract.party_snapshot:
+            snapshots.append(contract)
+    return links, snapshots
+
+
+def _backfill_contract_parties(dry_run=False):
+    """存量合同回填：按对方单位名称挂到客户/供应商档案，并补签约快照。
+
+    只在缺关联/缺快照时执行，重复运行无副作用；匹配不上的保留文本写法，
+    不自动建档（存量数据来历不明，建档交给人工或导入流程）。
+    返回「将挂接 / 已挂接」的合同行数（同一合同既挂接又补快照只计 1 行）。
+    """
+    from domain import masterdata
+    from services import masterdata_service
+
+    links, snapshots = _contract_party_plan()
+    touched = {contract.id for contract, _role, _party_id in links}
+    touched.update(contract.id for contract in snapshots)
+    if touched and not dry_run:
+        for contract, role, party_id in links:
+            if role == masterdata.PARTY_CUSTOMER:
+                contract.customer_id = party_id
+            else:
+                contract.supplier_id = party_id
+        db.session.flush()
+        for contract in snapshots:
+            masterdata_service.freeze_snapshot(contract)
         db.session.commit()
+    return len(touched)
 
 
 def _drop_duplicate_region_dicts():
