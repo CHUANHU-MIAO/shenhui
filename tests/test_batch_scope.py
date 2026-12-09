@@ -18,7 +18,8 @@ from extensions import db  # noqa: E402
 from models import (  # noqa: E402
     Contract, Customer, CustomerClaim, CustomerCoOwner, CustomerFollowup,
     CustomerRecycleCandidate, CustomerStageHistory, CustomerTransfer, Dept,
-    HandoverBatchItem, OpLog, Role, User,
+    HandoverBatch, HandoverBatchItem, OpLog, Permission, Role, User,
+    USER_STATUS_ACTIVE,
 )
 from services import customer_transfer_service as flow  # noqa: E402
 from services import handover_service  # noqa: E402
@@ -102,6 +103,15 @@ class BatchScopeBase(unittest.TestCase):
             "d2b_manager_a", "D2B经理甲", manager_role, cls.dept_a)
         cls.manager_b = cls._user(
             "d2b_manager_b", "D2B经理乙", manager_role, cls.dept_b)
+        for action in ("view", "edit"):
+            permission = Permission.query.filter_by(
+                dept_id=cls.dept_a.id, module="dept", action=action,
+            ).first()
+            if permission is None:
+                permission = Permission(
+                    dept_id=cls.dept_a.id, module="dept", action=action)
+                db.session.add(permission)
+            permission.allowed = True
         db.session.commit()
 
     @classmethod
@@ -125,6 +135,15 @@ class BatchScopeBase(unittest.TestCase):
 
     def user(self, attr):
         return db.session.get(User, getattr(self, attr).id)
+
+    def client_for(self, attr):
+        from flask import g
+        g.pop("_login_user", None)
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(self.user(attr).id)
+            session["_fresh"] = True
+        return client
 
     def customer(self, suffix, owner, dept, *, deleted=False):
         row = Customer(
@@ -288,6 +307,95 @@ class TestBatchScope(BatchScopeBase):
         self.assertEqual(self.fresh(customer_id).owner_id, staff_a.id)
         moved_contract = db.session.get(Contract, contract_id)
         self.assertEqual(moved_contract.owner_id, staff_a.id)
+
+    def test_handover_route_scope_violation_redirects_without_writes(self):
+        staff_a = self.user("staff_a")
+        manager_a = self.user("manager_a")
+        customer_id = self.customer("HR001", staff_a, self.dept_b)
+        contract = Contract(
+            contract_no=NO + "HRC001", name="D2B route scope contract",
+            type="销售合同", amount=1000, status="active",
+            owner_id=staff_a.id, owner_name=staff_a.real_name,
+            dept_id=staff_a.dept_id, sign_date=date.today(),
+        )
+        coowner = CustomerCoOwner(
+            customer_id=customer_id, user_id=staff_a.id, status="active",
+            added_by=staff_a.id,
+        )
+        db.session.add_all([contract, coowner])
+        db.session.commit()
+        contract_id = contract.id
+        coowner_id = coowner.id
+        before_batches = HandoverBatch.query.count()
+        before_transfers = CustomerTransfer.query.filter_by(
+            customer_id=customer_id).count()
+
+        response = self.client_for("manager_a").post(
+            "/admin/handover",
+            data={
+                "from_user_id": str(staff_a.id),
+                "to_user_id": str(manager_a.id),
+                "scopes": ["contracts", "customers"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers.get("Location", "").startswith("/admin/handover"))
+        db.session.expire_all()
+        customer = self.fresh(customer_id)
+        self.assertEqual(customer.owner_id, staff_a.id)
+        self.assertEqual(customer.dept_id, self.dept_b.id)
+        self.assertEqual(
+            db.session.get(Contract, contract_id).owner_id, staff_a.id)
+        self.assertEqual(
+            db.session.get(CustomerCoOwner, coowner_id).status, "active")
+        self.assertEqual(HandoverBatch.query.count(), before_batches)
+        self.assertEqual(
+            CustomerTransfer.query.filter_by(
+                customer_id=customer_id).count(),
+            before_transfers,
+        )
+
+    def test_offboard_prechecks_before_any_writes(self):
+        staff_a = self.user("staff_a")
+        customer_id = self.customer("OR001", staff_a, self.dept_a)
+        coowner = CustomerCoOwner(
+            customer_id=customer_id, user_id=staff_a.id, status="active",
+            added_by=staff_a.id,
+        )
+        db.session.add(coowner)
+        db.session.commit()
+        coowner_id = coowner.id
+        before_batches = HandoverBatch.query.count()
+
+        with patch.object(
+                data_scope, "assert_all_in_scope",
+                side_effect=data_scope.ScopeViolationError(
+                    "D2B forced scope violation")) as scope_gate, \
+                patch.object(
+                    handover_service, "remove_all_coowners_for_user") as remove:
+            response = self.client_for("manager_a").post(
+                f"/admin/offboard/{staff_a.id}/run",
+                data={
+                    "mode": "release",
+                    "reason": "CAPACITY",
+                    "customer_ids": [str(customer_id)],
+                    "freeze": "1",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers.get("Location", "").startswith("/admin/offboard"))
+        remove.assert_not_called()
+        scope_gate.assert_called_once()
+        self.assertEqual(scope_gate.call_args.args[0], [customer_id])
+        db.session.expire_all()
+        self.assertEqual(HandoverBatch.query.count(), before_batches)
+        self.assertEqual(self.user("staff_a").status, USER_STATUS_ACTIVE)
+        self.assertEqual(
+            db.session.get(CustomerCoOwner, coowner_id).status, "active")
 
 
 if __name__ == "__main__":

@@ -481,29 +481,50 @@ def offboard_run(uid):
         flash("请选择移交或释放", "error")
         return redirect(url_for("admin.offboard", uid=uid))
 
+    # PK-07：先对本批客户做统一范围预检，任何写库（含解除协办）之前整批拒绝。
+    from utils import data_scope
+    try:
+        if ids:
+            data_scope.assert_all_in_scope(ids, actor)
+        else:
+            candidates = handover_svc.handover_candidates(target)
+            data_scope.assert_all_in_scope(
+                [entry["customer"] for entry in candidates], actor)
+    except data_scope.ScopeViolationError as exc:
+        db.session.rollback()
+        flash(f"客户数据范围校验失败，整批拒绝，未做任何变更：{exc}", "error")
+        return redirect(url_for("admin.offboard", uid=uid))
+
     # R6-5：协办人离职先解除协作（归属不变、不写归属流水）
-    removed = handover_svc.remove_all_coowners_for_user(
-        target, actor, reason="离职处置")
+    try:
+        removed = handover_svc.remove_all_coowners_for_user(
+            target, actor, reason="离职处置")
 
-    batch = handover_svc.create_batch(target, actor, reason=mode)
-    transferred = released = 0
-    if mode == "release":
-        outcome = handover_svc.apply_batch_release(
-            batch, target, actor, reason=reason,
-            customer_ids=ids or None, note="离职批量释放")
-        released = outcome.ok_count
-        failures = outcome.failures
-    else:
-        outcome = handover_svc.apply_batch_transfer(
-            batch, target, to, actor, customer_ids=ids or None)
-        transferred = outcome.ok_count
-        failures = outcome.failures
+        batch = handover_svc.create_batch(target, actor, reason=mode)
+        transferred = released = 0
+        if mode == "release":
+            outcome = handover_svc.apply_batch_release(
+                batch, target, actor, reason=reason,
+                customer_ids=ids or None, note="离职批量释放")
+            released = outcome.ok_count
+            failures = outcome.failures
+        else:
+            outcome = handover_svc.apply_batch_transfer(
+                batch, target, to, actor, customer_ids=ids or None)
+            transferred = outcome.ok_count
+            failures = outcome.failures
 
-    handover_svc.finalize_batch(batch, transferred=transferred, released=released)
-    if request.form.get("freeze") == "1":
-        from services import people_ops_service as people_svc
-        people_svc.freeze_user(target, actor.real_name, reason="离职交接冻结")
-    db.session.commit()
+        handover_svc.finalize_batch(
+            batch, transferred=transferred, released=released)
+        if request.form.get("freeze") == "1":
+            from services import people_ops_service as people_svc
+            people_svc.freeze_user(
+                target, actor.real_name, reason="离职交接冻结")
+        db.session.commit()
+    except data_scope.ScopeViolationError as exc:
+        db.session.rollback()
+        flash(f"客户数据范围校验失败，整批拒绝：{exc}", "error")
+        return redirect(url_for("admin.offboard", uid=uid))
 
     detail = "、".join(
         f"{it.customer_name or it.customer_no}（{it.reason}）" for it in failures

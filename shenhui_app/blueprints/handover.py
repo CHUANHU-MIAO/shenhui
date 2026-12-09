@@ -6,8 +6,10 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from decorators import is_super_admin
+from extensions import db
 from models import User
 from services import handover_service as svc
+from utils.data_scope import ScopeViolationError
 from utils.scope import in_scope
 
 bp = Blueprint("handover", __name__)
@@ -52,11 +54,16 @@ def handover():
         elif not in_scope(source) and not is_super_admin():
             flash("只能交接本部门账号", "error")
         else:
-            moved = svc.apply(source, target, scopes, current_user)
-            detail = "、".join(
-                f"{svc.SCOPE_LABELS[k]} {v} 条" for k, v in moved.items() if v
-            ) or "无记录"
-            flash(f"{source.real_name} → {target.real_name}：{detail}", "success")
+            try:
+                moved = svc.apply(source, target, scopes, current_user)
+            except ScopeViolationError as exc:
+                db.session.rollback()
+                flash(f"客户数据范围校验失败，整批拒绝：{exc}", "error")
+            else:
+                detail = "、".join(
+                    f"{svc.SCOPE_LABELS[k]} {v} 条" for k, v in moved.items() if v
+                ) or "无记录"
+                flash(f"{source.real_name} → {target.real_name}：{detail}", "success")
         return redirect(url_for("handover.handover",
                                 from_user_id=from_id or "",
                                 to_user_id=to_id or ""))
