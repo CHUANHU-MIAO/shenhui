@@ -44,6 +44,9 @@
       <div class="field"><label>发件账号</label><input name="smtp_user" value="{{ s.smtp_user }}" placeholder="完整邮箱地址"></div>
       <div class="field"><label>授权码（留空不修改）</label><input type="password" name="smtp_password" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.smtp_password else '尚未填写' }}"></div>
       <div class="field"><label>送达方式</label><select name="mail_mode"><option value="owner" {{ 'selected' if s.mail_mode=='owner' }}>按责任人送达</option><option value="summary" {{ 'selected' if s.mail_mode=='summary' }}>汇总发全部管理员</option></select></div>
+      <div class="field"><label>通知邮件副本</label><select name="notification_email_enabled"><option value="0" {{ 'selected' if s.notification_email_enabled != '1' }}>关闭（只发站内待办）</option><option value="1" {{ 'selected' if s.notification_email_enabled == '1' }}>开启（认领/释放/锁定等同步邮件）</option></select>
+        <div class="hint">一期默认关闭；开启前需先配置上方 SMTP，并确保已了解邮件只含事项/客户名称/站内链接。</div>
+      </div>
     </div>
   </div>
 

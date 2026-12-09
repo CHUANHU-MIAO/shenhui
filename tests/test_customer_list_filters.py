@@ -232,6 +232,22 @@ class CustomerListFiltersTest(unittest.TestCase):
         self.assertIn('name="region_code" value="110000"', body)
 
     # ------------------------------------------------------------ 非法参数
+    def test_06_export_uses_same_filters(self):
+        """导出必须与列表同口径，避免“列表筛了、导出更大”。"""
+        from io import BytesIO
+        from openpyxl import load_workbook
+        resp = self._client(self.gm_id).get("/customers/export", query_string={
+            "q": "北京", "stage": "意向", "dept_id": self.dept_a_id,
+            "region_code": "110000",
+        })
+        self.assertEqual(resp.status_code, 200)
+        ws = load_workbook(BytesIO(resp.data)).active
+        headers = [cell.value for cell in ws[1]]
+        idx = headers.index("客户编号")
+        nos = {row[idx].value for row in ws.iter_rows(min_row=2)}
+        self.assertEqual(nos, {"D5-001"},
+                         "导出应按 q+stage+dept+region 收窄到唯一命中")
+
     def test_05_invalid_stage_and_dept_id_ignored_without_500(self):
         expected = ("D5北京意向客户", "D5上海成交客户", "D5天津意向客户",
                     "D5北京线索客户甲", "D5北京意向客户丙")

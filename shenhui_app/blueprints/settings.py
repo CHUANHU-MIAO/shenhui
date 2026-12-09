@@ -36,6 +36,8 @@ SECTION_KEYS = {
     "mail": [
         "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_security",
         "mail_mode", "remind_enabled", "remind_w1", "remind_w2", "remind_at",
+        # 一期默认 0：通知只发站内待办；开启后 CRM 事件才生成邮件副本
+        "notification_email_enabled",
     ],
     "ai": [
         "ai_enabled", "ai_ocr_url", "ai_ocr_api_key", "ai_ocr_purpose", "ai_ocr_timeout",

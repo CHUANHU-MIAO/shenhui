@@ -106,6 +106,21 @@ class SettingsPagesTest(unittest.TestCase):
             self.assertEqual(get_setting("smtp_host"), "smtp.qq.com")
             self.assertEqual(get_setting("ai_temperature"), "0.2")
 
+    def test_notification_email_toggle_saved(self):
+        with patch("blueprints.settings._sync_schtasks", return_value="（测试跳过）"):
+            resp = self.client.post("/settings/save", data={
+                "section": "mail", "notification_email_enabled": "1",
+            }, follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(get_setting("notification_email_enabled"), "1")
+        html = self.client.get("/settings/mail").get_data(as_text=True)
+        self.assertIn('name="notification_email_enabled"', html)
+        # 复位，避免影响其它用例（默认关闭）
+        with self.app.app_context():
+            set_setting("notification_email_enabled", "0")
+            db.session.commit()
+
     def test_invalid_section_rejected(self):
         resp = self.client.post("/settings/save", data={"section": "__all__", "unit_name": "x"})
         self.assertEqual(resp.status_code, 400)
