@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}站内待办{% endblock %}
+{% block crumb %}<span>账户</span><i>/</i><b>站内待办</b>{% endblock %}
+{% block content %}
+
+{# 一期只读：不标记已读、不改状态，只展示当前登录人自己的 notification_logs。 #}
+<div class="page-head">
+  <div>
+    <h1>站内待办</h1>
+    <div class="sub">
+      共 <b>{{ total }}</b> 条记录 · 待处理 <b>{{ pending_count }}</b> 条
+      · 仅展示当前登录人的通知
+    </div>
+  </div>
+</div>
+
+<form method="get" class="fbar" role="search" aria-label="站内待办筛选">
+  <div class="fb-i">
+    <select name="channel" aria-label="渠道">
+      <option value="">全部渠道</option>
+      {% for value, label in channel_options %}
+      <option value="{{ value }}" {{ 'selected' if filters.get('channel') == value }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
+    <select name="status" aria-label="状态">
+      <option value="">全部状态</option>
+      {% for value, label in status_options %}
+      <option value="{{ value }}" {{ 'selected' if filters.get('status') == value }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="fb-i grow">
+    <input name="event" value="{{ filters.get('event', '') }}" placeholder="事件编码" aria-label="事件编码">
+  </div>
+  <div class="fb-i">
+    <select name="page_size" aria-label="每页条数">
+      {% for size in [10, 20, 50, 100] %}
+      <option value="{{ size }}" {{ 'selected' if page_size == size }}>{{ size }} 条/页</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn sm" type="submit">筛选</button>
+  <a class="btn ghost sm" href="{{ url_for('notifications.inbox') }}">重置</a>
+</form>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+  <table>
+    <thead><tr>
+      <th style="width:168px">时间</th>
+      <th style="min-width:190px">事件</th>
+      <th style="width:180px">对象</th>
+      <th style="width:110px">渠道</th>
+      <th style="width:96px">状态</th>
+      <th style="width:108px">链接</th>
+    </tr></thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td class="mono nowrap">
+          {{ item.created_at.strftime('%Y-%m-%d %H:%M:%S') if item.created_at else '—' }}
+          {% if item.sent_at %}<div class="sub2">送达 {{ item.sent_at.strftime('%Y-%m-%d %H:%M') }}</div>{% endif %}
+        </td>
+        <td>
+          <b>{{ event_labels.get(item.event, item.event) }}</b>
+          <div class="sub2 mono">{{ item.event }}</div>
+        </td>
+        <td class="nowrap">
+          {% if item.object_type or item.object_id %}
+            {{ item.object_id or '—' }}
+            <div class="sub2">{{ item.object_type or '—' }}</div>
+          {% else %}
+            <span class="muted">—</span>
+          {% endif %}
+        </td>
+        <td>
+          <span class="badge {{ 'navy' if item.channel == 'email' else 'ok' }}">{{ channel_labels.get(item.channel, item.channel) }}</span>
+        </td>
+        <td>
+          <span class="badge {{ 'warn' if item.status == 'pending' else 'ok' if item.status == 'sent' else 'danger' if item.status == 'failed' else '' }}">{{ status_labels.get(item.status, item.status) }}</span>
+          {% if item.error_message %}<div class="sub2" style="color:var(--danger)">{{ item.error_message }}</div>{% endif %}
+        </td>
+        <td class="actions nowrap">
+          {% if item.object_type == 'customer' and item.object_id and module_enabled('customer') %}
+          <a href="{{ url_for('customers.list_customers', q=item.object_id) }}">查看客户</a>
+          {% else %}
+          <span class="muted">—</span>
+          {% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">
+        <div class="empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h4"/></svg>
+          {% if filters.get('channel') or filters.get('status') or filters.get('event') %}
+          <p>没有符合筛选条件的待办</p>
+          <span>换个筛选条件，或清除筛选查看全部 {{ total }} 条通知</span>
+          <a class="btn sm ghost" href="{{ url_for('notifications.inbox') }}">清除筛选</a>
+          {% else %}
+          <p>暂无待办通知</p>
+          <span>协办变更、回收候选、智能体生成的待办会显示在这里</span>
+          {% endif %}
+        </div>
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <div class="pager">
+    <span>共 <b class="num">{{ total }}</b> 条 · 第 <b class="num">{{ page_num }}</b> / {{ pages }} 页</span>
+    <div class="grow"></div>
+    {% if page.has_prev %}<a class="btn ghost sm" href="{{ url_for('notifications.inbox', page=page.prev_num, **base_args) }}">上一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">上一页</span>{% endif %}
+    {% if page.has_next %}<a class="btn ghost sm" href="{{ url_for('notifications.inbox', page=page.next_num, **base_args) }}">下一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">下一页</span>{% endif %}
+  </div>
+</div>
+{% endblock %}

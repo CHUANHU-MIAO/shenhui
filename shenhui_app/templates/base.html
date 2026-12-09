@@ -37,6 +37,15 @@
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
         <span class="tx">工作台</span>
       </a>
+      {% if current_user.is_authenticated %}
+      <a href="{{ url_for('notifications.inbox') }}" class="{{ 'active' if request.path.startswith('/notifications') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h12v16l-6-3-6 3z"/><path d="M9 9h6M9 12h4"/></svg></span>
+        <span class="tx">待办</span>
+        {% if notification_pending_count %}
+        <span class="badge navy" id="navNotificationBadge" style="margin-left:auto" title="待处理通知">{{ notification_pending_count if notification_pending_count < 100 else '99+' }}</span>
+        {% endif %}
+      </a>
+      {% endif %}
       {% if current_user.has_permission('contract', 'view') %}
       <a href="{{ url_for('contracts.list_contracts') }}" class="{{ 'active' if request.path.startswith('/contracts') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg></span>

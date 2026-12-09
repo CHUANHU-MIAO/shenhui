@@ -99,12 +99,14 @@ def create_app(config_class=Config):
     from blueprints.grants import bp as grants_bp
     # 通用附件端点（下载/预览/作废）：不随任何业务模块的交付开关关闭，见 D90
     from blueprints.attachments import bp as attachments_bp
+    # 站内待办：只读当前登录人的 notification_logs，不挂模块权限/交付开关
+    from blueprints.notifications import bp as notifications_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
-        custom_fields_bp, crm_bp, samples_bp, grants_bp, attachments_bp,
+        custom_fields_bp, crm_bp, samples_bp, grants_bp, attachments_bp, notifications_bp,
     ):
         app.register_blueprint(bp)
 
