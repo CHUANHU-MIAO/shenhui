@@ -14,6 +14,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from app import create_app  # noqa: E402
+from config import module_enabled  # noqa: E402
 from extensions import db  # noqa: E402
 from models import get_setting, set_setting  # noqa: E402
 from services import reminder_service as svc  # noqa: E402
@@ -87,6 +88,10 @@ def send_mail(subject, body, recipient):
 def run():
     app = create_app()
     with app.app_context():
+        # 交付模块开关优先：合同、时效都被关掉时整个作业跳过，不发信、不写
+        # last_remind_at，也不产生“命中”假象（D107）。
+        if not (module_enabled("contract") or module_enabled("expiry")):
+            return {"enabled": False, "message": "合同/时效模块均已关闭，跳过提醒"}
         enabled, w1, w2, mail_mode = svc.load_reminder_config()
         if not enabled:
             return {"enabled": False, "message": "提醒未启用"}

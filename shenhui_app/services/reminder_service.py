@@ -4,6 +4,7 @@
 """
 from datetime import date
 
+from config import module_enabled
 from models import Contract, ExpiryItem, ReminderLog, User, get_setting
 from domain import expiry as expiry_rules
 
@@ -19,35 +20,42 @@ def load_reminder_config():
 
 
 def collect_hits(today=None, w1=10, w2=3):
-    """收集进入提醒窗口的合同与时效文件（不写库、不发邮件）。"""
+    """收集进入提醒窗口的合同与时效文件（不写库、不发邮件）。
+
+    交付模块开关（``SHENHUI_OFF_MODULES``）同样约束本作业：合同/时效模块被关掉时，
+    对应业务即使库里还有历史数据，也不得再生成提醒或发邮件（D107）。两模块都关时
+    直接返回空列表，调用方据此跳过整次作业。
+    """
     today = today or date.today()
     items = []
-    contracts = Contract.query.filter(
-        Contract.status.in_(["pending", "active"]),
-        Contract.end_date.isnot(None),
-    ).all()
-    for c in contracts:
-        window = expiry_rules.window_for((c.end_date - today).days, w1, w2)
-        if window:
-            items.append({
-                "biz_type": "contract", "biz_id": c.id, "window": window,
-                "title": c.name,
-                "detail": f"{c.contract_no} · 到期 {c.end_date} · {c.display_status}",
-                "owner": c,
-            })
-    expiries = ExpiryItem.query.filter(
-        ExpiryItem.status != "已作废",
-        ExpiryItem.expiry_date.isnot(None),
-    ).all()
-    for e in expiries:
-        window = expiry_rules.window_for((e.expiry_date - today).days, w1, w2)
-        if window:
-            items.append({
-                "biz_type": "expiry", "biz_id": e.id, "window": window,
-                "title": e.name,
-                "detail": f"{e.item_no} · 有效期至 {e.expiry_date} · {e.category}",
-                "owner": e,
-            })
+    if module_enabled("contract"):
+        contracts = Contract.query.filter(
+            Contract.status.in_(["pending", "active"]),
+            Contract.end_date.isnot(None),
+        ).all()
+        for c in contracts:
+            window = expiry_rules.window_for((c.end_date - today).days, w1, w2)
+            if window:
+                items.append({
+                    "biz_type": "contract", "biz_id": c.id, "window": window,
+                    "title": c.name,
+                    "detail": f"{c.contract_no} · 到期 {c.end_date} · {c.display_status}",
+                    "owner": c,
+                })
+    if module_enabled("expiry"):
+        expiries = ExpiryItem.query.filter(
+            ExpiryItem.status != "已作废",
+            ExpiryItem.expiry_date.isnot(None),
+        ).all()
+        for e in expiries:
+            window = expiry_rules.window_for((e.expiry_date - today).days, w1, w2)
+            if window:
+                items.append({
+                    "biz_type": "expiry", "biz_id": e.id, "window": window,
+                    "title": e.name,
+                    "detail": f"{e.item_no} · 有效期至 {e.expiry_date} · {e.category}",
+                    "owner": e,
+                })
     return items
 
 
