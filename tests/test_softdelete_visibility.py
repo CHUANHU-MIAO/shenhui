@@ -118,6 +118,11 @@ class SoftDeleteVisibilityTest(unittest.TestCase):
         # 幂等清理旧夹具（按编号前缀）
         for row in Customer.query.filter(Customer.customer_no.in_(PREFIX)).all():
             db.session.delete(row)
+        # 合同直提用例的残留（上一轮若中途失败会留下合同，状态流水随级联删除）
+        for row in Contract.query.filter(
+            Contract.name.like("W12直接提交已删客户合同-%")
+        ).all():
+            db.session.delete(row)
         db.session.commit()
 
         def make(no, name, owner, deleted):

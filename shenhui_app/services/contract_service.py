@@ -58,14 +58,17 @@ def _amount(value):
 
 
 def _chosen_party(role, data):
-    """按下拉选择取档案：销售合同取客户，采购合同取供应商。"""
-    customer = None
-    if data.get("customer_id"):
+    """按下拉选择取档案：销售合同取客户，采购合同取供应商。
+
+    软删校验：只要不是采购合同（类型为空时也算未定），提交了 customer_id 就必须
+    复核——采购合同的表单里可能残留 customer_id，不能在供应商合同上误伤（D17）。
+    """
+    if role != masterdata.PARTY_SUPPLIER and data.get("customer_id"):
         customer = db.session.get(Customer, data["customer_id"])
         if customer is not None and customer.is_deleted:
             raise ValidationError("所选客户已删除，请重新选择有效客户", data)
-    if role == masterdata.PARTY_CUSTOMER:
-        return customer
+        if role == masterdata.PARTY_CUSTOMER:
+            return customer
     if role == masterdata.PARTY_SUPPLIER and data.get("supplier_id"):
         return db.session.get(Supplier, data["supplier_id"])
     return None
