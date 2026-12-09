@@ -3,8 +3,9 @@
 设计口径（与 V1.3 §1.1「SMTP：站内待办为主，邮件为提醒副本」一致）：
 
 * **站内待办为主**：``emit`` 为每个收件人写一条 ``channel=inapp`` 的
-  ``notification_logs``，状态直接 ``sent`` + ``sent_at``——**行本身即待办**，
-  前端按 ``event`` / ``object_id`` 渲染，无需正文字段。
+  ``notification_logs``，状态为 ``pending``——**行本身即待办**，表示“待用户处理”；
+  本阶段没有已读/完成动作，故它不会自动变 ``sent``（已读状态留到下一波加
+  ``read_at``）。前端按 ``event`` / ``object_id`` 渲染，无需正文字段。
 * **邮件为提醒副本**：对每个收件人另写一条 ``channel=email`` 的行，初始
   ``pending``；由 ``deliver_pending`` 异步发送，失败 ``retry_count+1``，
   累计 3 次仍失败则置 ``failed``，**降级为仅站内待办、不再重试**。
@@ -149,8 +150,7 @@ def emit(event, object_type, object_id, users, title, body, link,
                     event=event,
                     object_type=object_type,
                     object_id=object_id,
-                    status=STATUS_SENT,
-                    sent_at=datetime.now(),
+                    status=STATUS_PENDING,
                 )
                 db.session.add(row)
                 created.append(row)

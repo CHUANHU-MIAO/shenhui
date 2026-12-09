@@ -53,10 +53,10 @@ def _int_arg(name, default):
 
 
 def _pending_count(user_id):
-    """当前登录人的待处理通知数；读库失败时回 0，不让角标拖垮页面。"""
+    """当前登录人的**站内**待办数；邮件副本的 pending 是发送队列，不计入待办角标。"""
     try:
         return NotificationLog.query.filter_by(
-            user_id=user_id, status="pending"
+            user_id=user_id, status="pending", channel="inapp"
         ).count()
     except Exception:
         return 0

@@ -125,15 +125,15 @@ class NotificationDeliveryTest(unittest.TestCase):
         ).count()
         self.assertEqual(after, before)
 
-    def test_inapp_is_sent_immediately_while_email_is_pending(self):
+    def test_inapp_is_pending_todo_while_email_is_pending_delivery(self):
         self._emit()
 
         inapp = self._rows(user_id=self.user1.id, channel="inapp")
         email = self._rows(user_id=self.user1.id, channel="email")
         self.assertEqual(len(inapp), 1)
         self.assertEqual(len(email), 1)
-        self.assertEqual(inapp[0].status, "sent")
-        self.assertIsNotNone(inapp[0].sent_at)
+        self.assertEqual(inapp[0].status, "pending", "站内行本身即待办，未读前保持 pending")
+        self.assertIsNone(inapp[0].sent_at)
         self.assertEqual(email[0].status, "pending")
         self.assertEqual(email[0].retry_count, 0)
         self.assertIsNone(email[0].sent_at)
