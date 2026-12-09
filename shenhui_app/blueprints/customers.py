@@ -371,18 +371,44 @@ def _save_files_for(customer):
 def list_customers():
     from sqlalchemy.orm import selectinload
 
-    from models import Customer
+    from models import Customer, Dept
     q = (request.args.get("q") or "").strip()
     ctype = (request.args.get("type") or "").strip()
+    # 阶段：只接受合法阶段（services.customer_service.CUSTOMER_STAGES）；
+    # 非法值忽略，不报 500（与 type 的宽容口径一致）。
+    stage = (request.args.get("stage") or "").strip()
+    # 部门：非整数一律忽略（request.args.get(type=int) 失败时返回 None）；
+    # 合法整数也只作为**收窄条件**叠加在可见范围之后，不能绕过数据范围。
+    dept_id = request.args.get("dept_id", type=int)
+    # 地区编码：字符串精确匹配；空值忽略。
+    region_code = (request.args.get("region_code") or "").strip()
     # 统一可见范围：CRM 模式四级分层，非 CRM 模式沿用旧部门∪本人。
     # 私有客户列表不混入公共池（公共池走 /crm/public），默认 include_public=False。
     query = visible_customer_query(current_user, include_public=False)
+    # 部门下拉选项：只列当前用户可见范围内实际出现的部门，避免暴露无权部门。
+    # 在叠加任何筛选之前取，避免用户一筛选选项列表就跟着缩水。
+    visible_dept_ids = [
+        row[0] for row in query.with_entities(Customer.dept_id)
+        .filter(Customer.dept_id.isnot(None)).distinct().all()
+    ]
+    filter_depts = (
+        Dept.query.filter(Dept.id.in_(visible_dept_ids)).order_by(Dept.sort).all()
+        if visible_dept_ids else []
+    )
     if q:
         from sqlalchemy import or_
         query = query.filter(or_(
             Customer.name.ilike(f"%{q}%"), Customer.customer_no.ilike(f"%{q}%")))
     if ctype:
         query = query.filter(Customer.type == ctype)
+    # 以下三项与 q/type 同时生效（AND）；dept_id 永远叠加在 visible_customer_query
+    # 之后，因此经理/员工即使手工改 URL 也只会看到自己范围内的子集。
+    if stage in svc.CUSTOMER_STAGES:
+        query = query.filter(Customer.stage == stage)
+    if dept_id is not None:
+        query = query.filter(Customer.dept_id == dept_id)
+    if region_code:
+        query = query.filter(Customer.region_code == region_code)
     # 分页下推到 SQL：原来把全部客户读进内存再切片，客户上千后每页都要全表
     total = query.count()
     per_page = 20
@@ -417,6 +443,7 @@ def list_customers():
         customers=customers,
         types=CUSTOMER_TYPES,
         stages=svc.CUSTOMER_STAGES,
+        filter_depts=filter_depts,
         total=total,
         page_num=page_num,
         pages=pages,

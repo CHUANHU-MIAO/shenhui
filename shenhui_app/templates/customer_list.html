@@ -2,11 +2,12 @@
 {% block title %}客户维护{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><b>客户档案</b>{% endblock %}
 {% block content %}
+{% set has_filter = filters.get('q') or filters.get('type') or filters.get('stage') or filters.get('dept_id') or filters.get('region_code') %}
 
 <div class="page-head">
   <div>
     <h1>客户维护</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家客户{% if filters.get('q') or filters.get('type') %} · 已按筛选条件过滤{% endif %} · 客户与供应商是主数据唯一来源，合同只存外键与签约快照</div>
+    <div class="sub">共 <b>{{ total }}</b> 家客户{% if has_filter %} · 已按筛选条件过滤{% endif %} · 客户与供应商是主数据唯一来源，合同只存外键与签约快照</div>
   </div>
   <div class="act">
     {% if current_user.has_permission('customer','edit') %}
@@ -33,6 +34,21 @@
       <option value="">全部类型</option>
       {% for t in types %}<option value="{{ t }}" {{ 'selected' if filters.get('type')==t }}>{{ t }}</option>{% endfor %}
     </select>
+  </div>
+  <div class="fb-i">
+    <select name="stage" aria-label="客户阶段">
+      <option value="">全部阶段</option>
+      {% for s in stages %}<option value="{{ s }}" {{ 'selected' if filters.get('stage')==s }}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
+    <select name="dept_id" aria-label="所属部门">
+      <option value="">全部部门</option>
+      {% for d in filter_depts %}<option value="{{ d.id }}" {{ 'selected' if filters.get('dept_id','') == (d.id|string) }}>{{ d.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
+    <input name="region_code" value="{{ filters.get('region_code','') }}" placeholder="地区编码" aria-label="地区编码">
   </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('customers.list_customers') }}">重置</a>
@@ -90,8 +106,8 @@
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16.5 8.5h4M18.5 6.5v4"/></svg>
           <p>没有符合条件的客户</p>
-          <span>{% if filters.get('q') or filters.get('type') %}换个关键词，或清除筛选看全部 {{ total }} 家{% else %}登记合同时填写对方单位会自动建档，也可以在这里手动新建{% endif %}</span>
-          {% if filters.get('q') or filters.get('type') %}<a class="btn sm ghost" href="{{ url_for('customers.list_customers') }}">清除筛选</a>{% endif %}
+          <span>{% if has_filter %}换个关键词，或清除筛选看全部 {{ total }} 家{% else %}登记合同时填写对方单位会自动建档，也可以在这里手动新建{% endif %}</span>
+          {% if has_filter %}<a class="btn sm ghost" href="{{ url_for('customers.list_customers') }}">清除筛选</a>{% endif %}
         </div>
       </td></tr>
       {% endfor %}
