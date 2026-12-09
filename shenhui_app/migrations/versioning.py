@@ -55,7 +55,8 @@ PERMISSION_CODE_UNIQUE_REVISION = "0012_permission_code_unique"
 CUSTOMER_CREATED_BY_REVISION = "0013_customer_created_by"
 CUSTOMER_RELEASE_REQUEST_REVISION = "0014_customer_release_requests"
 CUSTOMER_POOL_DEPT_CHECK_REVISION = "0015_customer_pool_dept_check"
-HEAD_REVISION = CUSTOMER_POOL_DEPT_CHECK_REVISION
+NOTIFICATION_READ_AT_REVISION = "0016_notification_read_at"
+HEAD_REVISION = NOTIFICATION_READ_AT_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -90,7 +91,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     PERMISSION_CODE_UNIQUE_REVISION,  # 0012_permission_code_unique
     CUSTOMER_CREATED_BY_REVISION,     # 0013_customer_created_by
     CUSTOMER_RELEASE_REQUEST_REVISION,  # 0014_customer_release_requests
-    CUSTOMER_POOL_DEPT_CHECK_REVISION,  # 0015_customer_pool_dept_check（当前 head）
+    CUSTOMER_POOL_DEPT_CHECK_REVISION,  # 0015_customer_pool_dept_check
+    NOTIFICATION_READ_AT_REVISION,    # 0016_notification_read_at（当前 head）
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -288,8 +290,8 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "stamp_head",
                     "customers 已含 V1.3 结构：stamp 到 "
                     f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
-                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013/0014/0015 的 IF NOT EXISTS "
-                    "不会重复建列/表/约束）",
+                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013/0014/0015/0016 的 "
+                    "IF NOT EXISTS 不会重复建列/表/约束）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
                 return (
@@ -386,7 +388,16 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0014，执行 0015 的非私有客户归属部门清理"
                     "（public/locked 的 dept_id 置空）并建立 "
-                    "ck_customers_pool_status_dept CHECK 约束",
+                    "ck_customers_pool_status_dept CHECK 约束，以及 0016 的"
+                    "站内待办已读列 notification_logs.read_at 与 "
+                    "ix_notification_logs_user_read 普通索引",
+                )
+            if probe.revision == CUSTOMER_POOL_DEPT_CHECK_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0015，执行 0016 的站内待办已读列 "
+                    "notification_logs.read_at（可空，NULL = 未读）与 "
+                    "ix_notification_logs_user_read (user_id, read_at) 普通索引",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

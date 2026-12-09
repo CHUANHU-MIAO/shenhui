@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Customer, NotificationLog, User  # noqa: E402
+from jobs import notification_job as job  # noqa: E402
+from models import Customer, NotificationLog, User, set_setting  # noqa: E402
 from services import notification_service as notify  # noqa: E402
 
 EVENT = "d3.notify.test"
@@ -81,10 +82,16 @@ class NotificationDeliveryTest(unittest.TestCase):
         NotificationLog.query.filter(
             NotificationLog.user_id.in_(self.user_ids)
         ).delete(synchronize_session=False)
+        # 一期默认关闭邮件；每个用例从关闭态开始，需要邮件的用例显式打开。
+        set_setting(notify.EMAIL_ENABLED_SETTING, notify.EMAIL_ENABLED_DEFAULT)
         db.session.commit()
 
     def tearDown(self):
         db.session.rollback()
+
+    def _enable_email(self):
+        set_setting(notify.EMAIL_ENABLED_SETTING, "1")
+        db.session.commit()
 
     def _emit(self, *, users=None, object_id=None, channels=("inapp", "email"),
               title="", body="", link="/"):
@@ -125,20 +132,46 @@ class NotificationDeliveryTest(unittest.TestCase):
         ).count()
         self.assertEqual(after, before)
 
-    def test_inapp_is_pending_todo_while_email_is_pending_delivery(self):
+    def test_default_emit_creates_inapp_only_email_disabled(self):
+        """一期邮件默认关闭：默认 emit 不生成 email 行。"""
+        self.assertFalse(notify.email_enabled())
+        created = self._emit()
+
+        self.assertEqual([row.channel for row in created], ["inapp"])
+        inapp = self._rows(user_id=self.user1.id, channel="inapp")
+        self.assertEqual(len(inapp), 1)
+        self.assertEqual(self._rows(user_id=self.user1.id, channel="email"), [])
+        self.assertEqual(
+            inapp[0].status, "pending", "站内行本身即待办，未读前保持 pending"
+        )
+        self.assertIsNone(inapp[0].read_at)
+        self.assertIsNone(inapp[0].sent_at)
+
+    def test_email_copy_is_pending_delivery_when_enabled(self):
+        self._enable_email()
         self._emit()
 
         inapp = self._rows(user_id=self.user1.id, channel="inapp")
         email = self._rows(user_id=self.user1.id, channel="email")
         self.assertEqual(len(inapp), 1)
         self.assertEqual(len(email), 1)
-        self.assertEqual(inapp[0].status, "pending", "站内行本身即待办，未读前保持 pending")
-        self.assertIsNone(inapp[0].sent_at)
+        self.assertEqual(inapp[0].status, "pending")
+        self.assertIsNone(inapp[0].read_at)
         self.assertEqual(email[0].status, "pending")
         self.assertEqual(email[0].retry_count, 0)
         self.assertIsNone(email[0].sent_at)
 
+    def test_job_returns_disabled_without_delivering_when_email_off(self):
+        with patch.object(notify, "deliver_pending") as deliver:
+            stats = job.run(limit=10)
+
+        self.assertEqual(
+            stats, {"sent": 0, "failed": 0, "degraded": 0, "disabled": True}
+        )
+        deliver.assert_not_called()
+
     def test_emit_dedupes_duplicate_users_and_repeated_calls(self):
+        self._enable_email()
         max_id = db.session.query(db.func.max(User.id)).scalar() or 0
         invalid_id = max_id + 1_000_000
         users = [self.user1, self.user1.id, self.user1, None, invalid_id, object()]
@@ -155,6 +188,7 @@ class NotificationDeliveryTest(unittest.TestCase):
 
     def test_same_event_next_day_emits_again(self):
         """去重窗口是自然日：昨天的同事件不压掉今天的新通知（D108）。"""
+        self._enable_email()
         first = self._emit()
         self.assertEqual(len(first), 2)
         for row in self._rows(user_id=self.user1.id):
@@ -166,6 +200,7 @@ class NotificationDeliveryTest(unittest.TestCase):
         self.assertEqual(len(self._rows(user_id=self.user1.id)), 4)
 
     def test_dedupe_does_not_mix_customers_or_recipients(self):
+        self._enable_email()
         self._emit(users=self.user1, object_id=self.customer1_no)
         self._emit(users=self.user1, object_id=self.customer2_no)
         self._emit(users=self.user2, object_id=self.customer1_no)
@@ -183,6 +218,7 @@ class NotificationDeliveryTest(unittest.TestCase):
                 )
 
     def test_deliver_pending_marks_success_and_omits_sensitive_content(self):
+        self._enable_email()
         self._emit(
             channels=("email",),
             title="电话 13800138000",
@@ -208,6 +244,7 @@ class NotificationDeliveryTest(unittest.TestCase):
 
     def test_third_failure_degrades_and_stops_retrying(self):
         self.assertEqual(notify.MAX_EMAIL_RETRY, 3)
+        self._enable_email()
         self._emit(channels=("email",))
 
         with patch.object(

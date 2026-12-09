@@ -21,7 +21,7 @@ from jobs import stale_job  # noqa: E402
 from models import (  # noqa: E402
     Customer, CustomerClaim, CustomerCoOwner, CustomerFollowup,
     CustomerRecycleCandidate, CustomerStageHistory, CustomerTransfer, Dept,
-    NotificationLog, OpLog, Role, User,
+    NotificationLog, OpLog, Role, User, set_setting,
 )
 from services import customer_coowner_service as coowners  # noqa: E402
 from services import customer_transfer_service as flow  # noqa: E402
@@ -157,6 +157,9 @@ class NotificationEventsTest(unittest.TestCase):
     def setUp(self):
         db.session.rollback()
         self._clean_business()
+        # 本文件专门覆盖「站内 + 邮件」两类行，显式打开邮件开关；
+        # 默认关闭与作业跳过由 test_notification_delivery 覆盖。
+        set_setting(notify.EMAIL_ENABLED_SETTING, "1")
         db.session.commit()
 
     def tearDown(self):

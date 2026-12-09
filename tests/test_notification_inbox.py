@@ -60,7 +60,8 @@ class NotificationInboxTest(unittest.TestCase):
             sess["_fresh"] = True
 
     def _add(self, user_id, event, *, channel="inapp", status="pending",
-             object_type="customer", object_id=None, created_at=None, minutes=0):
+             object_type="customer", object_id=None, created_at=None, minutes=0,
+             read_at=None):
         with self.app.app_context():
             row = NotificationLog(
                 user_id=user_id,
@@ -70,6 +71,7 @@ class NotificationInboxTest(unittest.TestCase):
                 object_id=object_id,
                 status=status,
                 created_at=created_at or (datetime.now() - timedelta(minutes=minutes)),
+                read_at=read_at,
             )
             db.session.add(row)
             db.session.commit()
@@ -154,12 +156,13 @@ class NotificationInboxTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertIn("/login", resp.headers.get("Location", ""))
 
-    def test_nav_badge_counts_only_current_user_pending(self):
-        self._add(self.a_id, "a.pending.1")
-        self._add(self.a_id, "a.pending.2")
-        self._add(self.a_id, "a.sent", status="sent")
+    def test_nav_badge_counts_only_current_user_unread_inapp(self):
+        self._add(self.a_id, "a.unread.1")
+        self._add(self.a_id, "a.unread.2", status="sent")
+        self._add(self.a_id, "a.read", read_at=datetime.now())
+        self._add(self.a_id, "a.email.unread", channel="email")
         for i in range(5):
-            self._add(self.b_id, f"b.pending.{i}")
+            self._add(self.b_id, f"b.unread.{i}")
 
         html = self.client.get("/notifications").get_data(as_text=True)
 
@@ -168,7 +171,19 @@ class NotificationInboxTest(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         self.assertEqual(match.group(1).strip(), "2")
-        self.assertNotIn("b.pending", html)
+        self.assertNotIn("b.unread", html)
+
+    def test_unread_filter_shows_only_unread_inapp(self):
+        self._add(self.a_id, "filter.unread", object_id="U-1")
+        self._add(self.a_id, "filter.read", object_id="R-1",
+                  read_at=datetime.now())
+        self._add(self.a_id, "filter.email", object_id="E-1", channel="email")
+
+        html = self.client.get("/notifications?unread=1").get_data(as_text=True)
+
+        self.assertIn("filter.unread", html)
+        self.assertNotIn("filter.read", html)
+        self.assertNotIn("filter.email", html)
 
     def test_empty_state(self):
         html = self.client.get("/notifications").get_data(as_text=True)

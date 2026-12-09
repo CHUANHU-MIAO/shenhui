@@ -3,14 +3,23 @@
 {% block crumb %}<span>账户</span><i>/</i><b>站内待办</b>{% endblock %}
 {% block content %}
 
-{# 一期只读：不标记已读、不改状态，只展示当前登录人自己的 notification_logs。 #}
+{# 只展示/操作当前登录人自己的 notification_logs；已读只看站内 inapp 行。 #}
 <div class="page-head">
   <div>
     <h1>站内待办</h1>
     <div class="sub">
-      共 <b>{{ total }}</b> 条记录 · 待处理 <b>{{ pending_count }}</b> 条
+      共 <b>{{ total }}</b> 条记录 · 未读 <b>{{ pending_count }}</b> 条
       · 仅展示当前登录人的通知
     </div>
+  </div>
+  <div class="act">
+    {% if pending_count %}
+    <form method="post" action="{{ url_for('notifications.mark_all_read') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ url_for('notifications.inbox', **base_args) }}">
+      <button class="btn sm" type="submit">全部标为已读</button>
+    </form>
+    {% endif %}
   </div>
 </div>
 
@@ -29,6 +38,12 @@
       {% for value, label in status_options %}
       <option value="{{ value }}" {{ 'selected' if filters.get('status') == value }}>{{ label }}</option>
       {% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
+    <select name="unread" aria-label="已读状态">
+      <option value="">全部已读状态</option>
+      <option value="1" {{ 'selected' if filters.get('unread') == '1' }}>仅未读</option>
     </select>
   </div>
   <div class="fb-i grow">
@@ -79,13 +94,29 @@
           <span class="badge {{ 'navy' if item.channel == 'email' else 'ok' }}">{{ channel_labels.get(item.channel, item.channel) }}</span>
         </td>
         <td>
+          {% if item.channel == 'inapp' %}
+            {% if item.read_at %}
+            <span class="badge ok">已读</span>
+            <div class="sub2">已读 {{ item.read_at.strftime('%m-%d %H:%M') }}</div>
+            {% else %}
+            <span class="badge warn">未读</span>
+            {% endif %}
+          {% else %}
           <span class="badge {{ 'warn' if item.status == 'pending' else 'ok' if item.status == 'sent' else 'danger' if item.status == 'failed' else '' }}">{{ status_labels.get(item.status, item.status) }}</span>
+          {% endif %}
           {% if item.error_message %}<div class="sub2" style="color:var(--danger)">{{ item.error_message }}</div>{% endif %}
         </td>
         <td class="actions nowrap">
           {% if item.object_type == 'customer' and item.object_id and module_enabled('customer') %}
           <a href="{{ url_for('customers.list_customers', q=item.object_id) }}">查看客户</a>
-          {% else %}
+          {% endif %}
+          {% if item.channel == 'inapp' and not item.read_at %}
+          <form method="post" action="{{ url_for('notifications.mark_read', nid=item.id) }}" style="display:inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <button class="btn ghost sm" type="submit">标记已读</button>
+          </form>
+          {% elif item.channel != 'inapp' and not (item.object_type == 'customer' and item.object_id and module_enabled('customer')) %}
           <span class="muted">—</span>
           {% endif %}
         </td>
@@ -94,7 +125,7 @@
       <tr><td colspan="6">
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h4"/></svg>
-          {% if filters.get('channel') or filters.get('status') or filters.get('event') %}
+          {% if filters.get('channel') or filters.get('status') or filters.get('event') or filters.get('unread') %}
           <p>没有符合筛选条件的待办</p>
           <span>换个筛选条件，或清除筛选查看全部 {{ total }} 条通知</span>
           <a class="btn sm ghost" href="{{ url_for('notifications.inbox') }}">清除筛选</a>

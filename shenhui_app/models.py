@@ -350,10 +350,15 @@ class ExportLog(db.Model):
 
 
 class NotificationLog(db.Model):
-    """站内/邮件通知发送日志，支撑重试与漏发排查。"""
+    """站内/邮件通知发送日志，支撑重试、已读状态与漏发排查。
+
+    ``channel='inapp'`` 的行本身即待办；``read_at IS NULL`` 表示未读。
+    ``channel='email'`` 的行为发送队列/副本，不使用 ``read_at``。
+    """
     __tablename__ = "notification_logs"
     __table_args__ = (
         db.Index("ix_notification_logs_user_sent", "user_id", "sent_at"),
+        db.Index("ix_notification_logs_user_read", "user_id", "read_at"),
     )
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(
@@ -365,6 +370,7 @@ class NotificationLog(db.Model):
     object_id = db.Column(db.String(64))
     status = db.Column(db.String(16), nullable=False, default="pending", index=True)
     sent_at = db.Column(db.DateTime)
+    read_at = db.Column(db.DateTime)  # inapp 已读时间；NULL = 未读
     error_message = db.Column(db.Text)
     retry_count = db.Column(db.Integer, nullable=False, default=0)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
