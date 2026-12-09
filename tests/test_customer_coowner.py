@@ -187,7 +187,11 @@ class CoownerBase(unittest.TestCase):
             pool_rules.PUBLIC if owner is None else pool_rules.PRIVATE)
         row.owner_id = owner.id if owner else None
         row.owner_name = owner.real_name if owner else None
-        row.dept_id = (dept.id if dept else (owner.dept_id if owner else self.dept1.id))
+        # D80：非私有客户不得有归属部门
+        if row.pool_status != pool_rules.PRIVATE:
+            row.dept_id = None
+        else:
+            row.dept_id = (dept.id if dept else (owner.dept_id if owner else self.dept1.id))
         row.release_reason = reason
         db.session.commit()
         return db.session.get(Customer, row.id)

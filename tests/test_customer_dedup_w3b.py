@@ -282,6 +282,7 @@ class TestTable71Dimensions(W3bBase):
         """第五行 公共池与已删除：名称/税号比对 → 阻断新增（D33）。"""
         with self.app.app_context():
             public = self._seed(PREFIX + "池内甲")
+            public.dept_id = None
             public.pool_status = "public"
             db.session.commit()
             hit = self._detect(PREFIX + "池内甲")

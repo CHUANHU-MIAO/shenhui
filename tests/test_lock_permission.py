@@ -272,7 +272,7 @@ class LockPermissionTest(unittest.TestCase):
                 self._fresh(locked.id).pool_status, pool_rules.LOCKED
             )
 
-    def test_lock_notifies_creator_with_inapp_and_email(self):
+    def test_lock_notifies_creator_with_inapp(self):
         customer = self._customer("NOTIFY", creator=self.creator)
         self._login(self.gm).post(
             f"/crm/public/{customer.id}/lock", data={"reason": "RISK"}
@@ -283,7 +283,8 @@ class LockPermissionTest(unittest.TestCase):
             object_id=customer.customer_no,
         ).all()
         self.assertEqual({row.user_id for row in rows}, {self.creator.id})
-        self.assertEqual({row.channel for row in rows}, {"inapp", "email"})
+        self.assertEqual({row.channel for row in rows}, {"inapp"},
+                         "一期邮件默认关闭，只发站内待办")
 
     def test_lock_without_creator_or_when_operator_is_creator_is_silent(self):
         missing = self._customer("NO-CREATOR")

@@ -689,10 +689,9 @@ class TestReview(RecycleBase):
             object_id=NO + "R010", event=recycle.EVENT_REVIEW_DONE).all()
         self.assertTrue(todos, "R2-11：复核结论生成站内待办")
         by_channel = {todo.channel: todo for todo in todos}
-        self.assertIn("inapp", by_channel, "站内待办为主通道")
+        self.assertEqual(set(by_channel), {"inapp"},
+                         "一期邮件外发默认关闭，只生成站内待办")
         self.assertEqual(by_channel["inapp"].status, "pending")
-        self.assertIn("email", by_channel, "邮件为提醒副本（失败可降级）")
-        self.assertEqual(by_channel["email"].status, "pending")
 
     def test_review_missing_candidate(self):
         u = self.users()

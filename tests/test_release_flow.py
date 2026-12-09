@@ -252,7 +252,8 @@ class ReleaseFlowTest(unittest.TestCase):
             release_service.EVENT_RELEASE_APPLIED, customer.customer_no
         )
         self.assertEqual({row.user_id for row in rows}, {self.manager_a.id})
-        self.assertEqual({row.channel for row in rows}, {"inapp", "email"})
+        self.assertEqual({row.channel for row in rows}, {"inapp"},
+                         "一期邮件默认关闭，只发站内待办")
 
     def test_manager_approval_releases_customer_and_notifies_applicant(self):
         customer = self.customer("A002", "D4释放审批通过客户")

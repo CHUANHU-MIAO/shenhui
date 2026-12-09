@@ -19,6 +19,7 @@ import unittest  # noqa: E402
 from app import create_app, init_db  # noqa: E402
 from domain.context import GM, MANAGER, STAFF, SUPER, PermissionContext  # noqa: E402
 from extensions import db  # noqa: E402
+from sqlalchemy.exc import IntegrityError  # noqa: E402
 from models import Customer, Dept, Permission, Role, User  # noqa: E402
 from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE,  # noqa: E402
                                  can_edit_customer, can_view_full_archive,
@@ -63,9 +64,10 @@ class PoolMaskingTest(unittest.TestCase):
                 db.session.add(pub)
             # 每次运行都把池客户复位到 D66 口径（public 无归属），
             # 否则历史运行留下的 dept_id 会跨次污染用例。
-            pub.pool_status = "public"
-            pub.owner_id = None
+            # D80：先清 dept 再切 public，避免 flush 时 public+dept 触发 CHECK
             pub.dept_id = None
+            pub.owner_id = None
+            pub.pool_status = "public"
             own = Customer.query.filter_by(customer_no="D63-OWN").first()
             if own is None:
                 own = Customer(customer_no="D63-OWN", name="D63自有客户",
@@ -194,26 +196,25 @@ class PoolMaskingTest(unittest.TestCase):
             self.assertTrue(pub.pool_status == "public")
             self.assertFalse(can_edit_customer(pub, ctx))
 
-    def test_edit_form_denied_for_manager_of_original_dept(self):
-        """即便公共池客户残留了 dept_id（历史数据/导入异常），原部门经理也不得编辑。
+    def test_public_pool_manager_edit_denied_and_residual_dept_rejected(self):
+        """公共池客户：原部门经理不可编辑；public+dept 残留态被 D80 约束拒绝。
 
-        D66 之后释放会清 `dept_id`，所以这里**手工造**出残留态，验证
-        `can_edit_customer` 的「公共池一律不可编辑」短路是**不依赖数据自洽**的
-        纵深防御；用例结束必须复原，否则会在库里留下 public+dept 的假数据，
-        让「非私有客户无归属部门」这条不变量在测试库层面失真。
+        D80 之后「非私有客户不得有归属部门」是库级约束，历史残留态已不可能存在；
+        本用例保留两层断言：manager 对无部门的公共池客户仍不可编辑，以及
+        手工写 public+dept 会被 CHECK 直接拒绝。
         """
         with self.app.app_context():
             pub = db.session.get(Customer, self.pub_id)
-            self.assertIsNone(pub.dept_id, "前置：D66 之后公共池客户本就没有部门")
-            pub.dept_id = self.dept_id           # 模拟历史残留
-            db.session.commit()
-            try:
-                ctx = PermissionContext.build(user_id=self.user_id,
-                                              dept_id=self.dept_id, role=MANAGER)
-                self.assertFalse(can_edit_customer(pub, ctx))
-            finally:
-                pub.dept_id = None
+            self.assertIsNone(pub.dept_id, "前置：公共池客户无归属部门")
+            ctx = PermissionContext.build(user_id=self.user_id,
+                                          dept_id=self.dept_id, role=MANAGER)
+            self.assertFalse(can_edit_customer(pub, ctx),
+                             "公共池客户即便无部门也不得由原部门经理编辑")
+            pub.dept_id = self.dept_id
+            with self.assertRaises(IntegrityError, msg="D80：public+dept 必须被库拒绝"):
                 db.session.commit()
+            db.session.rollback()
+            self.assertIsNone(db.session.get(Customer, self.pub_id).dept_id)
 
     def test_edit_form_of_public_customer_open_for_super_admin(self):
         """A2 裁定后：超管打开公共池客户的**完整档案**（编辑表单）是**预期行为**。
