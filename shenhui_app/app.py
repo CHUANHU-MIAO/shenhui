@@ -92,6 +92,8 @@ def create_app(config_class=Config):
     from blueprints.search import bp as search_bp
     from blueprints.custom_fields import bp as custom_fields_bp
     from blueprints.crm import bp as crm_bp
+    # 公共客户池导出（D98）：仅 GM/SUPER，独立于私有客户导出
+    from blueprints.crm_export import bp as crm_export_bp
     # 样品快递台账（V1.3 §11 / P0-8）：独立蓝图，权限挂在 customer 模块上，
     # 交付裁剪开关走 module_enabled('sample')（见 web/hooks.py::BLUEPRINT_MODULE）。
     from blueprints.samples import bp as samples_bp
@@ -106,7 +108,8 @@ def create_app(config_class=Config):
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
-        custom_fields_bp, crm_bp, samples_bp, grants_bp, attachments_bp, notifications_bp,
+        custom_fields_bp, crm_bp, crm_export_bp, samples_bp, grants_bp,
+        attachments_bp, notifications_bp,
     ):
         app.register_blueprint(bp)
 

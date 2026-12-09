@@ -5,9 +5,10 @@
 1. **A2**（客户 2026-12-08 裁定，`docs/待确认需求清单-发客户.md` A2 行）：
    公共池完整档案对**总经理与超管开放**；部门经理与员工仍只有
    「企业名称 + 所在地区」（V1.3 §5.1）。`locked`（D88）保持现状不动。
-2. **D44 导出授权矩阵**（V1.3 表 3-2 / 表 3-3）：主负责人可导、协办人默认
-   403、授权点 `customer.export` 放开协办维度；导出仍走统一数据范围函数，
-   软删客户与公共池不得出现在导出里。
+2. **D98 导出授权矩阵**（V1.3 表 3-3；D44 的「协办人默认不可导出」已作废）：
+   私有客户**能查看就能导出**（含协办人，不再要求 `customer.export`）；
+   公共池只有总经理/超管可导。导出仍走统一数据范围函数，
+   软删客户、公共池与锁定客户不得出现在私有导出里。
 3. **D18 导出日志与字段白名单**（表 14-1 / F1-6 / Q-export）：`ExportLog`
    的 `filter_snapshot` / `field_scope` / `row_count` 三项真实落库；默认 12 列
    且排除税号与联系人手机；白名单可配置且非法值回落默认。
@@ -322,24 +323,27 @@ class ExportAuthzTest(ExportAuthzBase):
         _headers, rows = self._table(resp)
         return [row[0] for row in rows]
 
-    def test_01_owner_exports_own_customers_only(self):
-        """主负责人可导；结果集不含协办客户、他部门、公共池、软删客户。"""
+    def test_01_owner_exports_own_and_coowned_customers(self):
+        """D98：主负责人可导本人主负责 + 有效协办；不含他部门/公共池/软删。"""
         client = self._client(self.ids["owner"])
         resp = client.get("/customers/export")
         names = self._names(resp)
         self.assertIn("T4自有客户一", names)
         self.assertIn("T4自有客户二", names)
-        self.assertNotIn("T4协办客户", names, "协办维度不得进导出（表 3-2）")
+        self.assertIn("T4协办客户", names, "D98：协办客户可见即可导")
         self.assertNotIn("T4乙部客户", names, "跨部门不得进导出")
         self.assertNotIn("T4公共池客户", names, "公共池不得进私有客户档案导出")
         self.assertNotIn("T4已删客户", names, "软删客户不得出现在导出里")
         self.assertNotIn("T4锁定客户", names)
 
-    def test_02_pure_coowner_export_forbidden(self):
-        """纯协办人（本人无主负责客户）导出 → 403，不是空 Excel。"""
+    def test_02_pure_coowner_exports_coowned(self):
+        """D98：纯协办人（本人无主负责客户）导出其协办客户 → 200。"""
         client = self._client(self.ids["co_only"])
         resp = client.get("/customers/export")
-        self.assertEqual(resp.status_code, 403)
+        names = self._names(resp)
+        self.assertIn("T4协办客户", names)
+        self.assertNotIn("T4自有客户一", names)
+        self.assertNotIn("T4乙部客户", names)
 
     def test_03_staff_without_any_customer_export_forbidden(self):
         """无授权点、又无本人主负责客户 → 403。"""
@@ -378,34 +382,32 @@ class ExportAuthzTest(ExportAuthzBase):
             self.assertNotIn("T4已删客户", names, key)
 
     def test_08_followup_export_matrix(self):
-        """跟进导出：主负责人 200、纯协办 403、含授权点 200、本部门经理 200。"""
+        """跟进导出跟随单客户可见性：主负责/协办/经理均可导（D98）。"""
         cid = self.cids["shared"]  # 协办客户：owner2 主负责，co_only/co_grant 协办
-        self.assertEqual(
-            self._client(self.ids["owner2"]).get(
-                f"/customers/{cid}/followups/export").status_code, 200)
-        self.assertEqual(
-            self._client(self.ids["co_only"]).get(
-                f"/customers/{cid}/followups/export").status_code, 403)
-        self.assertEqual(
-            self._client(self.ids["co_grant"]).get(
-                f"/customers/{cid}/followups/export").status_code, 200)
-        self.assertEqual(
-            self._client(self.ids["mgr"]).get(
-                f"/customers/{cid}/followups/export").status_code, 200)
+        for key in ("owner2", "co_only", "co_grant", "mgr"):
+            self.assertEqual(
+                self._client(self.ids[key]).get(
+                    f"/customers/{cid}/followups/export").status_code, 200, key)
 
-    def test_09_public_pool_followup_export_denied_for_all_roles(self):
-        """表 3-3「导出公共客户池」：员工/经理禁止，总经理需授权点。"""
-        for key in ("owner", "mgr", "gm"):
+    def test_09_public_pool_followup_export_only_gm_super(self):
+        """D98：公共池客户只有总经理/超管可导，员工/经理 403。"""
+        for key in ("owner", "mgr"):
             resp = self._client(self.ids[key]).get(
                 f"/customers/{self.cids['pub']}/followups/export")
             self.assertEqual(resp.status_code, 403, key)
+        for key in ("gm", "super"):
+            resp = self._client(self.ids[key]).get(
+                f"/customers/{self.cids['pub']}/followups/export")
+            self.assertEqual(resp.status_code, 200, key)
 
-    def test_10_list_page_hides_export_entry(self):
-        """导出入口按授权显隐（前端配合，服务端仍独立强制）。"""
+    def test_10_list_page_export_entry_visible_when_exportable(self):
+        """D98：有可见私有客户即可见导出入口（纯协办人也显示）；无客户不显示。"""
         co_body = self._client(self.ids["co_only"]).get("/customers").get_data(as_text=True)
-        self.assertNotIn("/customers/export", co_body)
+        self.assertIn("/customers/export", co_body)
         owner_body = self._client(self.ids["owner"]).get("/customers").get_data(as_text=True)
         self.assertIn("/customers/export", owner_body)
+        lonely_body = self._client(self.ids["lonely"]).get("/customers").get_data(as_text=True)
+        self.assertNotIn("/customers/export", lonely_body)
 
     def test_11_pure_functions_match_routes(self):
         with self.app.app_context():
@@ -419,15 +421,16 @@ class ExportAuthzTest(ExportAuthzBase):
                                                 grants={PermissionCode.CUSTOMER_EXPORT})
             ctx_gm = PermissionContext.build(user_id=self.ids["gm"],
                                              dept_id=self.dept_a_id, role=GM)
-            self.assertFalse(can_export_customers(ctx_co))
+            self.assertTrue(can_export_customers(ctx_co), "D98：纯协办人也可导出")
             self.assertTrue(can_export_customers(ctx_grant))
             self.assertTrue(can_export_customers(ctx_gm))
             self.assertFalse(can_export_customer(own1, ctx_co))  # 不是本人主负责
             self.assertTrue(can_export_customer(shared, ctx_grant))
-            self.assertFalse(can_export_customer(shared, ctx_co))
-            self.assertFalse(can_export_customer(pub, ctx_gm), "公共池导出需授权点")
+            self.assertTrue(can_export_customer(shared, ctx_co), "D98：协办客户可见即可导")
+            self.assertTrue(can_export_customer(pub, ctx_gm), "D98：公共池 GM 可导")
+            self.assertFalse(can_export_customer(pub, ctx_co), "D98：公共池员工不可导")
             ids = {row.id for row in customer_export_query(ctx_co).all()}
-            self.assertEqual(ids, set(), "纯协办人的导出范围为空")
+            self.assertEqual(ids, {self.cids["shared"]}, "纯协办人的导出范围=其协办客户")
 
 
 class ExportLogAndWhitelistTest(ExportAuthzBase):
@@ -451,7 +454,8 @@ class ExportLogAndWhitelistTest(ExportAuthzBase):
             self.assertEqual(snapshot["q"], "T4自有")
             self.assertEqual(snapshot["type"], "企业")
             self.assertFalse(snapshot["include_public"])
-            self.assertEqual(snapshot["export_scope"], "员工-仅本人主负责")
+            self.assertEqual(snapshot["export_scope"],
+                             "员工-可见私有客户（主负责∪协办）")
             keys = customer_excel.export_field_keys()
             self.assertEqual(log.field_scope, ",".join(keys))
             self.assertNotIn("tax_no", log.field_scope)

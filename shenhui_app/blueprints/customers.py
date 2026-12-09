@@ -73,8 +73,8 @@ def form_data():
 #   * 判定发生在任何落库动作之前（禁止先写库再报错）；
 #   * ctx 统一由 utils.context_factory.build_permission_context 构造。
 AUTHZ_DENIED = "无权操作该客户"
-# 导出被拒时的统一提示（表 3-2：协办人默认不可导出；表 3-3：导出按数据范围）
-EXPORT_DENIED = "无权导出客户档案（V1.3 表 3-2 / 表 3-3：协办人默认不可导出）"
+# 导出被拒时的统一提示（D98：私有客户能查看就能导出；公共池仅 GM/超管）
+EXPORT_DENIED = "无权导出客户档案（D98：私有客户能查看就能导出；公共池仅总经理/超管）"
 
 
 def authz_context():
@@ -829,9 +829,10 @@ def upload_followup_attachment(cid, fid):
 def export_followups(cid):
     """导出该客户全部有效跟进记录（客户要求"所有记录可查看可导出"）。
 
-    收口（D44）："可查看"不等于"可导出"。导出必须**同时**过两道：
-      1. §5.1 完整档案闸门（`can_view_full_archive`，公共池默认拦截）；
-      2. 导出授权（`can_export_customer`，协办人默认 403，授权点可放开）。
+    收口（D98）：跟进导出跟随**单客户可见性**。导出必须过两道：
+      1. §5.1 完整档案闸门（`can_view_full_archive`，公共池对员工/经理拦截）；
+      2. 导出授权（`can_export_customer`：私有客户可见即可导，含协办人；
+         公共池客户只有总经理/超管可导）。
     并按 F1-6 / 表 14-1 写 `ExportLog`（filter_snapshot / field_scope / row_count）。
     """
     from models import Customer, ExportLog
@@ -903,10 +904,10 @@ def upload_attachment(cid):
 def export_customers():
     """按当前筛选导出全部（不受分页限制），含所有启用的自定义字段列。
 
-    导出收口（D18 / D44）四件事，缺一不可：
-      1. **入口授权**：`can_export_customers` —— 协办人（本人无主负责客户）403；
-      2. **数据范围**：`customer_export_query` —— 与列表同源但**排除协办维度**，
-         软删客户在 SQL 层排除，公共池不进私有客户档案；
+    导出收口（D18 / D98）四件事，缺一不可：
+      1. **入口授权**：`can_export_customers` —— 有可见私有客户（主负责/协办）即可导；
+      2. **数据范围**：`customer_export_query` —— 与列表同源（含协办维度），
+         软删客户在 SQL 层排除，公共池/锁定客户不进私有客户档案；
       3. **字段白名单**：`utils.customer_excel.export_field_keys()`（设置页可配），
          默认 12 列并排除联系人手机与税号（表 2-2 / Q-export）；
       4. **导出日志**：`ExportLog` 写 filter_snapshot / field_scope / row_count
@@ -920,7 +921,7 @@ def export_customers():
     ctx = authz_context()
     if not can_export_customers(ctx):
         abort(403, description=EXPORT_DENIED)
-    # 导出与列表同口径：只导私有客户，公共池不进客户档案；但**不并协办**（表 3-2）。
+    # 导出与列表同口径：只导私有客户（含协办），公共池/锁定客户不混入。
     rows = customer_export_query(ctx, include_public=False)
     if q:
         from sqlalchemy import or_

@@ -2,6 +2,9 @@
 {% block title %}公共客户池{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><b>公共客户池</b>{% endblock %}
 {% block content %}
+{# D98：公共池导出只对总经理/超管渲染；服务端在 crm_export.public_export 独立 403。 #}
+{% set _pool_exporter = current_user.is_authenticated and current_user.role
+   and current_user.role.name in ('总经理', '超级管理员') %}
 
 <div class="page-head">
   <div>
@@ -14,6 +17,10 @@
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
     {% if can_review_recycle() %}
     <a class="btn ghost" href="{{ url_for('crm.recycle_list') }}">回收候选复核</a>
+    {% endif %}
+    {% if _pool_exporter %}
+    <a class="btn ghost"
+       href="{{ url_for('crm_export.public_export', q=filters.get('q', ''), region=filters.get('region', '')) }}">导出公共池</a>
     {% endif %}
     <a class="btn" href="{{ url_for('customers.list_customers') }}">私有客户</a>
   </div>
