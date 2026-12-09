@@ -4,10 +4,8 @@
 本文件只负责"发邮件"这一 I/O 边界。
 """
 import os
-import smtplib
 import sys
 from datetime import date
-from email.message import EmailMessage
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
@@ -20,69 +18,25 @@ from models import get_setting, set_setting  # noqa: E402
 from services import reminder_service as svc  # noqa: E402
 from utils.audit import write_log  # noqa: E402
 
+# SMTP 发送实现已迁到 utils/mailer.py（供通知服务复用），此处**只做委托**并保留
+# 模块级名字：``tests/test_settings_pages.py`` 既按 `reminder_job.send_mail` 打补丁，
+# 又按 `reminder_job.get_setting` 打补丁验证 ``smtp_security`` 的推断逻辑，因此委托
+# 函数必须把配置读取路由回**本模块**的 ``get_setting``（在调用时求值，补丁才生效）。
+from utils.mailer import _mail_error_hint as _mail_error_hint_impl  # noqa: E402
+from utils.mailer import send_mail as _send_mail_impl  # noqa: E402
+from utils.mailer import smtp_security as _smtp_security_impl  # noqa: E402
+
 
 def smtp_security(host, port):
-    """确定加密方式。老库只有 smtp_use_tls，按端口兼容推断。"""
-    mode = (get_setting("smtp_security", "") or "").strip()
-    if mode in ("starttls", "ssl", "none"):
-        return mode
-    if str(get_setting("smtp_use_tls", "0")) == "1":
-        return "starttls"
-    return "ssl" if port == 465 else ("starttls" if port == 587 else "none")
+    return _smtp_security_impl(host, port, getter=get_setting)
 
 
 def _mail_error_hint(exc, security, port):
-    """把 SMTP 的英文异常翻成经办人能照着改的提示。"""
-    text = str(exc)
-    low = text.lower()
-    if "unexpectedly closed" in low or "eof" in low or "connection reset" in low:
-        return (
-            f"连接被服务器关闭：加密方式与端口不匹配（当前 {security} / {port}）。"
-            "QQ、163 邮箱请用 SSL/TLS + 465；企业邮箱常用 STARTTLS + 587。"
-        )
-    if "535" in text or "authentication" in low or "auth" in low:
-        return "鉴权失败：请确认用的是邮箱授权码（不是登录密码），且发件账号与授权码匹配。"
-    if "timed out" in low or "timeout" in low or "refused" in low:
-        return "连接超时或被拒绝：检查服务器能否访问该 SMTP 地址与端口，以及防火墙放行情况。"
-    if "certificate" in low or "ssl" in low and "unknown" in low:
-        return "证书校验失败：服务器时间是否正确，或改用 STARTTLS + 587。"
-    return f"发送失败：{text}"
+    return _mail_error_hint_impl(exc, security, port)
 
 
 def send_mail(subject, body, recipient):
-    host = (get_setting("smtp_host", "") or "").strip()
-    recipient = (recipient or "").strip()
-    if not host or not recipient:
-        return False, "未配置 SMTP 或收件人"
-    try:
-        port = int(get_setting("smtp_port", "25") or 25)
-    except (TypeError, ValueError):
-        return False, "SMTP 端口必须是数字，请到「邮件设置」检查"
-    user = (get_setting("smtp_user", "") or "").strip()
-    password = get_setting("smtp_password", "") or ""
-    security = smtp_security(host, port)
-
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = user or "shenhui@local"
-    msg["To"] = recipient
-    msg.set_content(body)
-    try:
-        if security == "ssl":
-            server = smtplib.SMTP_SSL(host, port, timeout=15)
-        else:
-            server = smtplib.SMTP(host, port, timeout=15)
-        with server:
-            server.ehlo()
-            if security == "starttls":
-                server.starttls()
-                server.ehlo()
-            if user:
-                server.login(user, password)
-            server.send_message(msg)
-        return True, f"发送成功（{security} / {port}）"
-    except Exception as exc:
-        return False, _mail_error_hint(exc, security, port)
+    return _send_mail_impl(subject, body, recipient, getter=get_setting)
 
 
 def run():
