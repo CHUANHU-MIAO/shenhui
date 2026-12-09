@@ -1,17 +1,39 @@
 """自定义字段管理：在页面上增删改客户档案 / 合同的扩展字段，不用改表结构。
 
-权限跟着各自主模块的编辑权限走：能改客户的人管客户的字段（customer:edit），
-能改合同的人管合同的字段（contract:edit）。两套字段键空间互相独立。
+权限分两层（D47）：
+- 查看定义：跟着各自主模块的编辑权限走 —— customer:edit / contract:edit 即可进列表页；
+- 维护定义（新建 / 编辑 / 启停 / 删除）：仅系统管理员（超管）。
+  定义是全局口径，改一次影响所有人的表单、台账列与导入模板，不能按部门各自为政。
+两套字段键空间互相独立。
 """
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from flask_login import login_required
+from functools import wraps
 
-from decorators import module_permission
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+
+from decorators import is_super_admin, module_permission
 from domain.custom_field import FieldError, MAX_LIST_COLUMNS
 from repositories import custom_field_repo as repo
 from services import custom_field_service as svc
 
 bp = Blueprint("custom_fields", __name__)
+
+
+def admin_required(fn):
+    """字段定义维护入口只放系统管理员。
+
+    判定口径与 ``blueprints/settings.py`` 的 ``admin_required`` 完全一致：都调用
+    ``decorators.is_super_admin``，不另外维护一套角色名单。列表页不加这道锁，
+    普通员工仍可按 customer:edit / contract:edit 只读查看。
+    """
+
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not current_user.is_authenticated or not is_super_admin():
+            abort(403)
+        return fn(*args, **kwargs)
+
+    return wrapper
 
 
 @bp.before_request
@@ -80,6 +102,8 @@ def _render(biz):
         back_label=page["back"][1],
         return_label=page["return_label"],
         hint=page["hint"],
+        # 前端显隐只是观感：真正拦写在 admin_required 里（AGENTS §2.3）
+        can_manage=is_super_admin(),
         switch_url=url_for(BIZ_PAGES[svc.BIZ_CONTRACT if biz == svc.BIZ_CUSTOMER
                                    else svc.BIZ_CUSTOMER]["endpoints"][0]),
         switch_label=svc.label_of(svc.BIZ_CONTRACT if biz == svc.BIZ_CUSTOMER
@@ -145,28 +169,28 @@ def list_fields():
 
 @bp.route("/customers/fields/new", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@admin_required
 def create_field():
     return _create(svc.BIZ_CUSTOMER)
 
 
 @bp.route("/customers/fields/<int:fid>/edit", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@admin_required
 def edit_field(fid):
     return _edit(svc.BIZ_CUSTOMER, fid)
 
 
 @bp.route("/customers/fields/<int:fid>/toggle", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@admin_required
 def toggle_field(fid):
     return _toggle(svc.BIZ_CUSTOMER, fid)
 
 
 @bp.route("/customers/fields/<int:fid>/delete", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@admin_required
 def delete_field(fid):
     return _delete(svc.BIZ_CUSTOMER, fid)
 
@@ -182,27 +206,27 @@ def list_contract_fields():
 
 @bp.route("/contracts/fields/new", methods=["POST"])
 @login_required
-@module_permission("contract", "edit")
+@admin_required
 def create_contract_field():
     return _create(svc.BIZ_CONTRACT)
 
 
 @bp.route("/contracts/fields/<int:fid>/edit", methods=["POST"])
 @login_required
-@module_permission("contract", "edit")
+@admin_required
 def edit_contract_field(fid):
     return _edit(svc.BIZ_CONTRACT, fid)
 
 
 @bp.route("/contracts/fields/<int:fid>/toggle", methods=["POST"])
 @login_required
-@module_permission("contract", "edit")
+@admin_required
 def toggle_contract_field(fid):
     return _toggle(svc.BIZ_CONTRACT, fid)
 
 
 @bp.route("/contracts/fields/<int:fid>/delete", methods=["POST"])
 @login_required
-@module_permission("contract", "edit")
+@admin_required
 def delete_contract_field(fid):
     return _delete(svc.BIZ_CONTRACT, fid)

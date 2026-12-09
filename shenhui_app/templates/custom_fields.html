@@ -30,7 +30,7 @@
             <th style="width:56px">列表</th>
             <th class="right" style="width:64px">已填</th>
             <th style="width:64px">状态</th>
-            <th style="width:130px"></th>
+            {% if can_manage %}<th style="width:130px"></th>{% endif %}
           </tr></thead>
           <tbody>
             {% for row in rows %}
@@ -42,6 +42,7 @@
               <td>{% if f.show_in_list %}<span class="badge ac">显示</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
               <td class="right num">{{ row.count }}</td>
               <td>{% if f.status == '启用' %}<span class="badge ok">启用</span>{% else %}<span class="badge">停用</span>{% endif %}</td>
+              {% if can_manage %}
               <td class="actions nowrap">
                 <a href="{{ urls.list }}?edit={{ f.id }}">编辑</a>
                 <form method="post" action="{{ url_for(urls.toggle, fid=f.id) }}" style="display:inline">
@@ -54,13 +55,18 @@
                   <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
                 </form>
               </td>
+              {% endif %}
             </tr>
             {% else %}
-            <tr><td colspan="7">
+            <tr><td colspan="{{ 7 if can_manage else 6 }}">
               <div class="empty">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M9 10v9"/></svg>
                 <p>还没有自定义字段</p>
+                {% if can_manage %}
                 <span>右侧可以加第一个，比如{% if biz == 'customer' %}「开户银行」「合作年限」「推荐人」{% else %}「项目编号」「付款节点」「履约保证金」{% endif %}</span>
+                {% else %}
+                <span>字段定义由系统管理员维护，需要新增请联系管理员。</span>
+                {% endif %}
               </div>
             </td></tr>
             {% endfor %}
@@ -82,6 +88,7 @@
   </div>
 
   <div>
+    {% if can_manage %}
     <form method="post" class="card"
           action="{{ url_for(urls.edit, fid=editing.id) if editing else urls.create }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -122,6 +129,16 @@
         {% if not editing %}<span class="muted small">添加后立即生效</span>{% endif %}
       </div>
     </form>
+    {% else %}
+    <div class="card">
+      <h2>字段定义由系统管理员维护</h2>
+      <p class="muted small" style="margin-top:8px">
+        新增、编辑、启停、删除字段属于全局口径，会影响所有人在表单、台账与导入模板里看到的列，
+        因此只开放给系统管理员。这里仍可查看已配置的字段、类型与已填数据量；
+        需要调整请联系系统管理员。
+      </p>
+    </div>
+    {% endif %}
   </div>
 </div>
 
