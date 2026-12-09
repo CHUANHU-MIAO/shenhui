@@ -54,6 +54,7 @@ from domain.context import GM, MANAGER, SUPER
 from extensions import db
 from models import (Customer, CustomerRecycleCandidate, NotificationLog, Role,
                     User)
+from utils import data_scope as scope_guard
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.people import user_name
@@ -350,6 +351,12 @@ def review(candidate_id, decision, actor=None, reason="", release_reason="",
         raise RecycleError("客户不存在或已删除，不能复核")
 
     ctx = build_permission_context(actor)
+    try:
+        # 统一数据范围出口：释放与改派都会写客户归属，复核前先按 PK-07
+        # 同口径校验客户；单条入口仍保持既有的权限不足 403 语义。
+        scope_guard.assert_all_in_scope(customer, ctx)
+    except scope_guard.ScopeViolationError as exc:
+        _deny(str(exc))
     if not can_review_customer(customer, ctx=ctx):
         _deny("无权复核该客户的回收候选（V1.3 权限表：员工禁止、"
               "部门经理限本部门、总经理允许）")

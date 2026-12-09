@@ -93,6 +93,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -104,7 +105,7 @@ from domain.context import GM, MANAGER, STAFF, SUPER, PermissionContext
 from domain.data_scope import (ANON, DataScope, ScopeTier, combine,
                                led_dept_ids, resolve_roles)
 from extensions import db
-from models import Dept
+from models import Customer, Dept
 from utils.context_factory import build_permission_context
 
 __all__ = [
@@ -114,6 +115,7 @@ __all__ = [
     "ScopeModelError",
     "ScopeViolationError",
     "SystemCall",
+    "assert_all_in_scope",
     "assert_in_scope",
     "current_context",
     "role_tiers",
@@ -210,7 +212,17 @@ class ScopeModelError(TypeError):
 
 
 class ScopeViolationError(Exception):
-    """对象越出当前数据范围（批量校验用，PK-07 据此**整体拒绝**该批）。"""
+    """对象越出当前数据范围（批量校验用，PK-07 据此**整体拒绝**该批）。
+
+    ``out_of_scope_ids`` / ``reasons`` 供调用方直接组装错误响应，避免只有一段
+    无法机读的文本。单对象旧调用仍可只传 ``message``。
+    """
+
+    def __init__(self, message: str, *, out_of_scope_ids: Iterable[Any] = (),
+                 reasons: dict[Any, str] | None = None):
+        super().__init__(message)
+        self.out_of_scope_ids = tuple(out_of_scope_ids)
+        self.reasons = dict(reasons or {})
 
 
 # ---------------------------------------------------------------- 上下文解析
@@ -430,7 +442,8 @@ def scoped(query: Any, model: Any, ctx: Any = None, *,
 
 
 def visible(obj: Any, ctx: Any = None, *, system_call: Any = None,
-            extra_scope: DataScope | None = None) -> bool:
+            extra_scope: DataScope | None = None,
+            dept_rows: Any = None) -> bool:
     """单对象是否在当前数据范围内（**取代** ``utils/scope.in_scope``）。
 
     与 :func:`scoped` **同口径**：``dept_ids`` 与 ``self_`` 之间是 OR，
@@ -446,7 +459,8 @@ def visible(obj: Any, ctx: Any = None, *, system_call: Any = None,
     _require_scopeable(model, has_dept, has_owner)
 
     resolved = _resolve_ctx(ctx, system_call)
-    scope = _combine_extra_scope(scope_of(resolved), extra_scope)
+    scope = _combine_extra_scope(
+        scope_of(resolved, dept_rows=dept_rows), extra_scope)
     if scope.all:
         return True
     return scope.allows(
@@ -454,6 +468,73 @@ def visible(obj: Any, ctx: Any = None, *, system_call: Any = None,
         dept_id=getattr(obj, "dept_id", None) if has_dept else None,
         owner_id=getattr(obj, "owner_id", None) if has_owner else None,
     )
+
+
+def assert_all_in_scope(objs_or_ids: Any, ctx: Any = None, *,
+                        system_call: Any = None,
+                        extra_scope: DataScope | None = None) -> list[Any]:
+    """整批数据范围校验（PK-07 唯一入口）。
+
+    接受 Customer 对象、客户 id，或二者混合的可迭代对象。id 会先解析成
+    Customer；任一条不存在、无法解析或越出当前数据范围，都汇总抛
+    :class:`ScopeViolationError`，调用方据此在**任何业务写库前**整批拒绝。
+
+    同一个上下文只解析一次部门树，逐条判定仍复用 :func:`visible` / PK-04 的
+    ``DataScope.allows`` 口径。返回按入参顺序解析后的对象，空批次返回空列表。
+    """
+    if (isinstance(objs_or_ids, (str, bytes))
+            or not isinstance(objs_or_ids, Iterable)
+            or hasattr(objs_or_ids, "owner_id")
+            or hasattr(objs_or_ids, "dept_id")):
+        items = [objs_or_ids]
+    else:
+        items = list(objs_or_ids)
+    if not items:
+        return []
+
+    resolved_ctx = _resolve_ctx(ctx, system_call)
+    dept_rows = _load_dept_rows()
+    resolved: list[Any] = []
+    violations: list[tuple[Any, str]] = []
+    seen_ids: set[Any] = set()
+
+    for item in items:
+        obj = item
+        if not hasattr(item, "owner_id") and not hasattr(item, "dept_id"):
+            customer_id = _as_int(item)
+            obj = db.session.get(Customer, customer_id) if customer_id else None
+            if obj is None:
+                violations.append((
+                    item,
+                    f"客户 id={item!r} 不存在或无法解析，不能确认数据范围",
+                ))
+                continue
+
+        obj_id = getattr(obj, "id", None)
+        if obj_id in seen_ids:
+            continue
+        seen_ids.add(obj_id)
+
+        if not visible(
+                obj, resolved_ctx, extra_scope=extra_scope,
+                dept_rows=dept_rows):
+            violations.append((
+                obj_id,
+                f"{type(obj).__name__} id={obj_id!r} 超出当前数据范围",
+            ))
+            continue
+        resolved.append(obj)
+
+    if violations:
+        reasons = {obj_id: reason for obj_id, reason in violations}
+        ids = [obj_id for obj_id, _reason in violations]
+        detail = "；".join(reason for _obj_id, reason in violations)
+        raise ScopeViolationError(
+            f"批量数据范围校验失败，整批拒绝（PK-07）；越权 ID：{ids}；{detail}",
+            out_of_scope_ids=ids,
+            reasons=reasons,
+        )
+    return resolved
 
 
 def scoped_or_404(model: Any, obj_id: Any, ctx: Any = None, *,
@@ -486,7 +567,11 @@ def assert_in_scope(obj: Any, ctx: Any = None, *, system_call: Any = None,
     不得在循环里静默跳过越权条目。
     """
     if not visible(obj, ctx, system_call=system_call, extra_scope=extra_scope):
+        obj_id = getattr(obj, "id", None)
+        reason = f"{type(obj).__name__} id={obj_id!r} 越出当前数据范围"
         raise ScopeViolationError(
-            f"{type(obj).__name__} id={getattr(obj, 'id', None)!r} 越出当前数据范围"
-            "（PK-07：权限范围类错误 → 整批拒绝）")
+            reason + "（PK-07：权限范围类错误 → 整批拒绝）",
+            out_of_scope_ids=[obj_id],
+            reasons={obj_id: reason},
+        )
     return obj

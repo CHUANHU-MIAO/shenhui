@@ -39,6 +39,7 @@ from domain import customer_pool as pool_rules
 from extensions import db
 from models import (Customer, CustomerClaim, CustomerCoOwner, CustomerTransfer,
                      Role, User, get_setting, sync_customer_segment)
+from utils import data_scope as scope_guard
 from utils.audit import write_log
 from utils.people import user_name
 
@@ -613,6 +614,49 @@ def _owned_private_customer_ids(from_user, customer_ids=None):
     return [row[0] for row in query.with_entities(Customer.id).all()]
 
 
+def _batch_customers_for_scope(from_user, customer_ids, actor):
+    """解析整批客户并在任何业务校验/写库前做统一范围预检。
+
+    ``customer_ids is None``（或空集合，兼容旧调用方）时先解析该员工名下全部
+    私有客户，再对解析结果整体校验；显式 ID 则保留原请求顺序，不先按
+    owner/pool_status 静默过滤，否则越权条目会在进入校验前消失。
+    """
+    requested = []
+    if customer_ids is not None:
+        seen = set()
+        for raw in customer_ids:
+            try:
+                cid = int(str(raw).strip())
+            except (TypeError, ValueError):
+                cid = raw
+            if cid in seen:
+                continue
+            seen.add(cid)
+            requested.append(cid)
+
+    if not requested:
+        customers = (
+            Customer.query
+            .filter(
+                Customer.owner_id == from_user.id,
+                Customer.pool_status == pool_rules.PRIVATE,
+                Customer.is_deleted.is_(False),
+            )
+            .order_by(Customer.id)
+            .all()
+        )
+    else:
+        numeric_ids = [cid for cid in requested if isinstance(cid, int)]
+        rows = (
+            Customer.query.filter(Customer.id.in_(numeric_ids)).all()
+            if numeric_ids else []
+        )
+        by_id = {row.id: row for row in rows}
+        customers = [by_id.get(cid, cid) for cid in requested]
+
+    return scope_guard.assert_all_in_scope(customers, actor)
+
+
 def batch_release_detailed(from_user, actor=None, reason="", note="",
                            customer_ids=None):
     """R6-4：批量释放，**逐条记录、逐条结果**，单条失败不整批回滚。
@@ -621,19 +665,26 @@ def batch_release_detailed(from_user, actor=None, reason="", note="",
     savepoint 包住，某条失败只回滚该条并在结果里单列原因，已成功的条目照常落库。
     """
     actor = actor or current_user
+    customers = _batch_customers_for_scope(from_user, customer_ids, actor)
     try:
         reason_code = pool_rules.require_release_reason(reason)
     except pool_rules.PoolRuleError as exc:
         raise TransferError(str(exc)) from None
 
-    ids = _owned_private_customer_ids(from_user, customer_ids)
     outcome = BatchOutcome()
-    for cid in ids:
+    for requested in customers:
+        cid = requested.id
         try:
             with db.session.begin_nested():
                 customer = _locked_customer(cid)
-                if customer is None or customer.pool_status != pool_rules.PRIVATE:
-                    raise TransferError("客户已不在私有状态，跳过")
+                if customer is None:
+                    raise TransferError("客户不存在")
+                if customer.is_deleted:
+                    raise TransferError("客户已逻辑删除，不可释放")
+                if customer.owner_id != from_user.id:
+                    raise TransferError("客户不属于待交接员工，不可释放")
+                if customer.pool_status != pool_rules.PRIVATE:
+                    raise TransferError("客户已不在私有状态，不可释放")
                 from_user_obj = customer.owner
                 old_dept_id = customer.dept_id
                 customer.owner_id = None
@@ -671,14 +722,21 @@ def batch_transfer_detailed(from_user, to_user, actor=None, reason="离职批量
     写进结果），其余条目照常落库；不整批单事务回滚。
     """
     actor = actor or current_user
-    ids = _owned_private_customer_ids(from_user, customer_ids)
+    customers = _batch_customers_for_scope(from_user, customer_ids, actor)
     outcome = BatchOutcome(to_user=to_user)
-    for cid in ids:
+    for requested in customers:
+        cid = requested.id
         try:
             with db.session.begin_nested():
                 customer = _locked_customer(cid)
-                if customer is None or customer.pool_status != pool_rules.PRIVATE:
-                    raise TransferError("客户已不在私有状态，跳过")
+                if customer is None:
+                    raise TransferError("客户不存在")
+                if customer.is_deleted:
+                    raise TransferError("客户已逻辑删除，不可移交")
+                if customer.owner_id != from_user.id:
+                    raise TransferError("客户不属于待交接员工，不可移交")
+                if customer.pool_status != pool_rules.PRIVATE:
+                    raise TransferError("客户已不在私有状态，不可移交")
                 reason_text = validate_receiver_for_customer(customer, to_user)
                 if reason_text:
                     raise TransferError(reason_text)

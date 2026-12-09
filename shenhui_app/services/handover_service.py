@@ -31,7 +31,9 @@ from models import (
     Contract, Customer, CustomerFollowup, CustomerTransfer, ExpiryItem,
     HandoverBatch, HandoverBatchItem, sync_customer_segment,
 )
+from utils import data_scope as scope_guard
 from utils.audit import write_log
+from utils.data_scope import ScopeViolationError
 
 # (key, 名称, 说明) —— 顺序即页面展示顺序
 SCOPES = [
@@ -77,6 +79,20 @@ def apply(from_user, to_user, scopes, actor):
     scopes = [s for s in scopes if s in SCOPE_KEYS]
     name = to_user.real_name
     moved = {key: 0 for key in scopes}
+    customer_rows = []
+    if "customers" in scopes:
+        # 客户范围必须在任何作用域写库前整体校验；否则合同先成功、客户批次
+        # 再因越权失败，会留下半批次结果。
+        customer_rows = Customer.query.filter(
+            Customer.owner_id == from_user.id,
+            Customer.pool_status == "private",
+            Customer.is_deleted.is_(False),
+        ).all()
+        try:
+            scope_guard.assert_all_in_scope(customer_rows, actor)
+        except ScopeViolationError:
+            db.session.rollback()
+            raise
 
     if "contracts" in scopes:
         rows = Contract.query.filter_by(owner_id=from_user.id).all()
@@ -91,11 +107,7 @@ def apply(from_user, to_user, scopes, actor):
         # D66 不变量：只有私有客户才有归属部门。这里必须显式过滤池状态与软删，
         # 否则历史上「public + owner」的脏行会被顺手改成新部门，把残留又造回来。
         # D46/R3-3：逐条写归属流水（与 flow.transfer 同口径）。
-        rows = Customer.query.filter(
-            Customer.owner_id == from_user.id,
-            Customer.pool_status == "private",
-            Customer.is_deleted.is_(False),
-        ).all()
+        rows = customer_rows
         for row in rows:
             old_dept_id = row.dept_id
             row.owner_id = to_user.id
@@ -224,9 +236,14 @@ def apply_batch_transfer(batch, leaving, to_user, actor, reason="离职批量移
     """R6-3：批次内一键批量移交——逐条校验接收人、失败单列原因、成功即落库。"""
     from services import customer_transfer_service as flow
 
-    outcome = flow.batch_transfer_detailed(
-        leaving, to_user, actor=actor, reason=reason,
-        customer_ids=customer_ids, note="离职批量移交")
+    try:
+        outcome = flow.batch_transfer_detailed(
+            leaving, to_user, actor=actor, reason=reason,
+            customer_ids=customer_ids, note="离职批量移交")
+    except ScopeViolationError:
+        # 越权是批次级错误：连调用方已 flush 的交接批次快照一并回滚。
+        db.session.rollback()
+        raise
 
     for item in outcome.items:
         db.session.add(HandoverBatchItem(
@@ -247,8 +264,13 @@ def apply_batch_release(batch, leaving, actor, reason="", customer_ids=None, not
     """R6-4：批次内一键批量释放——统一原因、逐条记录、逐条结果。"""
     from services import customer_transfer_service as flow
 
-    outcome = flow.batch_release_detailed(
-        leaving, actor=actor, reason=reason, customer_ids=customer_ids, note=note)
+    try:
+        outcome = flow.batch_release_detailed(
+            leaving, actor=actor, reason=reason, customer_ids=customer_ids,
+            note=note)
+    except ScopeViolationError:
+        db.session.rollback()
+        raise
 
     for item in outcome.items:
         db.session.add(HandoverBatchItem(

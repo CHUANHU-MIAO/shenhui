@@ -33,6 +33,7 @@ from utils.customer_scope import (can_approve_claim, can_release_or_lock,
                                   can_transfer, crm_mode, in_scope,
                                   in_sales_scope, public_masked, public_query,
                                   public_segment_scope_label, role_of)
+from utils.data_scope import ScopeViolationError
 
 bp = Blueprint("crm", __name__)
 
@@ -744,17 +745,31 @@ def handover(uid):
         if not pool_rules.is_release_reason(reason):
             flash("批量释放必须选择释放原因（表 5-4 字典编码），未做任何变更", "error")
             return redirect(url_for("crm.handover", uid=uid))
-        n = flow.batch_release(leaving, actor=current_user, reason=reason,
-                               note=(request.form.get("note") or "").strip(),
-                               customer_ids=ids or None)
-        flash(f"已释放 {n} 家客户到公共池", "success")
+        try:
+            outcome = flow.batch_release_detailed(
+                leaving, actor=current_user, reason=reason,
+                note=(request.form.get("note") or "").strip(),
+                customer_ids=ids or None)
+        except ScopeViolationError as exc:
+            flash(f"批量释放已整体拒绝，未写入任何数据：{exc}", "error")
+            return redirect(url_for("crm.handover", uid=uid))
+        flash(f"已释放 {outcome.ok_count} 家客户到公共池", "success")
+        for item in outcome.failures:
+            flash(f"{item.customer_name or item.customer_id}：{item.reason}", "error")
     elif mode == "transfer":
         to = db.session.get(User, request.form.get("to_user_id", type=int))
         if to is None:
             flash("接收人无效", "error")
             return redirect(url_for("crm.handover", uid=uid))
-        n = flow.batch_transfer(leaving, to, customer_ids=ids or None)
-        flash(f"已移交 {n} 家客户给 {to.real_name}", "success")
+        try:
+            outcome = flow.batch_transfer_detailed(
+                leaving, to, actor=current_user, customer_ids=ids or None)
+        except ScopeViolationError as exc:
+            flash(f"批量移交已整体拒绝，未写入任何数据：{exc}", "error")
+            return redirect(url_for("crm.handover", uid=uid))
+        flash(f"已移交 {outcome.ok_count} 家客户给 {to.real_name}", "success")
+        for item in outcome.failures:
+            flash(f"{item.customer_name or item.customer_id}：{item.reason}", "error")
     else:
         flash("请选择移交或释放", "error")
         return redirect(url_for("crm.handover", uid=uid))
