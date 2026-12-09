@@ -15,25 +15,37 @@
       action="{{ url_for('customers.edit_customer', cid=customer.id) if customer else url_for('customers.new_customer') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
+  {% if coowner_mode %}<input type="hidden" name="coowner_edit" value="1">{% endif %}
+
+  {# A3：协办人编辑态 —— 只白名单业务字段可编辑，其余控件 disabled（服务端仍
+     用 filter_coowner_update 独立强制：任何非白名单字段的变更整次拒绝）。 #}
+  {% set ro = 'disabled' if coowner_mode else '' %}
+  {% set ro_title = '协办人只能修改业务字段：行业 / 地区 / 地区编码 / 客户类型 / 地址 / 备注（V1.3 表 3-2）' if coowner_mode else '' %}
+  {% if coowner_mode %}
+  <div class="fsec" style="border-color:var(--warn)">
+    <div class="fsh"><span class="n">!</span>协办人编辑·
+      <span class="hint">你以协办人身份编辑本客户，只能修改业务字段（行业 / 地区 / 地区编码 / 客户类型 / 地址 / 备注），其余字段只读；服务端同样强制，越界整次拒绝。</span></div>
+  </div>
+  {% endif %}
 
   <div class="fsec">
     <div class="fsh"><span class="n">1</span>基本资料<span class="hint">编号留空时保存自动生成</span></div>
     <div class="form-grid cols-3">
-      <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}"></div>
-      <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" required></div>
-      <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}" class="mono" placeholder="18 位，选填"></div>
-      <div class="field"><label>纳税人识别号（税号）</label><input name="tax_no" value="{{ get('tax_no') }}" class="mono" placeholder="留空时按信用代码派生"></div>
+      <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}" {{ ro }} title="{{ ro_title }}"></div>
+      <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" {{ ro }} title="{{ ro_title }}"{% if not coowner_mode %} required{% endif %}></div>
+      <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}" class="mono" placeholder="18 位，选填" {{ ro }} title="{{ ro_title }}"></div>
+      <div class="field"><label>纳税人识别号（税号）</label><input name="tax_no" value="{{ get('tax_no') }}" class="mono" placeholder="留空时按信用代码派生" {{ ro }} title="{{ ro_title }}"></div>
       <div class="field"><label>客户类型</label><select name="type"><option value="">请选择</option>
         {% set opts = dict_options('customer_type') %}
         {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
         {% if get('type') and get('type') not in opts|map(attribute=0)|list %}<option value="{{ get('type') }}" selected>{{ get('type') }}（历史值）</option>{% endif %}
       </select></div>
-      <div class="field"><label>客户等级</label><select name="level"><option value="">请选择</option>
+      <div class="field"><label>客户等级</label><select name="level" {{ ro }} title="{{ ro_title }}"><option value="">请选择</option>
         {% set opts = dict_options('customer_level') %}
         {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('level')==v }}>{{ l }}</option>{% endfor %}
         {% if get('level') and get('level') not in opts|map(attribute=0)|list %}<option value="{{ get('level') }}" selected>{{ get('level') }}（历史值）</option>{% endif %}
       </select></div>
-      <div class="field"><label>状态</label><select name="status">
+      <div class="field"><label>状态</label><select name="status" {{ ro }} title="{{ ro_title }}">
         {% for t in ['合作中','潜在客户','已终止'] %}<option value="{{ t }}" {{ 'selected' if get('status','合作中')==t }}>{{ t }}</option>{% endfor %}</select></div>
       {% if customer %}
       {# D68：阶段变更统一走客户详情页的「阶段变更」入口 —— R1-6 的成交日期/判定依据、
@@ -69,8 +81,8 @@
       <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
       <div class="field"><label>地区编码</label><input name="region_code" value="{{ get('region_code') }}" class="mono" placeholder="行政区划代码，如 130400，选填"></div>
       <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
-      <div class="field"><label>联系人</label><input name="contact_name" value="{{ get('contact_name') }}" placeholder="选填，建档即写主联系人"></div>
-      <div class="field"><label>联系电话</label><input name="contact_phone" value="{{ get('contact_phone') }}" class="mono" placeholder="选填；查重会按标准化后精确比对"></div>
+      <div class="field"><label>联系人</label><input name="contact_name" value="{{ get('contact_name') }}" placeholder="选填，建档即写主联系人" {{ ro }} title="{{ ro_title }}"></div>
+      <div class="field"><label>联系电话</label><input name="contact_phone" value="{{ get('contact_phone') }}" class="mono" placeholder="选填；查重会按标准化后精确比对" {{ ro }} title="{{ ro_title }}"></div>
       {% if customer %}
       {# R1-8：归属只能经移交变更，编辑页只做只读展示，不下发可提交的归属控件 #}
       <div class="field"><label>责任人</label>
@@ -146,6 +158,7 @@
   <div class="fsec">
     <div class="fsh"><span class="n">{{ 4 if has_cf else 3 }}</span>资料与备注</div>
     <div class="form-grid cols-3">
+      {% if not coowner_mode %}
       <div class="field full">
         <label>{{ '追加客户资料' if customer else '客户资料 / 附件' }}</label>
         {% call file_upload('files', 'customerFiles', multiple=True,
@@ -153,6 +166,14 @@
               empty='未选择文件（可多选）',
               hint='可多选；支持 PDF / 图片 / Word / PPT / Excel / 压缩包，单个文件不超过 20MB。') %}{% endcall %}
       </div>
+      {% else %}
+      {# A3：附件上传不在协办人白名单内（表 3-2 附件走独立的 can_write_followup 通道），
+         编辑表单不为其下发附件控件，避免"能选却存不上"的假入口。 #}
+      <div class="field full">
+        <label>客户资料 / 附件</label>
+        <div class="muted small">协办人编辑不含附件上传；如需上传附件请走客户详情页（主负责人与协办人均可）。</div>
+      </div>
+      {% endif %}
       <div class="field full"><label>备注</label><textarea name="remark" placeholder="合作背景、开票偏好、对接人">{{ get('remark') }}</textarea></div>
     </div>
   </div>

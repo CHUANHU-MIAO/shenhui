@@ -12,6 +12,7 @@ from repositories import customer_repo as repo
 from domain import customer as rules
 from domain.context import GM, MANAGER, STAFF, SUPER
 from services import customer_service as svc
+from services import customer_coowner_edit as coowner_edit
 from services import customer_delete_service as delete_svc
 from services import customer_import_service as import_svc
 from services import customer_relation_service as relation_svc
@@ -95,19 +96,33 @@ def _scope_allowed(customer, checker):
 
 
 def require_edit_scope(customer):
-    """编辑客户主数据及其从属数据（联系人 / 附件 / 自定义字段值）前的强制授权。
+    """编辑客户**从属数据**（联系人 / 附件 / 自定义字段值）前的强制授权。
 
     依据 V1.3 表 3-3「编辑客户」：销售员工仅本人主负责、部门经理本部门、
-    总经理全部；协办人不得编辑客户主数据 —— 与 can_edit_customer 语义一致。
+    总经理全部；协办人不得改客户档案及其从属数据 —— 与 can_edit_customer 一致。
 
-    口径说明（D43）：V1.3 表 3-2 line 347 同时写协办人可「查看完整档案、
-    **编辑业务字段**、填写进展、上传附件」，与表 3-3 line 373「编辑客户：仅本人
-    主负责」存在冲突，且基线未定义「业务字段」的字段清单。当前按**严格解**
-    处理（协办人一律 403，过度限制比过度放权安全）；待 D43 澄清字段清单后
-    再做字段级授权，本波不改行为。
+    A3 例外（2026-12-09 客户裁定）：协办人对**客户业务字段**的字段级编辑权
+    由 ``edit_customer`` 单独放行（白名单见 ``services/customer_coowner_edit.py``），
+    **不**放宽本函数 —— 联系人 / 自定义字段值等从属数据仍用本函数严格判定，
+    协办人一律 403。因此本函数保持原口径不变。
     """
     if not _scope_allowed(customer, can_edit_customer):
         abort(403, description=AUTHZ_DENIED)
+
+
+def coowner_can_edit(customer) -> bool:
+    """A3：当前用户是否可进入该客户的**协办人业务字段编辑**通道。
+
+    仅在「非主负责/GM/经理编辑权、但确为有效协办人」时为真；返回真不代表全部
+    字段可改 —— 字段级白名单在 ``edit_customer`` 里用 ``filter_coowner_update``
+    强制（服务端，前端隐藏控件不算数）。
+    """
+    ctx = authz_context()
+    if ctx.role != STAFF:
+        return False
+    if ctx.user_id is None:
+        return False
+    return coowner_edit.is_active_coowner(customer, ctx.user_id)
 
 
 def require_followup_scope(customer):
@@ -157,6 +172,8 @@ def render_form(customer=None, data=None, confirm_key_change=False,
         if not owner_label and customer.owner_id:
             owner_label = f"#{customer.owner_id}"
     dept_label = customer.dept.name if (customer is not None and customer.dept) else ""
+    # A3：协办人编辑态 —— 只白名单字段可编辑，其余 render 为只读（模板据此收口）。
+    coowner_mode = bool(customer is not None and coowner_can_edit(customer))
     return render_template(
         "customer_form.html",
         customer=customer,
@@ -165,6 +182,8 @@ def render_form(customer=None, data=None, confirm_key_change=False,
         types=CUSTOMER_TYPES,
         stages=svc.CUSTOMER_STAGES,
         confirm_key_change=confirm_key_change,
+        coowner_mode=coowner_mode,
+        coowner_editable_fields=coowner_edit.COOWNER_EDITABLE_FIELDS,
         users=users,
         owner_users=owner_users,
         depts=repo.active_depts(),
@@ -517,6 +536,10 @@ def render_detail(customer, **extra):
         editable_followup_ids=svc.followup_editable_ids(customer, current_user, followups),
         # 写操作入口按范围级授权显隐（服务端仍会独立强制校验，前端只是配合）
         can_edit_scope=_scope_allowed(customer, can_edit_customer),
+        # A3：协办人编辑入口 —— 只在「非主负责/GM/经理、但是有效协办人」时点亮，
+        # 进入的是字段级白名单编辑态（服务端强制，前端只配合显隐）。
+        can_coowner_edit=(not _scope_allowed(customer, can_edit_customer))
+        and coowner_can_edit(customer),
         can_followup_scope=_scope_allowed(customer, can_write_followup),
         can_attach_scope=can_attach_scope(customer),
         can_delete=can_delete_customer(ctx),
@@ -542,6 +565,43 @@ def render_detail(customer, **extra):
     return render_template("customer_detail.html", **context)
 
 
+def _save_coowner_edits(customer, data, cid):
+    """A3：协办人编辑提交的字段级白名单通道。
+
+    * ``filter_coowner_update`` 把提交体拆成 ``(allowed, rejected)``：
+      * ``rejected`` 非空 → **整次拒绝**，flash 明确提示 + 403 回显表单，**零写库**
+        （不得静默丢弃或部分保存）；
+      * ``allowed`` 非空 → 只把白名单字段交给 ``update_customer``（附当前名称以过
+        「名称必填」入口校验；值相同不会判为变更）；
+      * 两者皆空 → 无改动，直接回详情页。
+    权限侧已在 ``edit_customer`` 判定 ``coowner_mode``；本函数只做白名单收口。
+    """
+    allowed, rejected = coowner_edit.filter_coowner_update(customer, data)
+    if rejected:
+        flash(coowner_edit.rejected_message(rejected), "error")
+        # 403 + 回显：用户既看到明确提示，也看得到表单（不写库）。
+        return render_form(customer=customer, data=data), 403
+    if not allowed:
+        flash("未检测到可修改的业务字段变更，本次未保存", "info")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    # 只提交白名单字段；名称随行只为满足「名称必填」入口校验（同值不判变更）。
+    payload = {"name": customer.name}
+    payload.update(allowed)
+    try:
+        customer, n_files, file_errors = svc.update_customer(
+            customer, payload, current_user, None)
+    except svc.ValidationError as e:
+        flash(e.message, "error")
+        return render_form(customer=customer, data=data)
+    except custom_field_service.FieldError as e:
+        flash(e.message, "error")
+        return render_form(customer=customer, data=data)
+    flash("已保存" + (f"，新增 {n_files} 个附件" if n_files else ""), "success")
+    for msg in file_errors:
+        flash(msg, "error")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
 @bp.route("/customers/<int:cid>/edit", methods=["GET", "POST"])
 @login_required
 @module_permission("customer", "edit")
@@ -560,10 +620,16 @@ def edit_customer(cid):
         abort(403)
     # D41 核心修复：范围级编辑授权（协办人 / 跨部门经理一律 403），
     # 必须在读取表单与任何落库之前判定。
-    require_edit_scope(customer)
+    # A3（2026-12-09 客户裁定）：有效协办人放行进入本路由，但走**字段级白名单**通道。
+    owner_edit = _scope_allowed(customer, can_edit_customer)
+    coowner_mode = (not owner_edit) and coowner_can_edit(customer)
+    if not owner_edit and not coowner_mode:
+        require_edit_scope(customer)  # 非主负责/经理/GM/超管 且 非有效协办 → 403
     if request.method == "GET":
         return render_form(customer=customer)
     data = form_data()
+    if coowner_mode:
+        return _save_coowner_edits(customer, data, cid)
     try:
         customer, n_files, file_errors = svc.update_customer(customer, data, current_user, _save_files_for)
     except svc.ConfirmRequired as e:

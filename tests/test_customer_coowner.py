@@ -454,50 +454,45 @@ class TestProgressAndMasterdata(CoownerBase):
         self.assertFalse(can_edit_customer(c, build_permission_context(u["staff_b"])),
                          "协办人不得具备主数据编辑权限")
 
-    def test_coowner_cannot_edit_masterdata_over_http(self):
-        """协办人经 HTTP 编辑客户主数据一律 403（一般字段与关键字段同拦）。
+    def test_coowner_edits_whitelist_but_not_key_fields_over_http(self):
+        """【A3 翻转】协办人按字段级白名单编辑（表 3-2「编辑业务字段」）。
 
-        **原断言编码的是 D41 漏洞行为**：本用例此前断言 ``/customers/<id>/edit``
-        放行协办人改**一般字段**（302 且 address 落库为「协办人改的地址」），只把
-        **关键字段**留给 A4 二次确认兜底 —— 当时 ``utils.customer_scope`` 的
-        ``can_edit_customer`` 全仓零调用（D41：协办人可改主数据，并可借通用编辑
-        改写 ``owner_id`` 完成归属窃取，绕过 R3-1/R3-2/R3-3 且不留归属流水）。
-
-        现改为按 V1.3 断言：表 3-3「编辑客户：销售员工仅本人主负责」，即协办人
-        **没有**编辑客户档案的授权（表 3-2 同页给协办人的「查看完整档案、编辑业务
-        字段、填写进展、上传附件」与表 3-3 冲突，且「业务字段」清单基线未定义，
-        当前按**严格解**处理并登记为 D43）。判定发生在读取表单之前，所以关键字段
-        也不再是「200 回显二次确认」，而是一并 403；同时断言**不得先落库再报错**
-        （值与授权前一致）。
+        **原断言编码的是 D41/D43 的「严格解」**：协办人对客户主数据一律 403。
+        2026-12-09 客户裁定按 V1.3 表 3-2 给协办人「编辑**业务字段**」的权利，
+        字段清单收口为 ``services/customer_coowner_edit.py::COOWNER_EDITABLE_FIELDS``
+        （行业/地区/地区编码/客户类型/地址/备注）。故：
+          * 打开编辑页 → 200（放行）；
+          * 改**白名单字段**（地址）→ 302 且落库；
+          * 改**非白名单**（名称等关键字段）→ 403 且不落库、不进入 A4 二次确认。
         """
         u = self.users()
         c = self.customer("W003", "协办改主数据HTTP", owner=u["staff_a"])
         coowners.add_coowner(c, u["staff_b"], actor=u["mgr1"])
         cid, name_before = c.id, c.name
-        addr_before = self.fresh(cid).address
         client = self._login("u_staff_b")
         form = {
             "customer_no": c.customer_no, "name": name_before,
-            "credit_code": "", "tax_no": "", "type": "企业", "stage": "线索",
-            "industry": "", "region": "", "region_code": "", "level": "B",
-            "status": "合作中", "dept_id": str(self.dept1.id),
-            "address": "", "remark": "",
+            "credit_code": c.credit_code or "", "tax_no": c.tax_no or "",
+            "type": c.type or "", "stage": c.stage or "线索",
+            "industry": c.industry or "", "region": c.region or "",
+            "region_code": c.region_code or "", "level": c.level or "",
+            "status": c.status or "合作中", "dept_id": str(self.dept1.id),
+            "address": c.address or "", "remark": c.remark or "",
         }
-        # 连编辑页都不给看（范围级授权 GET/POST 同层，W-4 保留口径）
-        self.assertEqual(client.get(f"/customers/{cid}/edit").status_code, 403,
-                         "协办人不得进入客户编辑页")
-        # 关键字段（名称）变更：403，且不落库、不进入 A4 二次确认流程
+        # A3：有效协办人可进入编辑页（不再 403）
+        self.assertEqual(client.get(f"/customers/{cid}/edit").status_code, 200,
+                         "A3：有效协办人可打开编辑页")
+        # 白名单字段（地址）→ 302 且落库
+        resp = client.post(f"/customers/{cid}/edit",
+                           data=dict(form, address="协办人改的地址"))
+        self.assertEqual(resp.status_code, 302, "A3：协办人可改白名单字段")
+        self.assertEqual(self.fresh(cid).address, "协办人改的地址")
+        # 非白名单关键字段（名称）变更：403，且不落库、不进入 A4 二次确认流程
         resp = client.post(f"/customers/{cid}/edit",
                            data=dict(form, name="被协办改掉的名称"))
         self.assertEqual(resp.status_code, 403, "协办人改关键字段必须 403")
         self.assertEqual(self.fresh(cid).name, name_before,
                          "越权的关键字段变更不得落库")
-        # 一般字段（地址）：403，且不得先落库再报错
-        resp2 = client.post(f"/customers/{cid}/edit",
-                            data=dict(form, address="协办人改的地址"))
-        self.assertEqual(resp2.status_code, 403, "协办人改一般字段必须 403")
-        self.assertEqual(self.fresh(cid).address, addr_before,
-                         "越权的一般字段变更不得落库（禁止先写库再报错）")
 
 
 # ---------------------------------------------------------------- 6. 移交确认人

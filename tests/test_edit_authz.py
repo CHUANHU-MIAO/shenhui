@@ -165,6 +165,9 @@ class EditAuthzBase(unittest.TestCase):
             owner_id=owner.id, owner_name=owner.real_name,
             dept_id=owner.dept_id, pool_status=pool_rules.PRIVATE,
             stage="线索", address="原地址",
+            # A3：补齐表单其余控件的基线值，使 edit_form() 的同值提交不被判为
+            # 「非白名单字段变更」（协办人字段级白名单启用后，None→值的伪变更会误伤）。
+            type="企业", level="B", status="合作中",
         )
         db.session.add(row)
         db.session.flush()
@@ -216,18 +219,33 @@ class EditAuthzBase(unittest.TestCase):
     def transfers(self, cid):
         return CustomerTransfer.query.filter_by(customer_id=cid).count()
 
-    # ------------------------------------------------- 1. 协办人不能编辑主数据
+    # ------------------------------------------------- 1. 协办人编辑主数据（A3 翻转）
 
-    def test_01_coowner_edit_masterdata_is_403_and_nothing_written(self):
+    def test_01_coowner_edits_whitelist_only_and_nonwhitelist_is_403(self):
+        """【A3 翻转】原断言编码的是 D41/D43 的「严格解」：协办人一律 403。
+
+        2026-12-09 客户裁定按 V1.3 表 3-2「协办人可编辑**业务字段**」收口为
+        **字段级白名单**（services/customer_coowner_edit.py）：有效协办人可打开
+        编辑页、可改白名单字段（行业/地区/地区编码/类型/地址/备注），但**非白名单**
+        字段一旦变更，整次拒绝且零写库。故此处 GET 改为 200、白名单字段成功落库，
+        另断言非白名单字段（名称）仍 403 且不落库。
+        """
         u = self.users()
         c = self.customer("E001", u["u_owner"], with_coowner=u["u_co"])
         client = self._login("u_co")
-        # 编辑页也不给看（GET 与 POST 同一道范围级授权）
-        self.assertEqual(client.get(f"/customers/{c.id}/edit").status_code, 403)
+        # 有效协办人可进入编辑页（A3：不再 403）
+        self.assertEqual(client.get(f"/customers/{c.id}/edit").status_code, 200,
+                         "A3：有效协办人可打开编辑页")
+        # 白名单字段（地址）可保存并落库
         resp = client.post(f"/customers/{c.id}/edit",
                            data=self.edit_form(c, address="协办人改的地址"))
-        self.assertEqual(resp.status_code, 403, "协办人编辑主数据必须 403")
-        self.assertEqual(self.fresh(c.id).address, "原地址",
+        self.assertEqual(resp.status_code, 302, "A3：协办人可改白名单字段（地址）")
+        self.assertEqual(self.fresh(c.id).address, "协办人改的地址")
+        # 非白名单字段（名称）→ 403，且不得先落库再报错
+        resp = client.post(f"/customers/{c.id}/edit",
+                           data=self.edit_form(c, name="协办人改的名称"))
+        self.assertEqual(resp.status_code, 403, "A3：协办人改非白名单字段必须 403")
+        self.assertEqual(self.fresh(c.id).name, c.name,
                          "越权请求不得先落库再报错")
 
     # ------------------------------------------------- 2. 协办人不能改归属

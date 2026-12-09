@@ -29,6 +29,8 @@
     {% endif %}
     {% if can_edit_scope %}
     <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false">编辑档案</a>
+    {% elif can_coowner_edit %}
+    <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false" title="协办人只能修改业务字段：行业 / 地区 / 地区编码 / 客户类型 / 地址 / 备注（V1.3 表 3-2）">编辑业务字段</a>
     {% endif %}
   </div>
 </div>
