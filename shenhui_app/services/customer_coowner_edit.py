@@ -124,6 +124,12 @@ def filter_coowner_update(customer, data):
     allowed: dict = {}
     rejected: list[str] = []
     for key, value in (data or {}).items():
+        if key == "__custom__":
+            # 表单把 cf_* 收进嵌套键；协办人自定义字段一律不可改。
+            # 有任一非空提交（伪造表单/脚本）→ 整次拒绝，不静默丢弃。
+            if any(_norm(v) for v in (value or {}).values()):
+                rejected.append("自定义字段")
+            continue
         if key in IGNORED_KEYS or key.startswith("__"):
             continue
         is_custom = key.lower().startswith(CUSTOM_FIELD_PREFIX)

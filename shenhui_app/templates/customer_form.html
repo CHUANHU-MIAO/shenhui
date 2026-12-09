@@ -115,7 +115,7 @@
   </div>
 
   {% set has_cf = cf_fields|length > 0 %}
-  {% if has_cf %}
+  {% if has_cf and not coowner_mode %}
   <div class="fsec">
     <div class="fsh"><span class="n">3</span>扩展信息<span class="hint">字段由「字段设置」维护，可按需增删</span></div>
     <div class="form-grid cols-3">
@@ -156,7 +156,7 @@
   {% endif %}
 
   <div class="fsec">
-    <div class="fsh"><span class="n">{{ 4 if has_cf else 3 }}</span>资料与备注</div>
+    <div class="fsh"><span class="n">{{ 4 if has_cf and not coowner_mode else 3 }}</span>资料与备注</div>
     <div class="form-grid cols-3">
       {% if not coowner_mode %}
       <div class="field full">

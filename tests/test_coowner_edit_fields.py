@@ -358,6 +358,17 @@ class TestFilterHelper(CoownerEditBase):
         self.assertEqual(allowed, {"industry": "新行业", "address": "新地址"})
         self.assertEqual(rejected, ["tax_no"])
 
+    def test_custom_fields_are_rejected_not_silently_dropped(self):
+        """协办人提交自定义字段（嵌套 __custom__）必须整次拒绝，不能静默丢弃。"""
+        u = self.users()
+        c = self.customer("F003", u["u_owner"], with_coowner=u["u_co"])
+        allowed, rejected = coedit.filter_coowner_update(c, {
+            "__custom__": {"cf_0001": "伪造值"},
+            "industry": "新行业",
+        })
+        self.assertIn("自定义字段", rejected,
+                      "自定义字段必须进入 rejected，由路由整次拒绝、零写库")
+
     def test_is_active_coowner(self):
         u = self.users()
         c = self.customer("F002", u["u_owner"], with_coowner=u["u_co"])
