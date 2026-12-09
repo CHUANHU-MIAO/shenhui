@@ -31,3 +31,7 @@ Desktop.ini
 *.xls
 *.pdf
 申辉精化综合业务管理平台_首期代码编制计划.md
+
+# ---------- DSH 隔离 worktree（Phase 1）----------
+.agents/worktrees/
+.agents/acl-recovery/
