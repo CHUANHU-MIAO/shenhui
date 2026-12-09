@@ -114,7 +114,19 @@ def active_attachment_biz_ids():
 
 
 def all_customers():
-    return Customer.query.order_by(Customer.name).all()
+    """合同对方「客户档案」下拉的候选集合。
+
+    软删收口（D17 家族）：逻辑删除的客户（``is_deleted=True``）不得再作为
+    合同的对方主体出现在选择框里 —— 否则登记时会把新合同挂到一条已删除档案上，
+    「列表看不到、下拉选得中」（AGENTS §2.8 逻辑删除优先、§5.9 删除即不可见）。
+    供应商没有逻辑删除列，``all_suppliers`` 无需同等过滤。
+    """
+    return (
+        Customer.query
+        .filter(Customer.is_deleted.is_(False))
+        .order_by(Customer.name)
+        .all()
+    )
 
 
 def all_suppliers():

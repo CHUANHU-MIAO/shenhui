@@ -176,15 +176,23 @@ def _find_supplier(credit_code, name):
 
 
 def _find_customer(credit_code, name):
+    """按信用代码 / 名称归一匹配已有客户档案；匹配不上返回 None。
+
+    软删收口（D17 家族）：逻辑删除的客户不得再被匹配成「已有档案」而挂上新关联
+    （否则供应商会关联到一条已删除的客户，两处读路径都点不开）。
+    """
     code = (credit_code or "").strip()
     if code:
-        hit = Customer.query.filter_by(credit_code=code).first()
+        hit = Customer.query.filter(
+            Customer.is_deleted.is_(False),
+            Customer.credit_code == code,
+        ).first()
         if hit is not None:
             return hit
     key = masterdata.name_key(name)
     if not key:
         return None
-    for row in Customer.query.limit(500).all():
+    for row in Customer.query.filter(Customer.is_deleted.is_(False)).limit(500).all():
         if masterdata.same_party_name(row.name, name):
             return row
     return None
