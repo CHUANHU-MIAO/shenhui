@@ -100,6 +100,28 @@
   {% endif %}
 </div>
 
+{% if can_delete is defined and can_delete %}
+<div class="card" style="border-color:var(--danger)">
+  <h2>删除客户</h2>
+  <p class="muted small">
+    此操作执行<strong>逻辑删除，保留历史</strong>：客户、协办、关联、跟进和阶段流水不会被物理清除。
+  </p>
+  <form method="post" action="{{ url_for('customers.delete_customer', cid=customer.id) }}"
+        onsubmit="return confirm('确认逻辑删除该客户？删除后列表和详情不再显示，但历史记录仍保留。')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="confirm" value="1">
+    <div class="field">
+      <label for="customer-delete-reason">删除原因 *（不超过 200 字）</label>
+      <textarea id="customer-delete-reason" name="reason" rows="3" maxlength="200" required
+                placeholder="请填写删除原因">{{ delete_reason if delete_reason is defined else '' }}</textarea>
+    </div>
+    <button class="btn sm mt8" type="submit" style="background:var(--danger);border-color:var(--danger)">
+      确认逻辑删除
+    </button>
+  </form>
+</div>
+{% endif %}
+
 <div class="two-col wide">
   <div>
     {% if missing %}

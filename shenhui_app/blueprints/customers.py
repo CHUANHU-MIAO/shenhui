@@ -12,6 +12,7 @@ from repositories import customer_repo as repo
 from domain import customer as rules
 from domain.context import GM, MANAGER, STAFF, SUPER
 from services import customer_service as svc
+from services import customer_delete_service as delete_svc
 from services import customer_import_service as import_svc
 from services import customer_relation_service as relation_svc
 from services import custom_field_service
@@ -23,7 +24,8 @@ from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE, can_view_full_ar
                                   in_scope, crm_mode, role_of,
                                   can_edit_customer, can_write_followup,
                                   can_export_customer, can_export_customers,
-                                  customer_export_query, export_scope_label)
+                                  can_delete_customer, customer_export_query,
+                                  export_scope_label)
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
 bp = Blueprint("customers", __name__)
@@ -449,6 +451,31 @@ def customer_detail(cid):
     return render_detail(customer)
 
 
+@bp.route("/customers/<int:cid>/delete", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def delete_customer(cid):
+    """客户逻辑删除：先强制授权，再二次确认，最后调用独立删除服务。"""
+    customer = customer_visible_or_404(cid)
+    if not can_delete_customer(build_permission_context(current_user)):
+        abort(403, description="客户删除仅限管理员")
+
+    reason = (request.form.get("reason") or "").strip()
+    if request.form.get("confirm") != "1":
+        flash("客户删除需要二次确认，本次未执行任何变更", "error")
+        return render_detail(customer, delete_reason=reason)
+
+    try:
+        delete_svc.soft_delete_customer(customer, current_user, reason)
+    except delete_svc.CustomerDeleteError as exc:
+        flash(str(exc), "error")
+        return render_detail(customer, delete_reason=reason)
+
+    db.session.commit()
+    flash(f"客户 {customer.customer_no} 已逻辑删除，历史记录已保留", "success")
+    return redirect(url_for("customers.list_customers"))
+
+
 def render_detail(customer, **extra):
     """客户详情页渲染（R5-4 升级确认面板等复用同一套上下文）。
 
@@ -490,6 +517,7 @@ def render_detail(customer, **extra):
         can_edit_scope=_scope_allowed(customer, can_edit_customer),
         can_followup_scope=_scope_allowed(customer, can_write_followup),
         can_attach_scope=can_attach_scope(customer),
+        can_delete=can_delete_customer(ctx),
         attachments=attachments_for("customer", customer.id),
         users=repo.active_users(),
         missing=masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer),
