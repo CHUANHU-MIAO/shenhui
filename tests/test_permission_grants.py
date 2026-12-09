@@ -8,7 +8,8 @@
    并额外用真实路由 `/customers/export` 做端到端验证（T5 验收门）；
 2. 撤销立刻失效；过期授权不生效，且 `effective_grants` 与 `context_factory`
    **两侧口径一致**（边界值也一起锁住）；
-3. 非法 `code` 拒绝、非超管调用 403 且**零写库**（服务层 + 路由层各测一遍）；
+3. 非法 `code` 拒绝；非超管 HTTP 写入 403，服务层拒绝不写授权表但写拒绝审计
+   （服务层 + 路由层各测一遍）；
 4. 重复授予幂等：唯一约束下**只有一行**，续期/改备注走更新；
 5. 授予与撤销都在 `op_logs` 留痕（操作人、对象、授权点、有效期、原值→新值、时间）。
 
@@ -243,12 +244,16 @@ class GrantEffectTest(PermissionGrantBase):
             self.assertEqual(ctx.grants, frozenset())
             self.assertTrue(ctx.has_grant(CODE), "has_grant 对 super 恒为 True")
             # （2）下发仍拒绝，理由已改写
-            with self.assertRaises(svc.ValidationError) as caught:
+            with self.assertRaises(svc.PermissionDenied) as caught:
                 svc.grant(self.ids["super"], CODE, actor=self._user("super"))
             self.assertIn("超管已拥有全部权限", str(caught.exception))
             self.assertIn("假状态", str(caught.exception))
+            self.assertIn("不能修改自己的授权", str(caught.exception))
             self.assertEqual(self._grant_rows("super"), [],
                              "拒绝下发到超管，不得留下'显示生效、实际不读'的假行")
+            denied = self._audit_logs("super")[-1]
+            self.assertEqual(denied.result, "拒绝")
+            self.assertIn("不能修改自己的授权", denied.detail)
 
 
 class GrantValidationTest(PermissionGrantBase):
@@ -279,8 +284,12 @@ class GrantValidationTest(PermissionGrantBase):
                     svc.revoke(self.ids["staff"], CODE, actor=actor)
             with self.assertRaises(svc.PermissionDenied, msg="无操作人（无请求上下文）"):
                 svc.grant(self.ids["staff"], CODE)
-            self.assertEqual(PermissionGrant.query.count(), before_rows)
-            self.assertEqual(OpLog.query.count(), before_logs)
+            self.assertEqual(PermissionGrant.query.count(), before_rows,
+                             "拒绝请求不得写授权表")
+            self.assertEqual(
+                OpLog.query.count(), before_logs + 7,
+                "非超管的 6 次写入尝试 + 1 次无操作人尝试均须留拒绝审计",
+            )
 
     def test_03_non_super_http_403_with_zero_writes(self):
         """总经理/部门经理/员工访问下发接口：403，且库里零变化（不靠隐藏按钮）。"""

@@ -1,29 +1,36 @@
 {% extends "base.html" %}
-{% block title %}授权点下发 · {{ user.real_name }}{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><a href="{{ grants_nav_home }}">授权点下发</a><i>/</i><b>{{ user.real_name }}</b>{% endblock %}
+{% block title %}授权点下发 · {{ subject_kind_label }} · {{ subject_name }}{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><a href="{{ grants_nav_home }}">授权点下发</a><i>/</i><b>{{ subject_kind_label }} · {{ subject_name }}</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
-    <h1>{{ user.real_name }} <span class="muted" style="font-size:15px;font-weight:400">{{ user.username }}</span></h1>
+    <h1>{{ subject_kind_label }} · {{ subject_name }} <span class="muted" style="font-size:15px;font-weight:400">{{ subject_code }}</span></h1>
     <div class="sub">
-      {{ user.dept.name if user.dept else '未分配部门' }} · {{ user.role.name if user.role else '未分配角色' }} ·
-      当前生效 {{ effective|length }} 项授权点
+      {{ subject_meta }} · 本层当前生效 {{ effective|length }} 项 ·
+      {{ impact_text }}
     </div>
   </div>
   <div class="act">
-    <a class="btn ghost" href="{{ grants_nav_home }}">返回账号清单</a>
+    <a class="btn ghost" href="{{ grants_nav_home }}">返回授权点首页</a>
   </div>
 </div>
 
-{% if user.role and user.role.name == super_role %}
+{% if is_super_subject %}
 <div class="flash error">该账号是超级管理员：本身拥有最高权限，且业务判定不读取其授权点（已自动拒绝向超管下发）。</div>
+{% endif %}
+
+{% if subject_type in ('role', 'dept') %}
+<div class="flash success">
+  当前为<strong>{{ subject_kind_label }}授权层</strong>。该层授予会对{{ '角色下全部账号' if subject_type == 'role' else '当前部门归属账号' }}提供候选授权点；
+  员工最终权限按个人 &gt; 角色 &gt; 部门逐码解释，上层显式状态优先。
+</div>
 {% endif %}
 
 {# ---------------------------------------------------------------- 当前授权点台账 #}
 <div class="card">
   <div class="card-titlerow">
-    <h2>当前授权点 <span class="muted small">含已过期与已撤销，历史保留可再次授予</span></h2>
+    <h2>{{ subject_kind_label }}授权点台账 <span class="muted small">含已过期与已撤销，历史保留可再次授予</span></h2>
   </div>
   <div class="tbl-wrap"><table>
     <thead><tr>
@@ -40,15 +47,15 @@
         <td class="nowrap muted small">{{ row.updated_at.strftime('%Y-%m-%d %H:%M') if row.updated_at else '—' }}</td>
         <td class="actions nowrap">
           {% if row.enabled %}
-          <form method="post" action="{{ url_for('grants.revoke_code', uid=user.id) }}"
-                onsubmit="return confirm('确认撤销「{{ row.label }}」？该账号将立刻失去此项权限，操作写入日志。');">
+          <form method="post" action="{{ revoke_action }}"
+                onsubmit="return confirm('确认撤销「{{ row.label }}」？该主体将失去本层此项授权，操作写入日志。');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="permission_code" value="{{ row.permission_code }}">
             <button class="btn link sm danger" type="submit">撤销</button>
           </form>
           {% else %}<span class="muted small">—</span>{% endif %}
         </td>
-      </tr>{% else %}<tr><td colspan="6" class="muted small">该账号还没有任何授权点</td></tr>{% endfor %}
+      </tr>{% else %}<tr><td colspan="6" class="muted small">该{{ subject_kind_label }}层还没有任何授权点</td></tr>{% endfor %}
     </tbody>
   </table></div>
 </div>
@@ -58,7 +65,7 @@
   <div class="card-titlerow">
     <h2>下发 / 续期 <span class="muted small">勾选即授予，取消勾选即撤销；有效期留空 = 长期有效</span></h2>
   </div>
-  <form method="post" action="{{ url_for('grants.save_grants', uid=user.id) }}">
+  <form method="post" action="{{ save_action }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="tbl-wrap"><table>
       <thead><tr>
@@ -94,11 +101,11 @@
     </table></div>
     <div class="fcatch" style="margin:16px -20px -18px">
       <button class="btn" type="submit"
-              onclick="return confirm('按本次勾选保存 {{ user.real_name }} 的授权点？取消勾选的项会立刻撤销。');">
+              onclick="return confirm('按本次勾选保存「{{ subject_kind_label }} · {{ subject_name }}」的授权点？取消勾选的项会立刻撤销。');">
         保存授权点
       </button>
       <div class="grow"></div>
-      <span class="muted small">只影响个人授权点；角色与部门层面的权限仍由「权限设置」的部门矩阵决定</span>
+      <span class="muted small">只修改当前{{ subject_kind_label }}层；员工最终权限按个人 &gt; 角色 &gt; 部门逐码解释</span>
     </div>
   </form>
 </div>
@@ -106,7 +113,7 @@
 {# ---------------------------------------------------------------- 单行授予（不勾选也能续期单项） #}
 <details class="card addbox">
   <summary><span class="plus">+</span>单独授予 / 续期一项</summary>
-  <form method="post" action="{{ url_for('grants.grant_code', uid=user.id) }}" class="mt8">
+  <form method="post" action="{{ grant_action }}" class="mt8">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-grid cols-3">
       <div class="field">
@@ -125,7 +132,7 @@
 {# ---------------------------------------------------------------- 操作流水 #}
 <div class="card">
   <div class="card-titlerow">
-    <h2>授权操作日志 <span class="muted small">最近 {{ logs|length }} 条</span></h2>
+    <h2>授权操作日志 <span class="muted small">最近 {{ logs|length }} 条，含安全拒绝</span></h2>
   </div>
   <div class="tbl-wrap"><table>
     <thead><tr>

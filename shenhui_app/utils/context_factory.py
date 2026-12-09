@@ -7,13 +7,26 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy import and_, or_
+
 from config import crm_enabled as _crm_enabled, crm_sales_dept_ids
 from domain.context import PermissionContext, role_of, SUPER
 from models import PermissionGrant, User
 
 
 def build_permission_context(user: User | None, *, _now: Optional[datetime] = None) -> PermissionContext:
-    """由用户对象构造完整的 PermissionContext，包括有效的 PermissionGrant 授权点。
+    """由用户对象构造完整的 PermissionContext，包括逐码解释的三层授权点。
+
+    **优先级（PK-01）**：同一权限码按 ``个人 > 角色 > 部门`` 取最高层的显式决定：
+
+    * 该层行 ``enabled=True`` 且未过期 → 授予，并停止向下看；
+    * 该层行 ``enabled=False`` → 拒绝，并停止向下看（可压过低层的授予）；
+    * 该层行 ``enabled=True`` 但已过期 → 该层没有决定，继续看下一层；
+    * 三层都没有决定 → 不授予。
+
+    这是有意的口径变更：旧实现把三层生效行做简单并集，导致“个人显式撤销后仍被
+    角色授权复活”。现口径下个人撤销压过角色，角色撤销压过部门。一次性读取
+    三层所有行（包括 ``enabled=False``）后逐码解释，不在循环内查库。
 
     超管不加载具体授权点：这是**性能短路**（省掉 user/role/dept 三次授权点查询），
     **不影响** `PermissionContext.has_grant` 对 super 返回 True —— 按 2026-12-08
@@ -53,16 +66,32 @@ def build_permission_context(user: User | None, *, _now: Optional[datetime] = No
     if not subjects:
         return base
 
-    grants: set[str] = set()
-    for subject_type, subject_id in subjects:
-        rows = PermissionGrant.query.filter(
+    # 三层一次性加载。刻意不过滤 enabled：显式拒绝本身也是更高优先级的决定。
+    rows = PermissionGrant.query.filter(or_(*[
+        and_(
             PermissionGrant.subject_type == subject_type,
             PermissionGrant.subject_id == subject_id,
-            PermissionGrant.enabled.is_(True),
-        ).all()
-        for row in rows:
+        )
+        for subject_type, subject_id in subjects
+    ])).all()
+
+    by_subject = {
+        (row.subject_type, row.subject_id, row.permission_code): row
+        for row in rows
+    }
+    codes = {row.permission_code for row in rows}
+    grants: set[str] = set()
+    for code in codes:
+        for subject_type, subject_id in subjects:  # 已按 user -> role -> dept 排序
+            row = by_subject.get((subject_type, subject_id, code))
+            if row is None:
+                continue
+            if not row.enabled:
+                break  # 显式拒绝压过低层；本码最终不授予
             if row.expire_at is None or row.expire_at > now:
-                grants.add(row.permission_code)
+                grants.add(code)
+                break
+            # enabled=True 但已过期：本层没有决定，继续看下一层。
 
     if not grants:
         return base
