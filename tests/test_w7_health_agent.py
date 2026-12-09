@@ -361,15 +361,17 @@ class TestCreateTodo(W7Base):
         self.assertFalse(result["created"])
         self.assertEqual(NotificationLog.query.filter_by(event="agent_todo").count(), 0)
 
-    def test_writes_only_self_pending_inapp(self):
+    def test_writes_only_self_pending_inapp_and_email_copy(self):
         result = self._create({"title": "回访客户", "confirm": True,
                                "customer_no": NO + "T001"})
         self.assertTrue(result["created"])
         rows = NotificationLog.query.filter_by(event="agent_todo").all()
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0].user_id, self.staff_a.id, "只能写本人待办")
-        self.assertEqual(rows[0].channel, "inapp")
-        self.assertEqual(rows[0].status, "pending")
+        by_channel = {row.channel: row for row in rows}
+        self.assertEqual(set(by_channel), {"inapp", "email"},
+                         "站内待办 + 邮件提醒副本各一条（V1.3 create_todo 同步邮件）")
+        for row in by_channel.values():
+            self.assertEqual(row.user_id, self.staff_a.id, "只能写本人待办")
+            self.assertEqual(row.status, "pending")
 
     def test_does_not_execute_business_writes(self):
         """create_todo 不得改动任何客户归属/池状态。"""

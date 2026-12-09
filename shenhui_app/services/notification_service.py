@@ -125,7 +125,7 @@ def _existing(channel, event, object_type, object_id, user_id):
 
 
 def emit(event, object_type, object_id, users, title, body, link,
-         channels=("inapp", "email"), dedupe_key=None):
+         channels=("inapp", "email"), dedupe_key=None, dedupe=True):
     """登记通知：站内待办为主 + 邮件提醒副本。
 
     参数
@@ -137,6 +137,9 @@ def emit(event, object_type, object_id, users, title, body, link,
     title/body/link : 供调用方语义传参；**不落库**（表无正文列）。邮件正文
                   由 ``build_email_body`` 从 event + 客户名 + 链接重建，
                   title/body 不进入邮件，避免敏感字段外泄。
+    dedupe      : 默认按「自然日 + event/object/user」去重；用户主动创建待办
+                  （如智能体 create_todo）传 ``False``——同一客户同一天可以有多条
+                  不同标题的待办，不能被去重吞掉。
     channels    : 要投递的渠道子集，默认站内 + 邮件。
     dedupe_key  : 预留（当前 schema 无对应列，去重按 event/object/user 天然键）。
 
@@ -146,7 +149,8 @@ def emit(event, object_type, object_id, users, title, body, link,
     wanted = tuple(ch for ch in channels if ch in NOTIFY_CHANNELS)
     for user in _normalize_users(users):
         if CHANNEL_INAPP in wanted:
-            if _existing(CHANNEL_INAPP, event, object_type, object_id, user.id) is None:
+            if (not dedupe) or _existing(
+                    CHANNEL_INAPP, event, object_type, object_id, user.id) is None:
                 row = NotificationLog(
                     user_id=user.id,
                     channel=CHANNEL_INAPP,
@@ -158,7 +162,8 @@ def emit(event, object_type, object_id, users, title, body, link,
                 db.session.add(row)
                 created.append(row)
         if CHANNEL_EMAIL in wanted:
-            if _existing(CHANNEL_EMAIL, event, object_type, object_id, user.id) is None:
+            if (not dedupe) or _existing(
+                    CHANNEL_EMAIL, event, object_type, object_id, user.id) is None:
                 row = NotificationLog(
                     user_id=user.id,
                     channel=CHANNEL_EMAIL,

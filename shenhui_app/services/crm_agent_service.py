@@ -285,23 +285,26 @@ def _register_tools(ctx=None):
         user_id = getattr(current_user, "id", None)
         if user_id is None:
             return {"created": False, "message": "无法识别当前登录人。"}
-        row = NotificationLog(
-            user_id=user_id,               # 只写本人
-            channel="inapp",
-            event="agent_todo",
-            object_type="customer" if object_id else "agent",
-            object_id=object_id,
-            status="pending",
-        )
+        from services import notification_service as notify
         from extensions import db
-        db.session.add(row)
+        rows = notify.emit(
+            "agent_todo",
+            "customer" if object_id else "agent",
+            object_id,
+            [current_user],
+            title,
+            content,
+            "/",
+            dedupe=False,  # 用户主动创建：同客户同一天允许多条不同待办
+        )
         db.session.commit()
         # notification_logs 无正文字段，标题/正文进操作日志留痕（§12.6 问答日志）
         from utils.audit import write_log
         write_log("智能体生成待办", "客户", object_id, title +
                   (f"：{content[:200]}" if content else ""))
         db.session.commit()
-        return {"created": True, "todo_id": row.id,
+        todo_id = rows[0].id if rows else None
+        return {"created": True, "todo_id": todo_id,
                 "message": f"已为本人生成待办「{title}」。"}
 
     ai_gateway.register_tool(

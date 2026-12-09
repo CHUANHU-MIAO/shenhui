@@ -14,6 +14,7 @@ from flask import Blueprint, render_template, request
 from flask_login import current_user, login_required
 
 from models import NotificationLog
+from services.notification_service import EVENT_LABELS
 
 bp = Blueprint("notifications", __name__)
 
@@ -28,14 +29,6 @@ STATUS_LABELS = {
     "pending": "待处理",
     "sent": "已发送",
     "failed": "失败",
-}
-# 已登记的事件编码 → 中文名。未登记的事件直接显示编码，便于排查新增事件。
-EVENT_LABELS = {
-    "coowner.added": "新增协办人",
-    "coowner.removed": "解除协办人",
-    "recycle.candidate": "回收候选",
-    "recycle.review": "回收复核",
-    "agent_todo": "智能体待办",
 }
 
 
