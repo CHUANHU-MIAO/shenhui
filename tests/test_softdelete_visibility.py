@@ -49,11 +49,13 @@ from openpyxl import load_workbook  # noqa: E402
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Customer, Role, User, set_setting  # noqa: E402
-from repositories import contract_repo  # noqa: E402
+from domain import masterdata  # noqa: E402
+from models import Contract, Customer, ContractStatusLog, Role, User, set_setting  # noqa: E402
+from repositories import contract_repo, customer_repo  # noqa: E402
 from services import customer_relation_service as relation_svc  # noqa: E402
 from services import customer_transfer_service as flow  # noqa: E402
 from services import handover_service  # noqa: E402
+from services import masterdata_service  # noqa: E402
 from services import party_service  # noqa: E402
 from utils import customer_duplicate as dup  # noqa: E402
 from utils.context_factory import build_permission_context  # noqa: E402
@@ -288,6 +290,82 @@ class SoftDeleteVisibilityTest(unittest.TestCase):
                               "已删除客户不得被双身份匹配命中（名称归一）")
             self.assertIsNotNone(party_service._find_customer("", ALIVE_NAME),
                                  "存活客户应能被双身份匹配命中（证明匹配逻辑本身有效）")
+
+
+    # ------------------------------------------------------------ 残留收口：主数据名称索引
+    def test_13_name_index_and_match_party_hide_deleted(self):
+        """合同登记/OCR 所用名称索引与主体匹配均不得命中已删除客户。"""
+        with self.app.app_context():
+            ids = {customer_id for customer_id, _name in customer_repo.name_index()}
+            self.assertIn(self.alive_id, ids, "存活客户应保留在名称索引中")
+            self.assertNotIn(self.deleted_id, ids,
+                             "已删除客户不得进入名称索引")
+            self.assertIsNone(
+                masterdata_service.match_party(masterdata.PARTY_CUSTOMER, DEL_NAME),
+                "已删除客户不得被合同登记/OCR 的对方主体匹配命中",
+            )
+            matched = masterdata_service.match_party(
+                masterdata.PARTY_CUSTOMER, ALIVE_NAME)
+            self.assertIsNotNone(matched, "存活客户应能正常匹配")
+            self.assertEqual(matched.id, self.alive_id)
+
+    # ------------------------------------------------------------ 残留收口：交接计数
+    def test_14_handover_counts_exclude_deleted_customers(self):
+        """离职交接预览的客户数与 pending_total 均排除已删除客户。"""
+        with self.app.app_context():
+            leave = db.session.get(User, self.leave_id)
+            all_count = Customer.query.filter_by(owner_id=leave.id).count()
+            active_count = Customer.query.filter(
+                Customer.owner_id == leave.id,
+                Customer.is_deleted.is_(False),
+            ).count()
+            summary = handover_service.counts(leave.id)
+            expected_total = (
+                summary["contracts"] + active_count
+                + summary["expiry"] + summary["followups"]
+            )
+            self.assertGreater(all_count, active_count,
+                               "造数应包含至少一条已删除客户")
+            self.assertEqual(summary["customers"], active_count,
+                             "交接计数的客户数不得包含已删除客户")
+            self.assertEqual(handover_service.pending_total(leave.id), expected_total,
+                             "pending_total 不得计入已删除客户")
+
+    # ------------------------------------------------------------ 残留收口：合同直提
+    def test_15_contract_post_with_deleted_customer_is_rejected_without_writes(self):
+        """直接 POST 已删除 customer_id 时必须业务拒绝，且合同、客户、状态流水零写库。"""
+        with self.app.app_context():
+            before = (
+                Contract.query.count(),
+                Customer.query.count(),
+                ContractStatusLog.query.count(),
+            )
+
+        for contract_type in ("销售合同", ""):
+            contract_name = f"W12直接提交已删客户合同-{contract_type or '空类型'}"
+            resp = self.client.post("/contracts/new", data={
+                "name": contract_name,
+                "type": contract_type,
+                "customer_id": str(self.deleted_id),
+                "counterparty": "",
+                "amount": "1000.00",
+            })
+            body = resp.get_data(as_text=True)
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("所选客户已删除", body,
+                          "页面应给出已删除客户的业务提示")
+
+        with self.app.app_context():
+            after = (
+                Contract.query.count(),
+                Customer.query.count(),
+                ContractStatusLog.query.count(),
+            )
+            self.assertEqual(after, before,
+                             "合同登记拒绝后不得产生合同、客户或状态流水")
+            self.assertIsNone(Contract.query.filter(
+                Contract.name.like("W12直接提交已删客户合同-%")
+            ).first())
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ from utils.scope import apply_scope
 
 
 def list_query(q="", ctype=""):
+    # 当前无生产调用方；保留兼容入口，待确认后可随本仓库清理任务删除。
     """返回带筛选的查询对象，分页/排序由调用方决定。"""
     query = apply_scope(Customer.query, Customer)
     if q:
@@ -20,6 +21,7 @@ def list_query(q="", ctype=""):
 
 
 def get_by_id(cid):
+    # 当前无生产调用方；保留兼容入口，待确认后可随本仓库清理任务删除。
     return db.session.get(Customer, cid)
 
 
@@ -65,7 +67,9 @@ def contacts_of(cid):
 
 def name_index():
     """(id, name) 全量名称，供归一化匹配使用（主数据规模小，走内存匹配）。"""
-    return Customer.query.with_entities(Customer.id, Customer.name).all()
+    return Customer.query.filter(
+        Customer.is_deleted.is_(False)
+    ).with_entities(Customer.id, Customer.name).all()
 
 
 def followups_of(cid):

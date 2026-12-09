@@ -55,7 +55,10 @@ def counts(user_id):
         return {key: 0 for key in SCOPE_KEYS}
     return {
         "contracts": Contract.query.filter_by(owner_id=user_id).count(),
-        "customers": Customer.query.filter_by(owner_id=user_id).count(),
+        "customers": Customer.query.filter(
+            Customer.owner_id == user_id,
+            Customer.is_deleted.is_(False),
+        ).count(),
         "expiry": ExpiryItem.query.filter_by(owner_id=user_id).count(),
         "followups": CustomerFollowup.query.filter_by(owner_id=user_id).count(),
     }
