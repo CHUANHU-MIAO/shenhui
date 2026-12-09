@@ -47,6 +47,29 @@ def register_commands(app):
         result = run()
         click.echo(str(result))
 
+    @app.cli.command("customer-recalc-stdname")
+    @click.option("--apply", "apply_flag", is_flag=True,
+                  help="确认执行重算并写库；默认只做 dry-run，不写任何数据。")
+    def customer_recalc_stdname_command(apply_flag):
+        """按当前名称归一规则重算客户 std_name（D62 数据卫生）。
+
+        默认 dry-run：只扫描并打印计划。加 --apply 才在单事务内写入；存在
+        重名冲突时命令以非零退出码结束，且不写任何数据。
+        """
+        from services import customer_stdname_service as svc
+
+        with app.app_context():
+            try:
+                report = svc.apply() if apply_flag else svc.dry_run()
+            except svc.StdNameConflictError as exc:
+                click.echo(svc.format_report(exc.report))
+                click.echo("存在重名冲突，已拒绝写入（未合并、未删行）。")
+                raise click.exceptions.Exit(1)
+
+            click.echo(svc.format_report(report))
+            if not apply_flag:
+                click.echo("（dry-run：未写入任何数据；确认无误后加 --apply 执行）")
+
     @app.cli.command("dingtalk-sync")
     @click.option("--mode", default="all",
                   type=click.Choice(["all", "org", "history", "incremental"]),
