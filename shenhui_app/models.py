@@ -5,11 +5,12 @@ from datetime import date, datetime
 
 from flask_login import UserMixin
 from sqlalchemy import event, inspect
-from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.security import check_password_hash  # 兼容导出
 
 from extensions import db
 from config import DEPT_MANAGER, SUPER_ADMIN, module_enabled
 from utils import money
+from utils.password import hash_password, verify_password
 
 # 账号状态三态（R6-1 / R6-8，V1.3 §九）。
 # 在职 = 启用（沿用旧字面量，兼容既有登录/权限判定）；冻结 = 可由复核恢复；
@@ -201,13 +202,14 @@ class User(db.Model, UserMixin):
     frozen_dept = db.relationship("Dept", foreign_keys=[frozen_dept_id])
 
     def set_password(self, password):
-        self.password_hash = generate_password_hash(password)
+        self.password_hash = hash_password(password)
 
     def check_password(self, password):
-        try:
-            return check_password_hash(self.password_hash, password)
-        except Exception:
-            return False
+        ok, needs_rehash = verify_password(self.password_hash, password)
+        if ok and needs_rehash:
+            # 由登录/改密路由现有的提交事务持久化，旧哈希不会在模型层另起事务。
+            self.password_hash = hash_password(password)
+        return ok
 
     @property
     def is_dept_admin(self):
