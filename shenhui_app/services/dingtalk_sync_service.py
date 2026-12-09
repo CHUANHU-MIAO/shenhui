@@ -9,10 +9,12 @@
 """
 from datetime import date, datetime, timedelta
 
+from config import DEPT_MANAGER
 from domain import sample as sample_rules
 from extensions import db
-from models import (Dept, ExternalIdMap, SampleExpressItem, SampleMail,
-                    SampleReconcileLog, SyncCheckpoint, SyncLog, User)
+from models import (Dept, ExternalIdMap, HandoverBatch, Role,
+                    SampleExpressItem, SampleMail, SampleReconcileLog,
+                    SyncCheckpoint, SyncLog, User)
 from services import dingtalk_client as client
 
 SOURCE = "dingtalk"
@@ -209,7 +211,11 @@ def sync_members(dept_id=None):
 
 
 def _deactivate_missing_members(seen_unionids):
-    """钉钉通讯录里已不存在的同步账号 → 停用登录，不动业务数据。"""
+    """钉钉通讯录里已不存在的同步账号 → 停用登录，并生成离职交接待办。
+
+    只为名下仍有私有客户且没有 draft/pending 批次的员工创建快照；
+    不自动移交、不释放客户、不改客户归属。
+    """
     if not seen_unionids:
         return 0
     rows = ExternalIdMap.query.filter_by(source=SOURCE, biz_type="employee").all()
@@ -221,7 +227,65 @@ def _deactivate_missing_members(seen_unionids):
         if user and user.status == "启用":
             user.status = "停用"
             n += 1
+        if user:
+            _ensure_leaver_handover(user)
     return n
+
+
+def _ensure_leaver_handover(user):
+    """为缺失的同步员工补建唯一未完成交接批次，并通知部门经理。"""
+    from services import handover_service, notification_service
+
+    customer_count = handover_service.pending_customer_count(user)
+    if customer_count <= 0:
+        return
+
+    batch = HandoverBatch.query.filter(
+        HandoverBatch.owner_id == user.id,
+        HandoverBatch.status.in_(("draft", "pending")),
+    ).first()
+    if batch is None:
+        handover_service.create_batch(
+            user,
+            None,
+            reason="离职自动进待交接",
+            customer_count=customer_count,
+        )
+
+    manager = _handover_manager(user)
+    if manager is None:
+        return
+    notification_service.emit(
+        "handover.pending",
+        "user",
+        user.username,
+        manager,
+        "离职员工有待交接客户",
+        "离职员工名下存在私有客户，请进入离职交接处理。",
+        f"/admin/offboard?uid={user.id}",
+        channels=("inapp",),
+    )
+
+
+def _handover_manager(user):
+    """按部门负责人优先、部门经理角色兜底查找离职员工的经理。"""
+    if not user.dept_id:
+        return None
+    dept = db.session.get(Dept, user.dept_id)
+    if dept is None:
+        return None
+    if dept.leader_id and dept.leader_id != user.id:
+        leader = db.session.get(User, dept.leader_id)
+        if leader is not None:
+            return leader
+    role = Role.query.filter_by(name=DEPT_MANAGER).first()
+    if role is None:
+        return None
+    return User.query.filter(
+        User.dept_id == dept.id,
+        User.role_id == role.id,
+        User.id != user.id,
+    ).order_by(User.id).first()
 
 
 

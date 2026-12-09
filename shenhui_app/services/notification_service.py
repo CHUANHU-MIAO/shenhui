@@ -55,6 +55,7 @@ EVENT_LABELS = {
     "customer.locked": "客户已被锁定",
     "customer.unlocked": "客户已解锁",
     "stale.followup": "客户长期未跟进",
+    "handover.pending": "离职员工有待交接客户",
 }
 
 
