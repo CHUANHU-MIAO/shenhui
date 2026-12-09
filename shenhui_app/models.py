@@ -489,10 +489,14 @@ class Customer(db.Model):
         server_default=db.false(), index=True,
     )
     deleted_at = db.Column(db.DateTime)
+    created_by_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=True, index=True
+    )
     created_at = db.Column(db.DateTime, default=datetime.now)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
-    owner = db.relationship("User")
+    owner = db.relationship("User", foreign_keys=[owner_id])
+    creator = db.relationship("User", foreign_keys=[created_by_id])
     dept = db.relationship("Dept")
     contracts = db.relationship("Contract", back_populates="customer")
     contacts = db.relationship(
@@ -1614,3 +1618,4 @@ class AiAction(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     conversation = db.relationship("AiConversation")
+

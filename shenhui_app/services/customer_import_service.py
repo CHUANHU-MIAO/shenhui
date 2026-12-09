@@ -343,6 +343,7 @@ def commit_preview(preview, actor):
             region=(data.get("region") or "").strip() or None,
             level=data.get("level") or "B",
             status=data.get("status") or customer_rules.CUSTOMER_STATUS_DEFAULT,
+            created_by_id=getattr(actor, "id", None),
             owner_id=owner.id,
             owner_name=owner.real_name or owner.username,
             dept_id=owner_dept_id,

@@ -29,8 +29,9 @@ from services import customer_map_service as map_svc
 from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
-from utils.customer_scope import (can_approve_claim, can_release_or_lock,
-                                  can_transfer, crm_mode, in_scope,
+from utils.customer_scope import (can_approve_claim, can_lock_customer,
+                                  can_release_or_lock, can_transfer, crm_mode,
+                                  in_scope,
                                   in_sales_scope, public_masked, public_query,
                                   public_segment_scope_label, role_of)
 from utils.data_scope import ScopeViolationError
@@ -158,7 +159,7 @@ def public_pool():
     page = min(page, pages)
     rows = query.order_by(Customer.created_at.desc()).offset(
         (page - 1) * PER_PAGE).limit(PER_PAGE).all()
-    can_lock = can_release_or_lock(current_user)
+    can_lock = can_lock_customer(current_user)
     locked = []
     if can_lock:
         locked = (
@@ -294,7 +295,7 @@ def lock_public(cid):
     原因选填，但给了就必须是锁定原因字典编码（#12：路由只做参数校验）。
     """
     _guard()
-    if not can_release_or_lock(current_user):
+    if not can_lock_customer(current_user):
         abort(403)
     reason = (request.form.get("reason") or "").strip()
     if pool_rules.normalize_optional_reason(reason, pool_rules.LOCK_REASONS) is None:
@@ -319,7 +320,7 @@ def unlock_public(cid):
     #22：服务层 flow.unlock 早已存在但无路由暴露，这里补上。
     """
     _guard()
-    if not can_release_or_lock(current_user):
+    if not can_lock_customer(current_user):
         abort(403)
     reason = (request.form.get("reason") or "").strip()
     if pool_rules.normalize_optional_reason(reason, pool_rules.LOCK_REASONS) is None:

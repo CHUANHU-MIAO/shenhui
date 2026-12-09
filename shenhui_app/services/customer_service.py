@@ -295,6 +295,7 @@ def build_customer(data, actor, owner=None):
     })
     entity.status = rules.default_status(data.get("status"))
     entity.level = rules.normalize_level(data.get("level"), default=(data.get("level") or "B"))
+    entity.created_by_id = getattr(actor, "id", None)
     entity.owner_id = owner.id
     entity.owner_name = owner.real_name or owner.username
     # 负责人是归属的唯一来源；只有负责人本身没有部门时才回落操作人部门。
@@ -361,7 +362,7 @@ def create_customer(data, actor, save_files=None):
     data.pop(CONFIRM_FIELD, None)  # 二次确认标记只用于编辑链路
     # std_name / pool_status / segment 由服务端派生，不接受表单直接输入（TC-P0-03-007；
     # segment 是部门板块的冗余副本，随 dept_id 同步，C1 / 施工单 0010）。
-    for derived in ("std_name", "pool_status", "segment"):
+    for derived in ("std_name", "pool_status", "segment", "created_by_id"):
         data.pop(derived, None)
 
     if not data.get("name"):
@@ -561,6 +562,8 @@ def update_customer(customer, data, actor, save_files=None):
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
     old_identity = (customer.name or "", customer.credit_code or "")
     for key, value in data.items():
+        if key == "created_by_id":
+            continue
         # 表单里的联系人/关系说明不是 customers 表列，交给 _sync_primary_contact
         # 与备注处理，不能 setattr。
         if key in NON_COLUMN_FIELDS:

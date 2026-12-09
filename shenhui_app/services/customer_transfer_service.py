@@ -434,16 +434,17 @@ def lock(customer, actor=None, reason=""):
     # 否则「锁定客户带部门」会与 release/unlock 的同口径自相矛盾。
     # C1 / 施工单 0010：segment 保持——锁定区同样要能按国内/国外区分。
     customer.dept_id = None
-    owner = customer.owner or (
-        db.session.get(User, customer.owner_id) if customer.owner_id else None
+    creator = customer.creator or (
+        db.session.get(User, customer.created_by_id)
+        if customer.created_by_id else None
     )
     _log(customer, ACTION_LOCK, customer.owner, None, actor, reason_code)
     write_log("锁定公共客户", "客户", customer.customer_no,
               reason_code or pool_rules.POOL_STATUS_LABELS[pool_rules.LOCKED],
               operator=user_name(_actor_id(actor)))
-    if owner is not None:
+    if creator is not None and creator.id != _actor_id(actor):
         _notify_customer(
-            customer, owner, EVENT_CUSTOMER_LOCKED,
+            customer, creator, EVENT_CUSTOMER_LOCKED,
             "客户已锁定", "该客户当前处于锁定状态。",
         )
     db.session.commit()
@@ -464,17 +465,9 @@ def unlock(customer, actor=None, reason=""):
     # 公共池（private → locked 非法），正常路径上 dept_id 本就为空；这里清的是
     # 0007 之前的历史残留，避免「解锁后又出现 public + 有部门」。
     customer.dept_id = None
-    owner = customer.owner or (
-        db.session.get(User, customer.owner_id) if customer.owner_id else None
-    )
     _log(customer, ACTION_UNLOCK, None, None, actor, reason_code)
     write_log("解锁公共客户", "客户", customer.customer_no,
               reason_code or "解除锁定", operator=user_name(_actor_id(actor)))
-    if owner is not None:
-        _notify_customer(
-            customer, owner, EVENT_CUSTOMER_UNLOCKED,
-            "客户已解锁", "该客户已恢复公共池可见状态。",
-        )
     db.session.commit()
     return customer
 

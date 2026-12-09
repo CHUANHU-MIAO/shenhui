@@ -163,7 +163,7 @@ class NotificationEventsTest(unittest.TestCase):
         db.session.rollback()
 
     def customer(self, suffix, name, *, owner=None, pool_status=None,
-                 dept=_UNSET, last_followup_at=None):
+                 dept=_UNSET, last_followup_at=None, created_by=None):
         row = Customer.query.filter_by(customer_no=NO + suffix).first()
         if row is None:
             row = Customer(customer_no=NO + suffix, name=name, std_name=name)
@@ -177,6 +177,7 @@ class NotificationEventsTest(unittest.TestCase):
         )
         row.owner_id = owner.id if owner is not None else None
         row.owner_name = owner.real_name if owner is not None else None
+        row.created_by_id = created_by.id if created_by is not None else None
         if dept is _UNSET:
             row.dept_id = owner.dept_id if owner is not None else None
         else:
@@ -277,19 +278,22 @@ class NotificationEventsTest(unittest.TestCase):
                 flow.EVENT_CUSTOMER_RELEASED, customer.customer_no),
                 {self.owner.id, self.manager.id})
 
-    def test_lock_and_unlock_notify_current_owner(self):
+    def test_lock_notifies_creator_and_unlock_is_silent(self):
         customer = self.customer(
             "L001", "D3事件锁定客户", owner=self.owner,
             pool_status=pool_rules.PUBLIC, dept=None,
+            created_by=self.claimant,
         )
         flow.lock(customer, actor=self.gm, reason="RISK")
         customer = db.session.get(Customer, customer.id)
-        flow.unlock(customer, actor=self.gm, reason="RISK")
+        lock_rows = self.rows(flow.EVENT_CUSTOMER_LOCKED, customer.customer_no)
+        self.assertEqual({row.user_id for row in lock_rows}, {self.claimant.id})
+        self.assertEqual({row.channel for row in lock_rows}, {"inapp", "email"})
 
-        self.assertEqual(self.recipients(
-            flow.EVENT_CUSTOMER_LOCKED, customer.customer_no), {self.owner.id})
-        self.assertEqual(self.recipients(
-            flow.EVENT_CUSTOMER_UNLOCKED, customer.customer_no), {self.owner.id})
+        flow.unlock(customer, actor=self.gm, reason="RISK")
+        self.assertEqual(
+            self.rows(flow.EVENT_CUSTOMER_UNLOCKED, customer.customer_no), []
+        )
 
     def test_recycle_review_notifies_current_owner(self):
         customer = self.customer(

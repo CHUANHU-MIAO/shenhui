@@ -52,7 +52,8 @@ SAMPLE_EXPRESS_LEDGER_REVISION = "0009_sample_express_ledger"
 DEPT_CUSTOMER_SEGMENT_REVISION = "0010_dept_customer_segment"
 DEPT_LEADER_REVISION = "0011_dept_leader"
 PERMISSION_CODE_UNIQUE_REVISION = "0012_permission_code_unique"
-HEAD_REVISION = PERMISSION_CODE_UNIQUE_REVISION
+CUSTOMER_CREATED_BY_REVISION = "0013_customer_created_by"
+HEAD_REVISION = CUSTOMER_CREATED_BY_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -84,7 +85,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     SAMPLE_EXPRESS_LEDGER_REVISION,   # 0009_sample_express_ledger
     DEPT_CUSTOMER_SEGMENT_REVISION,   # 0010_dept_customer_segment
     DEPT_LEADER_REVISION,             # 0011_dept_leader
-    PERMISSION_CODE_UNIQUE_REVISION,  # 0012_permission_code_unique（当前 head）
+    PERMISSION_CODE_UNIQUE_REVISION,  # 0012_permission_code_unique
+    CUSTOMER_CREATED_BY_REVISION,     # 0013_customer_created_by（当前 head）
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -282,7 +284,7 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "stamp_head",
                     "customers 已含 V1.3 结构：stamp 到 "
                     f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
-                    "修订与幂等 DDL（0008/0009/0010/0011/0012 的 IF NOT EXISTS "
+                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013 的 IF NOT EXISTS "
                     "不会重复建列/表/约束）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
@@ -360,6 +362,12 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     " uq_permission_grant_subject 的幂等复核（先检出/去重"
                     "同主体同编码的重复行，再按 pg_constraint 判重补建）——"
                     "权限码判定仍走 domain.context 的闭集白名单（PK-02）",
+                )
+            if probe.revision == PERMISSION_CODE_UNIQUE_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0012，执行 0013 的 customers.created_by_id（记录手工建档/"
+                    "Excel 导入的操作人，供锁定通知“上传人”使用；幂等 DDL，无数据回填）",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

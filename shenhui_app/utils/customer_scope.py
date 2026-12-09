@@ -343,6 +343,12 @@ def can_release_or_lock(ctx_or_user: PermissionContext | User) -> bool:
             or ctx.has_grant(PermissionCode.CUSTOMER_RELEASE))
 
 
+def can_lock_customer(ctx_or_user: PermissionContext | User) -> bool:
+    """锁定/解锁公共客户：仅总经理与超管，授权点不能放宽。"""
+    ctx = ctx_or_user if isinstance(ctx_or_user, PermissionContext) else build_permission_context(ctx_or_user)
+    return ctx.role in (SUPER, GM)
+
+
 def can_approve_claim(ctx_or_user: PermissionContext | User, claimant: User | None = None) -> bool:
     """认领审批：上级部门经理、总经理、超管（不受部门限制，2026-12-08 裁定）。
 
