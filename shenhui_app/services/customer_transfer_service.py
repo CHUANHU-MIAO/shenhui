@@ -39,6 +39,7 @@ from domain import customer_pool as pool_rules
 from extensions import db
 from models import (Customer, CustomerClaim, CustomerCoOwner, CustomerTransfer,
                      Role, User, get_setting, sync_customer_segment)
+from services import notification_service
 from utils import data_scope as scope_guard
 from utils.audit import write_log
 from utils.people import user_name
@@ -50,6 +51,14 @@ ACTION_CLAIM = "claim"
 ACTION_CLAIM_REJECT = "claim_reject"
 ACTION_LOCK = "lock"
 ACTION_UNLOCK = "unlock"
+
+# V1.3 R2-11 业务事件编码
+EVENT_CLAIM_SUBMITTED = "claim.submitted"
+EVENT_CLAIM_APPROVED = "claim.approved"
+EVENT_CLAIM_REJECTED = "claim.rejected"
+EVENT_CUSTOMER_RELEASED = "customer.released"
+EVENT_CUSTOMER_LOCKED = "customer.locked"
+EVENT_CUSTOMER_UNLOCKED = "customer.unlocked"
 
 # R2-5 认领冷却期：系统设置键 + 基线默认值（AGENTS §2.7 配置优先，禁止硬编码在页面）。
 CLAIM_COOLDOWN_SETTING = "crm_claim_cooldown_days"
@@ -134,6 +143,35 @@ class BatchOutcome:
 def _actor_id(actor=None):
     actor = actor or current_user
     return getattr(actor, "id", None)
+
+
+def _dept_manager(dept_id):
+    """返回指定部门的在岗部门经理；无部门或未配置时返回 None。"""
+    if not dept_id:
+        return None
+    return (
+        User.query
+        .join(Role, User.role_id == Role.id)
+        .filter(
+            User.dept_id == dept_id,
+            User.status == "启用",
+            Role.name == DEPT_MANAGER,
+        )
+        .first()
+    )
+
+
+def _notify_customer(customer, users, event, title, body):
+    """登记客户业务事件的站内待办和邮件副本；由调用方业务事务统一提交。"""
+    return notification_service.emit(
+        event,
+        "customer",
+        customer.customer_no,
+        users,
+        title,
+        body,
+        f"/customers/{customer.id}",
+    )
 
 
 def _fail(message):
@@ -363,6 +401,7 @@ def release(customer, actor=None, reason="", note="", source="manual"):
     customer.claim_status = pool_rules.CLAIM_STATUS_NONE
     customer.release_reason = reason_code
     cleared = _clear_coowners(customer, actor)
+    old_manager = _dept_manager(old_dept_id)
     _log(customer, ACTION_RELEASE, from_user, None, actor, reason_code, source,
          note or (f"释放原因：{pool_rules.release_reason_label(reason_code)}"
                   + (f"；解除 {cleared} 名协办" if cleared else "")),
@@ -371,6 +410,10 @@ def release(customer, actor=None, reason="", note="", source="manual"):
               f"释放到公共客户池（原因 {reason_code}"
               f"{'，解除 %d 名协办' % cleared if cleared else ''}）",
               operator=user_name(_actor_id(actor)))
+    _notify_customer(
+        customer, [from_user, old_manager], EVENT_CUSTOMER_RELEASED,
+        "客户已释放至公共池", "客户主负责人归属已解除，请关注后续流转。",
+    )
     db.session.commit()
     return customer
 
@@ -391,10 +434,18 @@ def lock(customer, actor=None, reason=""):
     # 否则「锁定客户带部门」会与 release/unlock 的同口径自相矛盾。
     # C1 / 施工单 0010：segment 保持——锁定区同样要能按国内/国外区分。
     customer.dept_id = None
+    owner = customer.owner or (
+        db.session.get(User, customer.owner_id) if customer.owner_id else None
+    )
     _log(customer, ACTION_LOCK, customer.owner, None, actor, reason_code)
     write_log("锁定公共客户", "客户", customer.customer_no,
               reason_code or pool_rules.POOL_STATUS_LABELS[pool_rules.LOCKED],
               operator=user_name(_actor_id(actor)))
+    if owner is not None:
+        _notify_customer(
+            customer, owner, EVENT_CUSTOMER_LOCKED,
+            "客户已锁定", "该客户当前处于锁定状态。",
+        )
     db.session.commit()
     return customer
 
@@ -413,9 +464,17 @@ def unlock(customer, actor=None, reason=""):
     # 公共池（private → locked 非法），正常路径上 dept_id 本就为空；这里清的是
     # 0007 之前的历史残留，避免「解锁后又出现 public + 有部门」。
     customer.dept_id = None
+    owner = customer.owner or (
+        db.session.get(User, customer.owner_id) if customer.owner_id else None
+    )
     _log(customer, ACTION_UNLOCK, None, None, actor, reason_code)
     write_log("解锁公共客户", "客户", customer.customer_no,
               reason_code or "解除锁定", operator=user_name(_actor_id(actor)))
+    if owner is not None:
+        _notify_customer(
+            customer, owner, EVENT_CUSTOMER_UNLOCKED,
+            "客户已解锁", "该客户已恢复公共池可见状态。",
+        )
     db.session.commit()
     return customer
 
@@ -473,23 +532,10 @@ def claim(customer, claimant, actor=None):
             )
 
     customer.claim_status = pool_rules.CLAIM_STATUS_PENDING
-    approver = None
     dept_id = getattr(claimant, "dept_id", None)
-    if dept_id:
-        # PK-08：按**角色名**判定「部门经理」，不再读 ``User.is_dept_manager``
-        # 布尔列。口径与 `cli/db_init.py` 的角色→布尔回写一致，对现有数据行为
-        # 等价；也与 `utils.customer_scope.can_approve_claim`（部门经理 且 与
-        # 申请人同部门才可审批）同口径，approver 快照不会指向无权审批的人。
-        approver = (
-            User.query
-            .join(Role, User.role_id == Role.id)
-            .filter(
-                User.dept_id == dept_id,
-                User.status == "启用",
-                Role.name == DEPT_MANAGER,
-            )
-            .first()
-        )
+    # 公共池客户正常无归属部门；若历史数据仍保留部门，则优先通知该客户原归属
+    # 部门经理。否则通知申请人所在部门经理，与认领单审批人保持同一口径。
+    approver = _dept_manager(customer.dept_id or dept_id)
     claim_row = CustomerClaim(
         customer_id=customer.id,
         claimant_id=claimant.id,
@@ -504,6 +550,12 @@ def claim(customer, claimant, actor=None):
     write_log("认领公共客户", "客户", customer.customer_no,
               f"{claimant.real_name} 认领，待审批",
               operator=user_name(_actor_id(actor)))
+    if approver is not None:
+        _notify_customer(
+            customer, approver, EVENT_CLAIM_SUBMITTED,
+            "客户认领申请待审批",
+            f"{claimant.real_name} 提交了客户认领申请。",
+        )
     try:
         db.session.commit()
     except IntegrityError:
@@ -571,8 +623,20 @@ def approve_claim(claim_row, approved, actor=None, opinion=""):
     # 裁决时间：通过/驳回都写 approved_at（模型没有独立的 decided_at 列，本波不改
     # models.py）；R2-5 冷却期就以此库内时间戳为唯一判定依据。
     row.approved_at = datetime.now()
-    write_log("审批认领", "客户", customer.customer_no, msg,
+    opinion_text = (opinion or "").strip()
+    detail = msg
+    if not approved and opinion_text:
+        detail += f"；审批意见：{opinion_text}"
+    write_log("审批认领", "客户", customer.customer_no, detail,
               operator=user_name(_actor_id(actor)))
+    event = EVENT_CLAIM_APPROVED if approved else EVENT_CLAIM_REJECTED
+    title = "客户认领已通过" if approved else "客户认领被驳回"
+    body = ("认领审批已通过，客户已转为私有。" if approved
+            else "认领申请被驳回，客户已退回公共池。")
+    if not approved and opinion_text:
+        title += f"：{opinion_text}"
+        body += f" 审批意见：{opinion_text}"
+    _notify_customer(customer, claimant, event, title, body)
     db.session.commit()
     return row
 
@@ -685,8 +749,9 @@ def batch_release_detailed(from_user, actor=None, reason="", note="",
                     raise TransferError("客户不属于待交接员工，不可释放")
                 if customer.pool_status != pool_rules.PRIVATE:
                     raise TransferError("客户已不在私有状态，不可释放")
-                from_user_obj = customer.owner
+                from_user_obj = customer.owner or from_user
                 old_dept_id = customer.dept_id
+                old_manager = _dept_manager(old_dept_id)
                 customer.owner_id = None
                 customer.owner_name = None
                 # D66：与单条 release 同口径——释放即无归属，部门一并清；
@@ -700,6 +765,11 @@ def batch_release_detailed(from_user, actor=None, reason="", note="",
                      "manual", note or (f"离职批量释放（原因 {reason_code}）"
                                         + (f"；解除 {cleared} 名协办" if cleared else "")),
                      old_dept_id, None)
+                _notify_customer(
+                    customer, [from_user_obj, old_manager], EVENT_CUSTOMER_RELEASED,
+                    "客户已批量释放至公共池",
+                    "客户主负责人归属已解除，请关注后续流转。",
+                )
             outcome.add(customer, ok=True, action=ACTION_RELEASE)
         except Exception as exc:  # noqa: BLE001 —— 单条失败不阻断整批（R6-4）
             outcome.add_by_id(cid, ok=False, action=ACTION_RELEASE,

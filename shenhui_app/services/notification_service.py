@@ -42,13 +42,16 @@ MAX_EMAIL_RETRY = 3
 EVENT_LABELS = {
     "recycle.candidate": "客户回收候选待复核",
     "recycle.review": "回收复核结论通知",
-    "coowner.added": "您被添加为协办人",
-    "coowner.removed": "协办关系已解除",
+    "coowner.added": "客户新增协办人",
+    "coowner.removed": "客户协办关系解除",
     "agent_todo": "客户关系智能体待办",
     "claim.submitted": "客户认领申请待审批",
     "claim.approved": "客户认领已通过",
     "claim.rejected": "客户认领被驳回",
     "customer.released": "客户已释放至公共池",
+    "customer.locked": "客户已被锁定",
+    "customer.unlocked": "客户已解锁",
+    "stale.followup": "客户长期未跟进",
 }
 
 

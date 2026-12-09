@@ -4,6 +4,7 @@
 ------------------------
 * 表 3-2：「**部门经理**可添加或解除**本部门客户**的协办人，被添加人收到**站内待办**并
   同步邮件提醒；**协办人不可自行退出**；**协办关系的每次变更写操作日志**。」
+  本波按任务基线将主负责人设为主收件人，同时保留协办当事人的站内提示。
 * 权限表：指定 / 解除协办人 —— 员工**禁止** / 部门经理**本部门** / 总经理**全部**。
 * R1-9：协办人 **0～5 人，由上级添加**，协办人不可自行退出。
 * R3-7：协办关系的增删**不影响归属变更流水**（本层绝不写 ``customer_transfers``）。
@@ -27,7 +28,8 @@ from sqlalchemy.exc import IntegrityError
 from domain import customer_pool as pool_rules
 from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
-from models import Customer, CustomerCoOwner, NotificationLog, User
+from models import Customer, CustomerCoOwner, User
+from services import notification_service
 from utils.audit import write_log
 from utils.people import user_name
 
@@ -42,12 +44,10 @@ EVENT_COOWNER_ADDED = "coowner.added"
 EVENT_COOWNER_REMOVED = "coowner.removed"
 CHANNEL_INAPP = "inapp"
 CHANNEL_EMAIL = "email"
-# D38 只落了表、全仓零写入：本波先打通**站内待办**登记；邮件通道（实际发送/重试）
-# 属 W6，接入后把 CHANNEL_EMAIL 追加进本元组即可，其余代码不用动。
-NOTIFY_CHANNELS = (CHANNEL_INAPP,)
+# 站内待办为主，邮件副本由通知投递作业异步发送与重试。
+NOTIFY_CHANNELS = (CHANNEL_INAPP, CHANNEL_EMAIL)
 
-# 通知登记状态：写入即「待投递」，实际投递/已读由 W6 通知中心置为 sent。
-# 这样不伪造 sent_at，也不丢投递依据。
+# 兼容旧待办的 pending 状态；统一通知服务登记的主负责人站内待办使用 sent。
 STATUS_PENDING = "pending"
 
 
@@ -176,33 +176,25 @@ def order_handover_candidates(customer, candidates):
 # 通知登记（D38：notification_logs 全仓零写入，本波打通站内待办）
 # ---------------------------------------------------------------------------
 
-def _notify(user, event, customer):
-    """登记一条通知记录：被添加/解除人收到站内待办（邮件通道留 W6）。
-
-    列映射（不新增列，AGENTS §7.3）：
-        user_id     被通知人（被添加人 / 被解除人 / 主负责人）
-        channel     ``inapp``（站内待办；``email`` 由 W6 追加）
-        event       ``coowner.added`` / ``coowner.removed``
-        object_type ``customer``；object_id 存**客户编号**（人可追溯、长度 ≤64）
-        status      ``pending``（待投递；投递端 W6 置 ``sent``）
-    ``error_message``/``retry_count``/``sent_at`` 由投递端填写，本波不伪造送达时间。
-    表里没有正文列：通知文案由投递端按 ``event`` + ``object_id``（客户编号）组装，
-    故离职原因等文本只落操作日志（TODO(W6)：通知正文/邮件模板）。
-    """
+def _notify(user, event, customer, *, channels=NOTIFY_CHANNELS,
+            status_pending=False):
+    """通过统一通知服务登记协办变更，由业务用例统一提交。"""
     if user is None or getattr(user, "id", None) is None:
         return []
-    rows = []
-    for channel in NOTIFY_CHANNELS:
-        row = NotificationLog(
-            user_id=user.id,
-            channel=channel,
-            event=event,
-            object_type="customer",
-            object_id=getattr(customer, "customer_no", None),
-            status=STATUS_PENDING,
-        )
-        db.session.add(row)
-        rows.append(row)
+    rows = notification_service.emit(
+        event,
+        "customer",
+        getattr(customer, "customer_no", None),
+        user,
+        "客户协办关系已变更",
+        "客户协办关系发生变更，请登录平台查看。",
+        f"/customers/{getattr(customer, 'id', '')}",
+        channels=channels,
+    )
+    if status_pending:
+        for row in rows:
+            if row.channel == CHANNEL_INAPP:
+                row.status = STATUS_PENDING
     return rows
 
 
@@ -257,7 +249,18 @@ def add_coowner(customer, user, actor=None):
         added_at=datetime.now(),
     )
     db.session.add(row)
-    _notify(user, EVENT_COOWNER_ADDED, customer)
+    owner = customer.owner or (
+        db.session.get(User, customer.owner_id) if customer.owner_id else None
+    )
+    _notify(
+        owner, EVENT_COOWNER_ADDED, customer,
+        channels=(CHANNEL_INAPP, CHANNEL_EMAIL),
+    )
+    if owner is not None and owner.id != user.id:
+        _notify(
+            user, EVENT_COOWNER_ADDED, customer,
+            channels=(CHANNEL_INAPP,), status_pending=True,
+        )
     write_log(
         "添加协办人", "客户", customer.customer_no,
         f"协办人：{user.real_name or user.username}"
@@ -303,7 +306,18 @@ def remove_coowner(customer, user, actor=None):
     row.status = STATUS_REMOVED
     row.removed_by = _actor_id(actor)
     row.removed_at = datetime.now()
-    _notify(user, EVENT_COOWNER_REMOVED, customer)
+    owner = customer.owner or (
+        db.session.get(User, customer.owner_id) if customer.owner_id else None
+    )
+    _notify(
+        owner, EVENT_COOWNER_REMOVED, customer,
+        channels=(CHANNEL_INAPP, CHANNEL_EMAIL),
+    )
+    if owner is not None and owner.id != user.id:
+        _notify(
+            user, EVENT_COOWNER_REMOVED, customer,
+            channels=(CHANNEL_INAPP,), status_pending=True,
+        )
     write_log(
         "解除协办人", "客户", customer.customer_no,
         f"协办人：{user.real_name or user.username}",
@@ -344,7 +358,10 @@ def remove_all_for_user(user, actor=None, reason=""):
         if customer is not None:
             owner = db.session.get(User, customer.owner_id) if customer.owner_id else None
             if owner is not None and owner.id != user.id:
-                _notify(owner, EVENT_COOWNER_REMOVED, customer)
+                _notify(
+                    owner, EVENT_COOWNER_REMOVED, customer,
+                    channels=(CHANNEL_INAPP,), status_pending=True,
+                )
             write_log(
                 "解除协办人（离职联动）", "客户", customer.customer_no,
                 f"协办人 {user.real_name or user.username} 离职，解除协办关系"

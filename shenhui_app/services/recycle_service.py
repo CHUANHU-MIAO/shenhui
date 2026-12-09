@@ -52,8 +52,8 @@ from domain import customer as rules
 from domain import customer_pool as pool_rules
 from domain.context import GM, MANAGER, SUPER
 from extensions import db
-from models import (Customer, CustomerRecycleCandidate, NotificationLog, Role,
-                    User)
+from models import Customer, CustomerRecycleCandidate, Role, User
+from services import notification_service
 from utils import data_scope as scope_guard
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
@@ -200,20 +200,25 @@ def _dept_manager(customer):
     )
 
 
-def _notify(user, event, customer):
-    """登记一条站内待办（notification_logs，channel=inapp / status=pending）。"""
+def _notify(user, event, customer, *, channels=(CHANNEL_INAPP, "email")):
+    """通过统一通知服务登记站内待办与邮件副本，由业务用例统一提交。"""
     if user is None or getattr(user, "id", None) is None:
-        return None
-    row = NotificationLog(
-        user_id=user.id,
-        channel=CHANNEL_INAPP,
-        event=event,
-        object_type="customer",
-        object_id=getattr(customer, "customer_no", None),
-        status=STATUS_PENDING,
+        return []
+    rows = notification_service.emit(
+        event,
+        "customer",
+        getattr(customer, "customer_no", None),
+        user,
+        "回收候选业务处理",
+        "请在站内查看客户并完成后续处理。",
+        f"/customers/{getattr(customer, 'id', '')}",
+        channels=channels,
     )
-    db.session.add(row)
-    return row
+    # 兼容既有站内待办口径：业务登记后仍显示为待处理，邮件副本保持 pending。
+    for row in rows:
+        if row.channel == CHANNEL_INAPP:
+            row.status = STATUS_PENDING
+    return rows
 
 
 def generate_candidates(today=None, commit=True):
@@ -245,7 +250,10 @@ def generate_candidates(today=None, commit=True):
         db.session.add(row)
         db.session.flush()
         # 表 5-3：进入候选清单时向部门经理生成待办（复核动作在候选表上闭环）
-        _notify(_dept_manager(customer), EVENT_CANDIDATE_CREATED, customer)
+        _notify(
+            _dept_manager(customer), EVENT_CANDIDATE_CREATED, customer,
+            channels=(CHANNEL_INAPP,),
+        )
         write_log(
             "生成回收候选", "客户", customer.customer_no,
             f"{rules.RECYCLE_TRIGGER_LABELS.get(status['trigger_type'], '阶段超期')}"
@@ -369,17 +377,8 @@ def review(candidate_id, decision, actor=None, reason="", release_reason="",
     row.reviewer_name = user_name(_actor_id(actor)) or _actor_name(actor)
     row.reviewed_at = now
     old_owner = db.session.get(User, customer.owner_id) if customer.owner_id else None
-    dept_manager = _dept_manager(customer)
-    # R2-11 收件人（§5.4 复核结论知会原主负责人与归属部门经理；改派另知会接收人）。
-    # 去重后登记，避免同一人收到两条。
-    recipients, seen_ids = [], set()
-    for user in (old_owner, dept_manager,
-                 target_user if decision == rules.REVIEW_REASSIGNED else None):
-        uid = getattr(user, "id", None)
-        if uid is None or uid in seen_ids:
-            continue
-        seen_ids.add(uid)
-        recipients.append(user)
+    # R2-11：复核结论通知当前主负责人；释放/改派动作本身按各自事件另行通知。
+    recipients = [old_owner] if old_owner is not None else []
 
     def _record(result, detail):
         """候选闭环 + 操作日志 + 站内待办，全部并入当前事务（由分支动作统一提交）。
