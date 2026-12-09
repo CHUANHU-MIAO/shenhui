@@ -284,7 +284,10 @@ class RecycleBase(unittest.TestCase):
         row.last_deal_date = (None if deal_days_ago is None
                               else (now - timedelta(days=deal_days_ago)).date())
         db.session.commit()
-        return db.session.get(Customer, row.id)
+        fresh = db.session.get(Customer, row.id)
+        if owner is not None:
+            _ = fresh.owner  # 预加载关系，避免 release 后懒加载触发过早 autoflush。
+        return fresh
 
     def fresh(self, cid):
         db.session.expire_all()

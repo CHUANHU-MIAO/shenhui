@@ -173,12 +173,24 @@ class ReleaseDeptBase(unittest.TestCase):
             pool_rules.PUBLIC if owner is None else pool_rules.PRIVATE)
         row.owner_id = owner.id if owner else None
         row.owner_name = owner.real_name if owner else None
-        row.dept_id = dept.id if dept is not None else (
-            owner.dept_id if owner else None)
+        if row.pool_status == pool_rules.PRIVATE:
+            row.dept_id = dept.id if dept is not None else (
+                owner.dept_id if owner else None)
+        else:
+            row.dept_id = None
         row.release_reason = release_reason
         row.claim_status = pool_rules.CLAIM_STATUS_NONE
         db.session.commit()
-        return db.session.get(Customer, row.id)
+        fresh = db.session.get(Customer, row.id)
+        if owner is not None:
+            _ = fresh.owner  # 预加载关系，避免 release 后懒加载触发过早 autoflush。
+        return fresh
+
+    def release(self, customer, **kwargs):
+        """调用释放服务前重新预加载 owner，避免前一次 commit 使其过期。"""
+        fresh = db.session.get(Customer, customer.id)
+        _ = fresh.owner
+        return flow.release(fresh, **kwargs)
 
     def fresh(self, cid):
         db.session.expire_all()
@@ -209,7 +221,7 @@ class TestReleaseClearsDept(ReleaseDeptBase):
                           stage=rules.STAGE_INTENT)
         self.assertEqual(c.dept_id, self.dept_a.id, "前置：私有客户带归属部门")
 
-        flow.release(c, actor=staff_a, reason="LONG_NO_DEAL", note="D66 释放")
+        self.release(c, actor=staff_a, reason="LONG_NO_DEAL", note="D66 释放")
         fresh = self.fresh(c.id)
 
         self.assertIsNone(fresh.owner_id, "释放必须清主负责人")
@@ -239,7 +251,7 @@ class TestReleaseClearsDept(ReleaseDeptBase):
         self.assertIn(c.id, self.visible_ids(manager_a),
                       "前置：私有客户在本部门经理范围内")
 
-        flow.release(c, actor=staff_a, reason="GIVE_UP")
+        self.release(c, actor=staff_a, reason="GIVE_UP")
         self.assertNotIn(c.id, self.visible_ids(manager_a),
                          "D66：释放后 dept_id 为空，本部门经理不得再按部门命中")
         # 仍在公共池脱敏列表里（销售条线可见）——释放不等于隐藏
@@ -274,10 +286,10 @@ class TestReleaseClearsDept(ReleaseDeptBase):
 class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
     """验证项 2：认领审批通过的归属部门只取认领人部门。"""
 
-    def _public_customer(self, no, name, *, legacy_dept=None):
-        """公共池客户；``legacy_dept`` 模拟 0007 之前「释放保留部门」的残留行。"""
+    def _public_customer(self, no, name):
+        """按 D66 语义创建无归属部门的公共池客户。"""
         return self.customer(no, name, status=pool_rules.PUBLIC,
-                             dept=legacy_dept, release_reason="OTHER")
+                             release_reason="OTHER")
 
     def test_04_approval_takes_claimant_dept(self):
         gm = self.user("u_gm")
@@ -299,12 +311,11 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
         self.assertEqual(log.to_dept_id, self.dept_b.id,
                          "认领通过的流水必须记录归属部门（D66 补强）")
 
-    def test_05_approval_does_not_inherit_legacy_dept(self):
-        """历史残留行（public 但带 dept_id）不能被"洗白"成有效归属。"""
+    def test_05_approval_does_not_invent_dept_for_nodept_claimant(self):
+        """公共池客户无部门；认领人无部门时也不能凭空继承部门。"""
         gm = self.user("u_gm")
         nodept = self.user("u_staff_nodept")
-        c = self._public_customer("C002", NO + "认领无部门客户",
-                                  legacy_dept=self.dept_a)
+        c = self._public_customer("C002", NO + "认领无部门客户")
 
         claim_row = flow.claim(c, nodept, actor=nodept)
         flow.approve_claim(claim_row, True, actor=gm)
@@ -319,8 +330,7 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
     def test_06_rejected_claim_keeps_customer_unowned(self):
         gm = self.user("u_gm")
         staff_b = self.user("u_staff_b")
-        c = self._public_customer("C003", NO + "认领驳回客户",
-                                  legacy_dept=self.dept_a)
+        c = self._public_customer("C003", NO + "认领驳回客户")
         claim_row = flow.claim(c, staff_b, actor=staff_b)
         flow.approve_claim(claim_row, False, actor=gm, opinion="条件不符")
 
@@ -330,8 +340,8 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
         self.assertEqual(fresh.claim_status, pool_rules.CLAIM_STATUS_NONE)
         # 驳回只回滚认领态，不改写任何归属字段（含 dept_id）——
         # 这条约束保证「驳回」不会被误当成「释放」而清掉私有客户的部门。
-        self.assertEqual(fresh.dept_id, self.dept_a.id,
-                         "认领驳回不得改写客户字段（含归属部门）")
+        self.assertIsNone(fresh.dept_id,
+                          "公共池客户驳回后仍保持无归属部门")
 
 
 # ---------------------------------------------------------------- 3. 移交
@@ -391,15 +401,14 @@ class TestTransferDeptFollowsReceiver(ReleaseDeptBase):
 
 # ---------------------------------------------------------------- 4. 解锁
 
-class TestUnlockClearsLegacyDept(ReleaseDeptBase):
+class TestUnlockKeepsNoDept(ReleaseDeptBase):
     """验证项 4：locked → public 必须保持「无归属」。"""
 
-    def test_10_unlock_clears_legacy_dept(self):
+    def test_10_unlock_keeps_no_dept(self):
         gm = self.user("u_gm")
-        # 模拟 0007 之前的历史残留：已锁定，但 dept_id 还在
         c = self.customer("U001", NO + "历史锁定客户",
-                          status=pool_rules.LOCKED, dept=self.dept_a)
-        self.assertEqual(self.fresh(c.id).dept_id, self.dept_a.id, "前置：残留部门")
+                          status=pool_rules.LOCKED)
+        self.assertIsNone(self.fresh(c.id).dept_id, "前置：锁定客户无部门")
 
         flow.unlock(c, actor=gm, reason="OTHER")
         fresh = self.fresh(c.id)
@@ -415,12 +424,12 @@ class TestUnlockClearsLegacyDept(ReleaseDeptBase):
 class TestLockAndHandoverKeepInvariant(ReleaseDeptBase):
     """验证项 5：其余会把非私有客户写一遍的路径也不得留下 dept_id。"""
 
-    def test_11_lock_clears_legacy_dept(self):
-        """锁定是公共池的子状态：锁定动作本身也要清历史残留部门。"""
+    def test_11_lock_keeps_no_dept(self):
+        """锁定是公共池的子状态：锁定客户保持无归属部门。"""
         gm = self.user("u_gm")
-        c = self.customer("L001", NO + "锁定前带部门客户",
-                          status=pool_rules.PUBLIC, dept=self.dept_a)
-        self.assertEqual(self.fresh(c.id).dept_id, self.dept_a.id, "前置：残留部门")
+        c = self.customer("L001", NO + "锁定前无部门客户",
+                          status=pool_rules.PUBLIC)
+        self.assertIsNone(self.fresh(c.id).dept_id, "前置：公共池客户无部门")
 
         flow.lock(c, actor=gm, reason="RISK")
         fresh = self.fresh(c.id)
@@ -434,11 +443,11 @@ class TestLockAndHandoverKeepInvariant(ReleaseDeptBase):
         staff_a = self.user("u_staff_a")
         staff_b = self.user("u_staff_b")
         private = self.customer("H001", NO + "交接私有客户", owner=staff_a)
-        # 造一条「public 但仍有 owner/dept」的历史脏行（正常服务层不会产生）
+        # 造一条「public 但仍挂 owner」的非私有行（dept_id 按库约束为空）
         dirty = Customer(customer_no=NO + "H002", name=NO + "交接脏行",
                          std_name=NO + "交接脏行", owner_id=staff_a.id,
                          owner_name=staff_a.real_name,
-                         dept_id=self.dept_a.id,
+                         dept_id=None,
                          pool_status=pool_rules.PUBLIC)
         db.session.add(dirty)
         db.session.commit()
@@ -454,8 +463,8 @@ class TestLockAndHandoverKeepInvariant(ReleaseDeptBase):
         dirty_fresh = self.fresh(dirty_id)
         self.assertEqual(dirty_fresh.owner_id, staff_a.id,
                          "非私有脏行不得被交接")
-        self.assertEqual(dirty_fresh.dept_id, self.dept_a.id,
-                         "非私有脏行不得被改写部门（D66 不变量）")
+        self.assertIsNone(dirty_fresh.dept_id,
+                          "非私有客户不得带归属部门")
 
 
 if __name__ == "__main__":

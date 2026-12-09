@@ -28,6 +28,9 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _env
 from _env import setup_env  # noqa: E402
@@ -339,14 +342,21 @@ class PoolBase(unittest.TestCase):
             row = Customer(customer_no=NO + no, name=name)
             db.session.add(row)
             db.session.flush()
-        row.pool_status = status or (
+        pool_status = status or (
             pool_rules.PUBLIC if owner is None else pool_rules.PRIVATE)
+        row.pool_status = pool_status
         row.owner_id = owner.id if owner else None
         row.owner_name = owner.real_name if owner else None
-        row.dept_id = owner.dept_id if owner else self.dept_id
+        row.dept_id = (
+            owner.dept_id if owner is not None
+            and pool_status == pool_rules.PRIVATE else None
+        )
         row.release_reason = reason
         db.session.commit()
-        return db.session.get(Customer, row.id)
+        fresh = db.session.get(Customer, row.id)
+        if owner is not None:
+            _ = fresh.owner  # 预加载关系，避免 release 后懒加载触发过早 autoflush。
+        return fresh
 
     def add_coowner(self, customer, user):
         row = CustomerCoOwner(customer_id=customer.id, user_id=user.id,
@@ -354,6 +364,55 @@ class PoolBase(unittest.TestCase):
         db.session.add(row)
         db.session.commit()
         return row
+
+    def release(self, customer, **kwargs):
+        """调用释放服务前重新预加载 owner，避免测试会话 autoflush 时序干扰。"""
+        fresh = db.session.get(Customer, customer.id)
+        _ = fresh.owner
+        return flow.release(fresh, **kwargs)
+
+
+class TestPoolStatusDeptDatabaseConstraint(PoolBase):
+    """库级不变量：只有 private 客户允许携带 dept_id。"""
+
+    INSERT_SQL = text("""
+        INSERT INTO customers
+            (customer_no, name, std_name, stage, pool_status, dept_id, is_deleted)
+        VALUES
+            (:customer_no, :name, :std_name, '线索', :pool_status, :dept_id, false)
+        RETURNING id
+    """)
+
+    def test_public_with_dept_is_rejected_by_database(self):
+        with self.assertRaises(IntegrityError):
+            with db.engine.begin() as connection:
+                connection.execute(self.INSERT_SQL, {
+                    "customer_no": NO + "DB001",
+                    "name": "库约束公共池带部门",
+                    "std_name": "库约束公共池带部门",
+                    "pool_status": pool_rules.PUBLIC,
+                    "dept_id": self.dept_id,
+                })
+
+    def test_private_with_dept_and_public_without_dept_are_allowed(self):
+        with db.engine.begin() as connection:
+            private_id = connection.execute(self.INSERT_SQL, {
+                "customer_no": NO + "DB002",
+                "name": "库约束私有带部门",
+                "std_name": "库约束私有带部门",
+                "pool_status": pool_rules.PRIVATE,
+                "dept_id": self.dept_id,
+            }).scalar_one()
+            public_id = connection.execute(self.INSERT_SQL, {
+                "customer_no": NO + "DB003",
+                "name": "库约束公共池无部门",
+                "std_name": "库约束公共池无部门",
+                "pool_status": pool_rules.PUBLIC,
+                "dept_id": None,
+            }).scalar_one()
+
+        self.assertIsNotNone(private_id)
+        self.assertIsNotNone(public_id)
 
 
 class TestPoolStatusSemantics(PoolBase):
@@ -392,9 +451,8 @@ class TestPoolStatusSemantics(PoolBase):
                          pool_rules.PRIVATE)
 
     def test_legacy_lock_literal_is_translated_not_stored(self):
-        u = self.users()
-        c = self.customer("S003", "历史字面量", owner=u["staff_a"],
-                          status=pool_rules.PRIVATE)
+        c = self.customer("S003", "历史字面量", owner=None,
+                          status=pool_rules.PUBLIC)
         stale = db.session.get(Customer, c.id)
         stale.pool = "public"
         stale.claim_status = LOCK_LITERAL
@@ -411,9 +469,9 @@ class TestReleaseRules(PoolBase):
         u = self.users()
         c = self.customer("R001", "释放必填客户", owner=u["staff_a"])
         with self.assertRaises(flow.TransferError):
-            flow.release(c, actor=u["gm"], reason="")
+            self.release(c, actor=u["gm"], reason="")
         with self.assertRaises(flow.TransferError):
-            flow.release(c, actor=u["gm"], reason="自由文本原因")
+            self.release(c, actor=u["gm"], reason="自由文本原因")
         fresh = db.session.get(Customer, c.id)
         self.assertEqual(fresh.pool_status, pool_rules.PRIVATE)
         self.assertIsNone(fresh.release_reason)
@@ -424,7 +482,7 @@ class TestReleaseRules(PoolBase):
     def test_release_no_demand_goes_invalid_zone(self):
         u = self.users()
         c = self.customer("R002", "客户无需求客户", owner=u["staff_a"])
-        flow.release(c, actor=u["gm"], reason="no_demand")  # 大小写不敏感，落库大写
+        self.release(c, actor=u["gm"], reason="no_demand")  # 大小写不敏感，落库大写
         fresh = db.session.get(Customer, c.id)
         self.assertEqual(fresh.pool_status, pool_rules.PUBLIC)
         self.assertEqual(fresh.release_reason, "NO_DEMAND")
@@ -442,7 +500,7 @@ class TestReleaseRules(PoolBase):
     def test_release_long_no_deal_goes_claimable_zone(self):
         u = self.users()
         c = self.customer("R003", "长期未成交客户", owner=u["staff_a"])
-        flow.release(c, actor=u["gm"], reason="LONG_NO_DEAL")
+        self.release(c, actor=u["gm"], reason="LONG_NO_DEAL")
         fresh = db.session.get(Customer, c.id)
         self.assertEqual(fresh.release_reason, "LONG_NO_DEAL")
         self.assertEqual(pool_rules.release_zone(fresh.release_reason),
@@ -453,7 +511,7 @@ class TestReleaseRules(PoolBase):
         c = self.customer("R004", "释放清协办客户", owner=u["staff_a"])
         self.add_coowner(c, u["staff_b"])
         self.assertEqual(active_coowners(c.id), 1)
-        flow.release(c, actor=u["gm"], reason="CAPACITY")
+        self.release(c, actor=u["gm"], reason="CAPACITY")
         self.assertEqual(active_coowners(c.id), 0)
         row = CustomerCoOwner.query.filter_by(customer_id=c.id).first()
         self.assertEqual(row.status, "removed")
@@ -466,9 +524,9 @@ class TestReleaseRules(PoolBase):
         invalid = self.customer("R005", "非目标行业客户", owner=u["staff_a"])
         claimable = self.customer("R006", "价格不匹配客户", owner=u["staff_a"])
         archived = self.customer("R007", "停业转产客户", owner=u["staff_a"])
-        flow.release(invalid, actor=u["gm"], reason="WRONG_INDUSTRY")
-        flow.release(claimable, actor=u["gm"], reason="PRICE")
-        flow.release(archived, actor=u["gm"], reason="CLOSED")
+        self.release(invalid, actor=u["gm"], reason="WRONG_INDUSTRY")
+        self.release(claimable, actor=u["gm"], reason="PRICE")
+        self.release(archived, actor=u["gm"], reason="CLOSED")
         from blueprints.crm import _zone_query
         from utils.customer_scope import public_query
         invalid_ids = {x.id for x in _zone_query(
@@ -590,6 +648,7 @@ class TestClaimRules(PoolBase):
         hijacked.pool_status = pool_rules.PRIVATE
         hijacked.owner_id = u["staff_a"].id
         hijacked.owner_name = u["staff_a"].real_name
+        hijacked.dept_id = u["staff_a"].dept_id
         db.session.commit()
         with self.assertRaises(flow.TransferError):
             flow.approve_claim(row, True, actor=u["manager"])
@@ -603,6 +662,7 @@ class TestClaimRules(PoolBase):
         locked = db.session.get(Customer, c.id)
         locked.pool_status = pool_rules.LOCKED
         locked.owner_id = None
+        locked.dept_id = None
         db.session.commit()
         with self.assertRaises(flow.TransferError):
             flow.approve_claim(row, True, actor=u["manager"])
@@ -936,9 +996,8 @@ class TestExplicitPoolStatusAuthority(PoolBase):
 
     def test_stored_legacy_lock_literal_is_cleared_on_any_update(self):
         """库里已存字面量（批量 UPDATE 绕过钩子）→ 改别的字段也必须清掉。"""
-        u = self.users()
-        c = self.customer("A005", "库存字面量清理", owner=u["staff_a"],
-                          status=pool_rules.PRIVATE)
+        c = self.customer("A005", "库存字面量清理", owner=None,
+                          status=pool_rules.PUBLIC)
         Customer.query.filter_by(id=c.id).update(
             {"claim_status": LOCK_LITERAL}, synchronize_session=False)
         db.session.commit()
@@ -983,8 +1042,8 @@ class TestPoolHttp(PoolBase):
         u = self.users()
         invalid = self.customer("H001", "无效分区客户", owner=u["staff_a"])
         claimable = self.customer("H002", "可认领分区客户", owner=u["staff_a"])
-        flow.release(invalid, actor=u["gm"], reason="NO_DEMAND")
-        flow.release(claimable, actor=u["gm"], reason="LONG_NO_DEAL")
+        self.release(invalid, actor=u["gm"], reason="NO_DEMAND")
+        self.release(claimable, actor=u["gm"], reason="LONG_NO_DEAL")
         body = self._login("u_manager").get("/crm/public").get_data(as_text=True)
         self.assertIn("无效客户区", body)
         self.assertIn("无效", body)

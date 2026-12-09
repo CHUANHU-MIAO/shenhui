@@ -416,6 +416,10 @@ class Attachment(db.Model):
 class Customer(db.Model):
     __tablename__ = "customers"
     __table_args__ = (
+        db.CheckConstraint(
+            "pool_status = 'private' OR dept_id IS NULL",
+            name="ck_customers_pool_status_dept",
+        ),
         db.Index(
             "ix_customers_scope",
             "pool_status", "dept_id", "owner_id", "stage",

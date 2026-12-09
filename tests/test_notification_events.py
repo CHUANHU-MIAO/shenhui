@@ -190,7 +190,10 @@ class NotificationEventsTest(unittest.TestCase):
             last_followup_at.date() if last_followup_at is not None else None
         )
         db.session.commit()
-        return db.session.get(Customer, row.id)
+        fresh = db.session.get(Customer, row.id)
+        if owner is not None:
+            _ = fresh.owner  # 预加载关系，避免 release 后懒加载触发过早 autoflush。
+        return fresh
 
     def rows(self, event, object_id):
         return (

@@ -133,7 +133,8 @@ class CrmBase(unittest.TestCase):
         c.region = region
         c.owner_id = u.id if u else None
         c.owner_name = u.real_name if u else None
-        c.dept_id = u.dept_id if u else self.d_sales_id
+        # 公共池/锁定客户无归属部门；只有私有客户跟随主负责人部门。
+        c.dept_id = u.dept_id if u is not None else None
         c.claim_status = ""
         c.created_at = date.today() - timedelta(days=10)
         db.session.commit()
