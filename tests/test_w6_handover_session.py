@@ -371,8 +371,11 @@ class TestBatchTransferDetailed(W6Base):
         cross = self.make_customer("T003", NO + "跨部门客户", owner=staff_a,
                                    dept=self._dept(NO + "销售二部", 82))
 
+        # PK-07（E1）：发起人用自己的数据范围做整批预检。这里要验证的是
+        # 「接收人范围不含某条 → 该条失败、其余成功」，所以发起人改用总经理
+        # （范围覆盖跨部门客户），避免整批被发起人范围提前拒绝。
         outcome = flow.batch_transfer_detailed(self.user("staff_a"), receiver,
-                                               actor=self.user("mgr_a"))
+                                               actor=self.user("gm"))
         self.assertEqual(outcome.ok_count, 2, "同部门两条成功")
         self.assertEqual(outcome.fail_count, 1, "跨部门一条失败")
         # 成功条目已落库
