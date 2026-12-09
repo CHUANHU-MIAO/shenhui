@@ -9,12 +9,15 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 
 from config import SUPER_ADMIN
+from domain.context import GM, MANAGER, STAFF, SUPER, role_of
 from domain import customer as rules
 from domain import customer_pool as pool_rules
+from domain.dept_tree import DeptTree
 from domain.masterdata import name_key, tax_no_key
 from extensions import db
 from models import (Customer, CustomerCoOwner, CustomerContact, CustomerFollowup,
-                    CustomerStageHistory, normalize_segment, sync_customer_segment)
+                    CustomerStageHistory, Dept, User, USER_STATUS_ACTIVE,
+                    normalize_segment, sync_customer_segment)
 from repositories import customer_repo as repo
 from utils import customer_duplicate as duplicate
 from utils.audit import write_log
@@ -196,19 +199,106 @@ def _sync_primary_contact(customer, data):
     return contact
 
 
-def build_customer(data, actor):
-    """把表单字典组装成 Customer 实体，补齐负责人/部门/姓名快照。"""
+OWNER_ASSIGN_DENIED = "无权指定客户负责人"
+
+
+def _requested_owner_id(value):
+    """负责人表单值归一；空值表示未指定，非法值由调用方按越权拒绝。"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        raise ValueError
+    try:
+        owner_id = int(value)
+    except (TypeError, ValueError):
+        raise ValueError from None
+    if owner_id <= 0:
+        raise ValueError
+    return owner_id
+
+
+def _active_employee(user):
+    return bool(user is not None
+                and getattr(user, "status", USER_STATUS_ACTIVE) == USER_STATUS_ACTIVE)
+
+
+def _manager_dept_ids(actor):
+    """经理可用的「本部门及子部门」id 集合；部门树取完整快照后再收窄。"""
+    dept_id = getattr(actor, "dept_id", None)
+    if dept_id is None:
+        return frozenset()
+    return DeptTree(Dept.query.all()).descendant_ids(dept_id)
+
+
+def assignable_owner_users(actor):
+    """建档页可选负责人：员工仅本人，经理本部门及子部门，总经理/超管全部在职人员。"""
+    users = repo.active_users()
+    role = role_of(actor)
+    if role == STAFF:
+        actor_id = getattr(actor, "id", None)
+        selected = [user for user in users if user.id == actor_id]
+    elif role == MANAGER:
+        allowed_depts = _manager_dept_ids(actor)
+        actor_id = getattr(actor, "id", None)
+        selected = [
+            user for user in users
+            if user.id == actor_id or user.dept_id in allowed_depts
+        ]
+    elif role in (GM, SUPER):
+        selected = users
+    else:
+        selected = []
+    return sorted(selected, key=lambda user: (user.real_name or user.username, user.id))
+
+
+def resolve_customer_owner(data, actor):
+    """解析并强制校验建档/导入负责人，返回最终负责人。
+
+    - 未提交 owner_id：当前登录人；
+    - 员工：只能指定本人；
+    - 部门经理：可指定本部门及子部门在职员工；
+    - 总经理/超管：可指定任意在职员工。
+
+    负责人姓名与归属部门都必须由最终负责人派生，不接受表单传入值。
+    """
+    data = data if isinstance(data, dict) else {}
+    try:
+        owner_id = _requested_owner_id(data.get("owner_id"))
+    except ValueError:
+        raise ValidationError(OWNER_ASSIGN_DENIED, data) from None
+
+    actor_id = getattr(actor, "id", None)
+    if owner_id is None or owner_id == actor_id:
+        owner = actor
+    else:
+        owner = db.session.get(User, owner_id)
+
+    if not _active_employee(owner):
+        raise ValidationError(OWNER_ASSIGN_DENIED, data)
+
+    if owner_id is not None and owner_id != actor_id:
+        role = role_of(actor)
+        if role == MANAGER:
+            allowed = owner.dept_id in _manager_dept_ids(actor)
+        else:
+            allowed = role in (GM, SUPER)
+        if not allowed:
+            raise ValidationError(OWNER_ASSIGN_DENIED, data)
+    return owner
+
+
+def build_customer(data, actor, owner=None):
+    """把表单字典组装成 Customer 实体，负责人/部门/姓名均由服务端派生。"""
+    owner = owner or resolve_customer_owner(data, actor)
     entity = Customer(**{
         key: value for key, value in data.items() if key not in NON_COLUMN_FIELDS
     })
     entity.status = rules.default_status(data.get("status"))
     entity.level = rules.normalize_level(data.get("level"), default=(data.get("level") or "B"))
-    if not entity.owner_id:
-        entity.owner_id = actor.id
-    if not entity.owner_name:
-        entity.owner_name = user_name(entity.owner_id)
-    if not entity.dept_id:
-        entity.dept_id = actor.dept_id
+    entity.owner_id = owner.id
+    entity.owner_name = owner.real_name or owner.username
+    # 负责人是归属的唯一来源；只有负责人本身没有部门时才回落操作人部门。
+    entity.dept_id = owner.dept_id or getattr(actor, "dept_id", None)
     # C1 / 施工单 0010：板块随归属部门同步（与 dept_id **同事务**）。客户不手工选
     # 板块，表单里就算塞了 segment 也在这里被覆盖成部门板块，杜绝口径漂移。
     sync_customer_segment(entity)
@@ -276,6 +366,8 @@ def create_customer(data, actor, save_files=None):
 
     if not data.get("name"):
         raise ValidationError("客户名称必填", data)
+    # 权限先于业务查重和其他读操作；非法负责人不进入后续建档流程。
+    owner = resolve_customer_owner(data, actor)
     stage = normalize_stage(data.get("stage"))
     if stage is None:
         raise ValidationError(
@@ -319,7 +411,7 @@ def create_customer(data, actor, save_files=None):
 
     # 校验通过后再取开关：校验失败回填表单时仍能保住勾选状态
     also_supplier = bool(data.pop("also_supplier", False))
-    customer = build_customer(data, actor)
+    customer = build_customer(data, actor, owner=owner)
     try:
         repo.add(customer)
         db.session.flush()
@@ -974,4 +1066,3 @@ def delete_followup(customer, fid, actor):
               f"{follow.follow_date} 的跟进记录（{follow.deleted_name}）")
     db.session.commit()
     return follow
-

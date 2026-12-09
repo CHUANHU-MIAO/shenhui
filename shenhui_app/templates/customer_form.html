@@ -80,12 +80,15 @@
         <input value="{{ dept_label or '—' }}" disabled title="归属部门随移交同事务更新（V1.3 R3-3）">
       </div>
       {% else %}
-      <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人"><option value="">—</option>
-        {% for u in users %}<option value="{{ u.id }}" {{ 'selected' if get('owner_id')|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select></div>
-      <div class="field"><label>归属部门</label><select name="dept_id" data-searchable data-ss-placeholder="筛选部门"><option value="">—</option>
-        {% for d in depts %}<option value="{{ d.id }}" {{ 'selected' if get('dept_id')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
-        {% if get('dept_id') and get('dept_id')|string not in depts|map(attribute='id')|map('string')|list %}<option value="{{ get('dept_id') }}" selected>原部门（已停用）</option>{% endif %}
-      </select></div>
+      {% set selected_owner = get('owner_id') or current_user.id %}
+      <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人">
+        {% for u in owner_users %}<option value="{{ u.id }}" {{ 'selected' if selected_owner|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select>
+        <div class="muted small" style="margin-top:4px">员工只能选择本人；部门经理限本部门及子部门；总经理/超管可选择全部在职员工</div>
+      </div>
+      <div class="field"><label>归属部门</label>
+        <input value="保存时按责任人所在部门自动确定" disabled
+               title="归属部门必须与最终负责人同源；负责人无部门时才回落录入人部门">
+      </div>
       {% endif %}
       <div class="field"><label>双身份</label>
         <label class="check-line" style="height:34px">

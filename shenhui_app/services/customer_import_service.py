@@ -20,6 +20,7 @@ from domain.masterdata import name_key, tax_no_key
 from extensions import db
 from models import Customer, User, segment_of_dept_id
 from repositories import customer_repo as repo
+from services import customer_service as customer_svc
 from services import custom_field_service as custom_fields
 from utils import customer_excel
 from utils.audit import write_log
@@ -92,7 +93,7 @@ def _header_map(headers, fields):
     return mapped, unknown
 
 
-def build_preview(raw, filename):
+def build_preview(raw, filename, actor=None):
     """解析并校验，返回预览结构（不写库）。校验失败抛 ValueError。"""
     headers, rows = customer_excel.read_table(raw, filename)
     if not headers:
@@ -176,6 +177,11 @@ def build_preview(raw, filename):
                 warnings.append(f"负责人「{owner_raw}」不在系统里，落到导入人身上")
         data["owner_id"] = owner.id if owner else None
         data["owner_name"] = owner.real_name if owner else ""
+        if owner is not None and actor is not None:
+            try:
+                customer_svc.resolve_customer_owner(data, actor)
+            except customer_svc.ValidationError as exc:
+                errors.append(exc.message)
 
         custom_clean = {}
         for field in fields:
@@ -320,6 +326,14 @@ def commit_preview(preview, actor):
             continue
         existing.add(no)
 
+        try:
+            owner = customer_svc.resolve_customer_owner(data, actor)
+        except customer_svc.ValidationError as exc:
+            skipped += 1
+            errors.append(f"第 {line} 行：{exc.message}")
+            continue
+        owner_dept_id = owner.dept_id or getattr(actor, "dept_id", None)
+
         customer = Customer(
             customer_no=no,
             name=data.get("name"),
@@ -329,12 +343,12 @@ def commit_preview(preview, actor):
             region=(data.get("region") or "").strip() or None,
             level=data.get("level") or "B",
             status=data.get("status") or customer_rules.CUSTOMER_STATUS_DEFAULT,
-            owner_id=data.get("owner_id") or actor.id,
-            owner_name=data.get("owner_name") or getattr(actor, "real_name", ""),
-            dept_id=getattr(actor, "dept_id", None),
-            # C1 / 施工单 0010：导入与手工建档同口径——板块随归属部门（导入人的部门）
+            owner_id=owner.id,
+            owner_name=owner.real_name or owner.username,
+            dept_id=owner_dept_id,
+            # C1 / 施工单 0010：导入与手工建档同口径——板块随最终负责人的归属部门
             # 在同一 insert 里落库，Excel 里就算有「板块」列也不采信（部门是唯一来源）。
-            segment=segment_of_dept_id(getattr(actor, "dept_id", None)),
+            segment=segment_of_dept_id(owner_dept_id),
             address=(data.get("address") or "").strip() or None,
             remark=(data.get("remark") or "").strip() or None,
         )

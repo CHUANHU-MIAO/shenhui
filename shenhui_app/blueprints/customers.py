@@ -147,6 +147,7 @@ def render_form(customer=None, data=None, confirm_key_change=False,
     linked = party_service.supplier_of(customer) if customer else None
     checked = data["also_supplier"] if "also_supplier" in data else bool(linked)
     users = repo.active_users()
+    owner_users = svc.assignable_owner_users(current_user) if customer is None else []
     # R1-8：归属（owner_id / dept_id）只能经移交流程变更，编辑表单只做只读展示，
     # 因此这里把当前归属渲染成文本，不再下发可提交的归属控件。
     owner_label = ""
@@ -165,6 +166,7 @@ def render_form(customer=None, data=None, confirm_key_change=False,
         stages=svc.CUSTOMER_STAGES,
         confirm_key_change=confirm_key_change,
         users=users,
+        owner_users=owner_users,
         depts=repo.active_depts(),
         owner_label=owner_label,
         dept_label=dept_label,
@@ -942,7 +944,7 @@ def import_customers():
         return render_template("customer_import.html", max_rows=import_svc.MAX_ROWS)
 
     try:
-        preview = import_svc.build_preview(file.read(), file.filename)
+        preview = import_svc.build_preview(file.read(), file.filename, current_user)
     except ValueError as exc:
         flash(str(exc), "error")
         return render_template("customer_import.html", max_rows=import_svc.MAX_ROWS)
