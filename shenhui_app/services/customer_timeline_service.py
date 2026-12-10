@@ -152,6 +152,12 @@ def _collect(
     try:
         return [item for item in loader() if item is not None]
     except SQLAlchemyError as exc:
+        # 单个来源失败会把当前事务标记为 aborted；必须回滚，否则后续
+        # 详情页查询（跟进、联系人等）全部报 InFailedSqlTransaction。
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
         if has_app_context():
             current_app.logger.warning("客户历程来源 %s 读取失败，已跳过：%s", label, exc)
         return []
@@ -364,14 +370,18 @@ def _audit_events(customer, limit: int) -> Iterable[dict[str, Any] | None]:
         .all()
     )
     for row in rows:
+        action = (row.action or "").strip()
         detail_parts = []
-        if row.detail:
-            detail_parts.append(row.detail.strip())
+        # 客户关联日志的 detail 里带对方客户编号/名称，属于对方档案；
+        # 在本客户页面只保留“有关联变更”，具体信息去关联客户区看。
+        if "关联" in action:
+            detail_parts.append("关联关系已变更（详见关联客户区）")
+        else:
+            if row.detail:
+                detail_parts.append(row.detail.strip())
         if row.result and row.result != "成功":
             detail_parts.append(f"结果：{row.result}")
-        display_title = _AUDIT_DISPLAY_TITLES.get(
-            (row.action or "").strip(), row.action or "关键操作"
-        )
+        display_title = _AUDIT_DISPLAY_TITLES.get(action, action or "关键操作")
         yield _make_event(
             row.created_at,
             TYPE_AUDIT,

@@ -512,10 +512,10 @@ class TestFollowupValidationAndFiller(StageBase):
         self.assertEqual(self.history(customer.id), [])
         # 阶段变更入口按权限显隐（服务端仍然强制）
         co_body = client.get(f"/customers/{customer.id}").get_data(as_text=True)
-        self.assertNotIn("提交阶段变更", co_body, "协办人看不到阶段变更入口")
+        self.assertNotIn("推进阶段", co_body, "协办人看不到阶段变更入口")
         owner_body = self._login("w5a_owner_a").get(
             f"/customers/{customer.id}").get_data(as_text=True)
-        self.assertIn("提交阶段变更", owner_body, "主负责人可见阶段变更入口")
+        self.assertIn("推进阶段", owner_body, "主负责人可见阶段变更入口")
 
 
 # ------------------------------------------------------------------ 8. R5-5

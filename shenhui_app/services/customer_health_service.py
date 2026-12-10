@@ -251,6 +251,12 @@ def _resolve_rows(dept_id):
             query = query.filter(HealthRuleConfig.dept_id.is_(None))
         rows = query.all()
     except Exception:  # noqa: BLE001 —— 表未建/库不可用一律回退默认值
+        # 查询失败会把事务标记为 aborted；回滚后再回退默认值，否则详情页
+        # 后续的跟进/联系人查询会全部报 InFailedSqlTransaction。
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
         return {}
 
     resolved = {}

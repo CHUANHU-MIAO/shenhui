@@ -3,7 +3,7 @@
 {% block title %}{{ customer.name }}{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>{{ customer.name }}</b>{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/customer360.css') }}">
+<link rel="stylesheet" href="{{ asset_url('css/customer360.css') }}">
 
 <div class="c360-page">
   <section class="c360-actionbar" aria-label="客户关键信息与快捷动作">
