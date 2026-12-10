@@ -175,15 +175,16 @@ def _unique_index_names_from_migrations(versions_dir):
     """解析迁移里的唯一索引：op.create_index(unique=True) + 原生 CREATE UNIQUE INDEX。"""
     created = set()
     from migrations import versioning as _versioning
-    head_file = versions_dir / f"{_versioning.HEAD_REVISION}.py"
-    if head_file.exists():
-        # HEAD 迁移允许用原生幂等 SQL 建唯一索引，AST 解析不到，补一次文本扫描。
-        created.update(re.findall(
-            r"CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][A-Za-z0-9_]*)",
-            head_file.read_text(encoding="utf-8"), re.IGNORECASE,
-        ))
+    anchor = _versioning.STAMP_ANCHOR_REVISION
     for path in sorted(versions_dir.glob("*.py")):
         source = path.read_text(encoding="utf-8")
+        # 锚点之后的迁移允许用原生幂等 SQL 建唯一索引，AST 解析不到，补文本扫描。
+        # 锚点之前（0001/0014）的历史唯一索引不属于 HEAD_INDEXES 维护范围。
+        if path.stem >= anchor:
+            created.update(re.findall(
+                r"CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][A-Za-z0-9_]*)",
+                source, re.IGNORECASE,
+            ))
         tree = ast.parse(source)
         consts = {}
         for node in tree.body:

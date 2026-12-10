@@ -130,6 +130,7 @@ HEAD_INDEXES = (
     "ux_customer_co_owners_active",
     "ux_customer_relations_active_pair",
     "ux_customer_claims_pending",
+    "ux_release_request_pending",
     "ux_customer_transfer_requests_pending",
 )
 
