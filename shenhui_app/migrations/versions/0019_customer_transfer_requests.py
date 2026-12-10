@@ -42,6 +42,10 @@ CREATE INDEX IF NOT EXISTS ix_customer_transfer_requests_customer_status
 
 CREATE INDEX IF NOT EXISTS ix_customer_transfer_requests_status_created
     ON customer_transfer_requests (status, created_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_customer_transfer_requests_pending
+    ON customer_transfer_requests (customer_id)
+    WHERE status = 'pending';
 """
 
 DOWNGRADE_SQL = """
@@ -49,28 +53,9 @@ DROP TABLE IF EXISTS customer_transfer_requests;
 """
 
 
-def _index_exists(index_name: str) -> bool:
-    return bool(op.get_bind().execute(sa.text("""
-        SELECT EXISTS (
-            SELECT 1
-            FROM pg_indexes
-            WHERE schemaname = 'public'
-              AND tablename = 'customer_transfer_requests'
-              AND indexname = :index_name
-        )
-    """), {"index_name": index_name}).scalar())
-
-
 def upgrade() -> None:
+    # 全部走原生幂等 SQL（versioning 守卫要求 HEAD 迁移不用 op.* DDL）。
     op.get_bind().execute(sa.text(TABLE_AND_INDEXES_SQL))
-    if not _index_exists("ux_customer_transfer_requests_pending"):
-        op.create_index(
-            "ux_customer_transfer_requests_pending",
-            "customer_transfer_requests",
-            ["customer_id"],
-            unique=True,
-            postgresql_where=sa.text("status = 'pending'"),
-        )
 
 
 def downgrade() -> None:
