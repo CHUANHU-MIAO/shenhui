@@ -9,9 +9,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _env import setup_env  # noqa: E402
 
 setup_env("runtime_pool_masking")
-# 本用例要走「跳回公共池列表」的引导路径，故显式打开 CRM（在 setup_env 之后设，
-# 避免被它清除污染变量时一起清掉）。
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 import unittest  # noqa: E402
@@ -173,8 +170,8 @@ class PoolMaskingTest(unittest.TestCase):
 
         原缺口：can_edit_customer 只判归属，持 customer.edit.all 授权的
         员工或原归属部门的经理都能渲染完整表单（释放不清 dept_id → D66）。
-        现在编辑路由与详情共用 §5.1 闸门：CRM 模式下 302 回公共池列表
-        （与详情一致），非 CRM 模式 403 —— 两种都算「拒绝」。
+        现在编辑路由与详情共用 §5.1 闸门：302 回公共池列表（与详情一致），
+        或 403 直接拒绝 —— 两种都算「拒绝」。
         """
         c = self._client()
         r = c.get(f"/customers/{self.pub_id}/edit", follow_redirects=False)

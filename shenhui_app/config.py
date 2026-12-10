@@ -180,21 +180,10 @@ def module_enabled(key):
 # 优先读环境变量 SHENHUI_CRM_SALES_DEPTS（逗号分隔的部门 ID），
 # 未配置时读系统设置 crm_sales_depts。两者都为空 = 不限制（兼容过渡期）。
 CRM_SALES_DEPTS_ENV = "SHENHUI_CRM_SALES_DEPTS"
-# CRM 分级可见开关：默认关闭，保持存量系统"本部门∪本人"的旧口径；
-# 客户上线私有/公共客户池时显式打开（环境变量 SHENHUI_CRM_ENABLED=1 或系统设置 crm_enabled=1）。
-CRM_ENABLED_ENV = "SHENHUI_CRM_ENABLED"
-
-
-def crm_enabled():
-    """是否启用 CRM 四级可见/公共池/流转模式。"""
-    raw = os.environ.get(CRM_ENABLED_ENV)
-    if raw is None:
-        try:
-            from models import get_setting
-            raw = get_setting("crm_enabled", "0")
-        except Exception:
-            raw = "0"
-    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+# 2026-12-10 客户裁定：`crm_enabled`（四级可见 / 旧数据范围）开关已移除。
+# 客户维护只有一套口径——新数据范围（员工本人/协办、经理本部门及下级、
+# 总经理全公司、超管全部），公共池 / 认领审批 / 进展看板始终可用，
+# 不再提供"退回本部门∪本人"的兼容模式。
 
 
 def crm_sales_dept_ids():

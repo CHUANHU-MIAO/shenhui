@@ -134,7 +134,6 @@ class PermissionContext:
         dept_id:  当前用户部门 ID
         role:     业务身份 super/gm/manager/staff/anon
         sales_dept_ids: 销售部门白名单
-        crm_enabled:    CRM 分级模式开关
         grants:   当前用户生效的 PermissionGrant 权限码集合
     """
 
@@ -142,14 +141,12 @@ class PermissionContext:
     dept_id: Optional[int] = None
     role: str = "anon"
     sales_dept_ids: Set[int] = field(default_factory=set)
-    crm_enabled: bool = True
     grants: frozenset[str] = field(default_factory=frozenset)
 
     # -------------------- 构造器 --------------------
     @classmethod
     def build(cls, *, user_id: int, dept_id: Optional[int], role: str,
               sales_dept_ids: Optional[Set[int]] = None,
-              crm_enabled: bool = True,
               grants: Optional[Set[str]] = None) -> "PermissionContext":
         """纯构造器：不读数据库，由 factory 调用。
 
@@ -161,7 +158,6 @@ class PermissionContext:
             dept_id=dept_id,
             role=role,
             sales_dept_ids=sales_dept_ids or set(),
-            crm_enabled=crm_enabled,
             grants=frozenset(code for code in (grants or ()) if is_valid_code(code)),
         )
 
@@ -188,12 +184,13 @@ class PermissionContext:
 
         匿名上下文必须 fail-closed：否则「销售部门白名单为空 = 不限制」会让
         未登录请求在公共池上拿到整个池子。
+
+        2026-12-10 起不再有 ``crm_enabled`` 开关：判定只有这一条路径
+        （超管/总经理放行；白名单为空 = 不限制；否则要求本部门在白名单内）。
         """
         if self.role == "anon":
             return False
         if self.role in (SUPER, GM):
-            return True
-        if not self.crm_enabled:
             return True
         if not self.sales_dept_ids:
             return True
@@ -244,7 +241,6 @@ class PermissionContext:
             dept_id=self.dept_id,
             role=self.role,
             sales_dept_ids=self.sales_dept_ids,
-            crm_enabled=self.crm_enabled,
             grants=(frozenset(code for code in grants if is_valid_code(code))
                     | self.grants),
         )

@@ -13,8 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _en
 from _env import setup_env  # noqa: E402
 
 setup_env("runtime_crm_test")
-# CRM 测试全程开启分级模式，并锁定为独立库，不受外部环境变量干扰。
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
+# 本文件锁定独立库，不受外部环境变量干扰（CRM 能力始终开启，无开关）。
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
@@ -374,6 +373,22 @@ class TestCrmHttp(CrmBase):
         for path in ("/crm/public", "/crm/claims", "/crm/board", "/crm/assistant"):
             with self.subTest(path=path):
                 self.assertEqual(client.get(path).status_code, 200, path)
+
+    def test_board_claim_window_filter(self):
+        """C3 认领后成交窗口＝看板筛选（query 参数 claim_window），不再是系统设置。"""
+        client = self._login("manager")
+        html = client.get("/crm/board").get_data(as_text=True)
+        self.assertIn('name="claim_window"', html)
+        self.assertIn('<option value="" selected>不限</option>', html)
+
+        html = client.get("/crm/board?claim_window=90").get_data(as_text=True)
+        self.assertIn('<option value="90" selected>90 天</option>', html)
+        self.assertIn("90 天内成交", html)
+
+        # 非白名单值不报错，按「不限」处理（不悄悄换成某个窄窗口）
+        html = client.get("/crm/board?claim_window=45").get_data(as_text=True)
+        self.assertIn('<option value="" selected>不限</option>', html)
+        self.assertNotIn('value="45"', html)
 
     def test_staff_blocked_from_transfer_and_handover(self):
         with self.app.app_context():

@@ -28,8 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _en
 from _env import setup_env  # noqa: E402
 
 setup_env("runtime_pool_scope")
-# 公共池页面要求 CRM 分级模式开启；必须在 setup_env 之后设，避免被它清掉。
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from flask_login import login_user  # noqa: E402

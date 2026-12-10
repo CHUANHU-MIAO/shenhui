@@ -27,7 +27,6 @@ ROOT = Path(__file__).resolve().parent.parent
 os.environ["SHENHUI_DATA_DIR"] = str(ROOT / "runtime_dup_test")
 os.environ.pop("SHENHUI_DATABASE_URL", None)
 os.environ.pop("DATABASE_URL", None)
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from openpyxl import Workbook  # noqa: E402

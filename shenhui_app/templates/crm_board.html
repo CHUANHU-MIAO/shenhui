@@ -199,6 +199,22 @@
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
     <b>认领转化</b><span class="muted" style="margin-left:8px">分母＝审批通过的认领单（C3）</span>
   </div>
+  <div style="padding:12px 16px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <form method="get" action="{{ url_for('crm.board') }}" style="display:flex;align-items:center;gap:8px">
+      <label class="muted small" for="claimWindow">认领后成交窗口</label>
+      <select id="claimWindow" name="claim_window" onchange="this.form.submit()">
+        <option value="" {{ 'selected' if not claim_window }}>不限</option>
+        {% for days in claim_window_options %}
+        <option value="{{ days }}" {{ 'selected' if claim_window == days }}>{{ days }} 天</option>
+        {% endfor %}
+      </select>
+      <noscript><button class="btn ghost" type="submit">应用筛选</button></noscript>
+    </form>
+    <span class="muted small">
+      当前：<b>{{ claim_window ~ ' 天内成交' if claim_window else '不限时间窗' }}</b>
+      （只影响下方的「认领后成交率」，分母仍是审批通过的认领单）
+    </span>
+  </div>
   <div class="stats" style="grid-template-columns:repeat(5,minmax(0,1fr));padding:14px 16px">
     <div class="stat"><div class="label">本期认领数</div><div class="num">{{ claims.count }}</div></div>
     <div class="stat v-ok"><div class="label">审批通过</div><div class="num">{{ claims.approved }}</div></div>
@@ -218,7 +234,7 @@
         <b>{{ claims.conversion_rate if claims.conversion_rate is not none else '—' }}{% if claims.conversion_rate is not none %}%{% endif %}</b>
       </div>
     </div>
-    <div class="muted">审批通过 {{ claims.approved }} 单中，认领后阶段变为成交 {{ claims.conversion_deals }} 单</div>
+    <div class="muted">审批通过 {{ claims.approved }} 单中，认领后{% if claims.deal_window_days %}{{ claims.deal_window_days }} 天内{% else %}（不限时间窗）{% endif %}阶段变为成交 {{ claims.conversion_deals }} 单</div>
   </div>
 </div>
 

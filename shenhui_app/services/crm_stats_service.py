@@ -16,15 +16,20 @@ APScheduler**：V1.3 §8.4 的「每日定时任务写统计表」属 P1（看�
 | 停滞客户           | :func:`stale_customers`    | R5-3；复用 `customer_health_service` 的停滞口径 |
 | 跟进频次           | :func:`followup_frequency` | C4：只算**有效**记录（不计作废、更正按 1 条）；分母＝当前有归属客户 |
 | 回收与释放         | :func:`release_and_recycle`| C5 / A5：释放数量与原因分布**从 `customer_transfers.from_dept_id` 取原部门** |
-| 认领转化           | :func:`claim_conversion`   | C3：分母＝**审批通过的认领单**；成交＝认领后阶段变为成交（**默认不限时间窗**，可选 ``crm_claim_deal_window_days``） |
+| 认领转化           | :func:`claim_conversion`   | C3：分母＝**审批通过的认领单**；成交＝认领后阶段变为成交（**默认不限时间窗**，可按看板筛选传 ``deal_window_days``） |
 
-统计窗口配置（AGENTS §2.7 配置优先）
--------------------------------------
-本模块的窗口**不硬编码**在代码里：``crm_stats_period_days``（「本期」窗口，默认
-30 天）与 ``crm_claim_deal_window_days``（认领后成交窗口，默认空 = 不限）都是系统
-设置项，由 :func:`crm_stats_period_days` / :func:`crm_claim_deal_window_days`
-读取（设置页见 ``blueprints/settings.py`` 的 ``SECTION_KEYS["crm"]``）。读取发生在
-**每次调用**（打开看板即算），因此保存设置后无需重启、下次打开看板就变。
+统计窗口（AGENTS §2.7 配置优先 / 2026-12-10 口径调整）
+------------------------------------------------------
+本模块的窗口**不硬编码**在代码里，但两类窗口的归属不同：
+
+* ``crm_stats_period_days``（「本期」窗口，默认 30 天）是**系统级口径**，
+  读系统设置（设置页见 ``blueprints/settings.py`` 的 ``SECTION_KEYS["crm"]``）；
+* 「认领后成交窗口」是**看板页筛选**（query 参数 ``claim_window``），
+  由路由解析后经 ``deal_window_days`` 显式传给 :func:`claim_conversion`。
+  它属于"这次怎么看"，不再读系统设置、也不再由设置页维护。
+
+「本期」窗口的读取发生在**每次调用**（打开看板即算），因此保存设置后无需重启、
+下次打开看板就变。
 
 数据范围（AGENTS §2.4 / R5-6）
 -------------------------------
@@ -83,9 +88,10 @@ DEFAULT_PERIOD_DAYS = 30
 
 # 系统设置键（设置页「客户维护设置」卡片；值均为正整数或留空）。
 PERIOD_DAYS_SETTING = "crm_stats_period_days"
-# C3：认领后成交窗口。默认**空 = 不限时间窗**（客户已裁定口径），
-# 填正整数才只统计「认领审批通过后 N 天内」变为成交的客户。
-CLAIM_DEAL_WINDOW_DAYS_SETTING = "crm_claim_deal_window_days"
+
+# C3「认领后成交窗口」= 看板页筛选（不是系统设置项，2026-12-10 起）。
+# ``None`` = 不限时间窗（默认口径）；可选值即看板下拉的候选，页面不复制数字。
+CLAIM_WINDOW_OPTIONS = (30, 60, 90, 180)
 
 # 「人均周进展条数」的周窗口（天）。
 WEEK_DAYS = 7
@@ -151,13 +157,21 @@ def crm_stats_period_days() -> int:
         or DEFAULT_PERIOD_DAYS
 
 
-def crm_claim_deal_window_days() -> Optional[int]:
-    """认领后成交窗口天数（C3）。
+def parse_claim_window(value) -> Optional[int]:
+    """解析看板筛选参数 ``claim_window``（C3）。
 
-    ``None`` = **不限时间窗**（默认口径：认领审批通过后，该客户阶段曾变为成交即计入）；
-    系统设置 ``crm_claim_deal_window_days`` 填正整数则只算「通过后 N 天内」的成交。
+    只接受 :data:`CLAIM_WINDOW_OPTIONS` 内的天数；空值 / 非法值 / 其它数字一律
+    视为「不限」（``None``）。看板筛选是"这次怎么看"，非法输入不报错、
+    也不悄悄换成某个窄窗口——否则用户会看到一张口径不明却"没报错"的看板。
     """
-    return _positive_int_setting(CLAIM_DEAL_WINDOW_DAYS_SETTING, None)
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        days = int(text)
+    except (TypeError, ValueError):
+        return None
+    return days if days in CLAIM_WINDOW_OPTIONS else None
 
 
 # ---------------------------------------------------------------------------
@@ -527,9 +541,9 @@ def _claim_deal_after(customer, approved_at: Optional[datetime],
 
     以阶段流水为准：认领审批通过之后存在一条 ``to_stage='成交'`` 的流水。
 
-    **时间窗（C3）**：客户已裁定「成交」不限时间窗 —— ``window_days=None``
-    时认领后曾变为成交即计入（哪怕过了很久）；只有系统设置
-    ``crm_claim_deal_window_days`` 填了正整数才收窄为「通过后 N 天内」。
+    **时间窗（C3）**：默认「成交」不限时间窗 —— ``window_days=None``
+    时认领后曾变为成交即计入（哪怕过了很久）；看板页选了「认领后 30/60/90/180 天」
+    筛选时才收窄为「通过后 N 天内」。
     历史数据可能没有阶段流水（迁移前的存量行），此时退化为「当前阶段 == 成交」，
     避免把已成为成交的老客户一律算作未转化。
 
@@ -566,13 +580,11 @@ def claim_conversion(ctx: PermissionContext, *, today: date,
     * 审批通过率分母＝**已出结论的认领单**（approved + rejected，pending 不计入），
       分子＝approved；同时单列 pending，避免把「还没批」当成「没通过」；
     * 认领后成交率分母＝**审批通过的认领单数**（C3），分子＝其中认领后阶段变为
-      成交的客户数；成交判定**默认不限时间窗**，可选窗口见
-      ``crm_claim_deal_window_days``。
+      成交的客户数；成交判定**默认不限时间窗**，``deal_window_days``
+      由看板筛选显式传入（``None`` = 不限），本函数不再读系统设置。
     """
     period_days = (crm_stats_period_days() if period_days is None
                    else period_days)
-    deal_window_days = (crm_claim_deal_window_days()
-                        if deal_window_days is None else deal_window_days)
     since_dt = _since_datetime(today, period_days)
     claims = list(_claim_query(ctx).all())
     # 兼容 submitted_at 为空的历史行：算入本期，不被窗口吞掉
@@ -656,16 +668,15 @@ def board_stats(user=None, *, ctx: PermissionContext | None = None,
     一次取数（``_scoped_customers``）后在本集合上聚合；停滞集合算一次后同时供
     停滞清单与板块对比的「停滞」列复用。``today`` 可注入以便测试固定日期。
 
-    两个统计窗口都**默认读系统设置**（AGENTS §2.7）：``period_days`` →
-    ``crm_stats_period_days``（默认 30），``deal_window_days`` →
-    ``crm_claim_deal_window_days``（默认空 = 不限）；显式传参可覆盖（测试用）。
+    「本期」窗口 ``period_days`` **默认读系统设置**（AGENTS §2.7）：
+    ``crm_stats_period_days``（默认 30）；显式传参可覆盖（测试用）。
+    「认领后成交窗口」``deal_window_days`` 由看板筛选显式传入，
+    ``None`` = 不限（默认口径），本函数不再读系统设置。
     """
     context = resolve_context(user, ctx)
     today = today or date.today()
     period_days = (crm_stats_period_days() if period_days is None
                    else period_days)
-    deal_window_days = (crm_claim_deal_window_days()
-                        if deal_window_days is None else deal_window_days)
     rows = _scoped_customers(context)
 
     stale = stale_customers(rows, today=today)
@@ -691,4 +702,7 @@ def board_stats(user=None, *, ctx: PermissionContext | None = None,
                                         period_days=period_days),
         "claims": claim_conversion(context, today=today, period_days=period_days,
                                    deal_window_days=deal_window_days),
+        # 看板筛选（C3）：当前窗口 + 可选值，页面不硬编码数字（AGENTS §2.7）
+        "claim_window": deal_window_days,
+        "claim_window_options": CLAIM_WINDOW_OPTIONS,
     }

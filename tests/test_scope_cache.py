@@ -30,7 +30,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _en
 from _env import setup_env  # noqa: E402
 
 setup_env("runtime_scope_cache")
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from flask_login import login_user, logout_user  # noqa: E402

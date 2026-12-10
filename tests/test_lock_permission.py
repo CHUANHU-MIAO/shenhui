@@ -67,7 +67,6 @@ class LockPermissionTest(unittest.TestCase):
 
     @classmethod
     def _seed(cls):
-        set_setting("crm_enabled", "1")
         set_setting("crm_sales_depts", "")
         cls.super_role = cls._role("超级管理员")
         cls.gm_role = cls._role("总经理")

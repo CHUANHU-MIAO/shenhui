@@ -50,7 +50,7 @@ SECTION_KEYS = {
         "backup_at", "backup_mirror",
     ],
     "crm": [
-        "crm_enabled", "crm_sales_depts", "crm_stale_days",
+        "crm_sales_depts", "crm_stale_days",
         # V1.3 表 4-3：阶段默认停留期限（线索 90 / 意向 180 / 成交复购 180，可配置）
         "crm_stage_lead_days", "crm_stage_intent_days", "crm_stage_deal_days",
         # V1.3 §5.4：复核「延长跟进」单次最长天数（默认 180）
@@ -64,9 +64,11 @@ SECTION_KEYS = {
         "crm_dup_scan_limit", "crm_dup_relation_note_required",
         # V1.3 R7-6：单个客户有效关联上限（默认 20 条，可配置）
         "crm_relation_max",
-        # V1.3 表 8-2 / C3：看板统计窗口（原先硬编码在 services/crm_stats_service，
-        # 违反 AGENTS §2.7）。本期窗口默认 30 天；认领后成交窗口默认空 = 不限。
-        "crm_stats_period_days", "crm_claim_deal_window_days",
+        # V1.3 表 8-2 / C3：看板「本期」窗口（原先硬编码在
+        # services/crm_stats_service，违反 AGENTS §2.7）。默认 30 天。
+        # 「认领后成交窗口」已迁到看板页作为筛选（query 参数 claim_window），
+        # 不再进系统设置：它是"这次怎么看"，不是"系统怎么算"。
+        "crm_stats_period_days",
         # V1.3 表 2-2 / F1-6 / Q-export：导出字段白名单（默认 12 列，
         # 默认排除联系人手机与税号；可配置，不硬编码在页面里）
         "crm_export_fields",
@@ -105,10 +107,9 @@ _AI_TEST_CACHE = {}
 SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key", "dingtalk_app_secret"}
 
 # 看板统计窗口：只接受**正整数**或留空（V1.3 表 8-2 / C3，AGENTS §2.7）。
-# 留空语义不同：本期窗口留空 = 回基线默认 30 天；成交窗口留空 = 不限时间窗。
+# 留空 = 回落基线默认 30 天。「认领后成交窗口」已是看板筛选，不在此列。
 CRM_STATS_INT_KEYS = {
     "crm_stats_period_days": "看板「本期」窗口",
-    "crm_claim_deal_window_days": "认领后成交窗口",
 }
 
 
@@ -215,17 +216,17 @@ def _crm_deadline_values():
 
 
 def _crm_stats_values():
-    """看板统计窗口的当前生效值 + 基线默认（V1.3 表 8-2 / C3，AGENTS §2.7）。
+    """看板「本期」窗口的当前生效值 + 基线默认（V1.3 表 8-2 / C3，AGENTS §2.7）。
 
     默认值从 ``services.crm_stats_service`` 取：设置页只渲染，不复制数字，
-    避免「页面显示一套、看板实际另一套」。
+    避免「页面显示一套、看板实际另一套」。「认领后成交窗口」已是看板筛选，
+    不再由设置页维护。
     """
     from services import crm_stats_service as board_stats
 
     return {
         "period_default": board_stats.DEFAULT_PERIOD_DAYS,
         "period_days": board_stats.crm_stats_period_days(),
-        "deal_window_days": board_stats.crm_claim_deal_window_days(),
     }
 
 

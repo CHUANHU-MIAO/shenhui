@@ -20,8 +20,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _en
 from _env import setup_env  # noqa: E402
 
 setup_env("runtime_d5_filter")
-# 与线上一致地打开 CRM 分级可见（必须在 setup_env 之后设，避免被它清掉）
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

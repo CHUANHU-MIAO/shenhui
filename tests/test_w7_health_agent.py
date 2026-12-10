@@ -23,7 +23,6 @@ from _env import setup_env  # noqa: E402
 setup_env("runtime_w7_health_agent")
 import os  # noqa: E402
 
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
@@ -456,7 +455,7 @@ class TestSettingsPage(W7Base):
             sess["_user_id"] = str(self.super.id)
             sess["_fresh"] = True
         resp = client.post("/settings/save", data={
-            "section": "crm", "crm_enabled": "1",
+            "section": "crm",
             "health_weight_stale_days": "0",   # 停滞天数权重改 0
         }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)

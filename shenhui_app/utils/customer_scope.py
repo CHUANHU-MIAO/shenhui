@@ -659,9 +659,14 @@ def public_query(q: str = "", region: str = "", ctx: PermissionContext | None = 
     return query
 
 def crm_mode() -> bool:
-    """兼容旧接口：返回 CRM 分级模式是否开启。"""
-    from config import crm_enabled
-    return crm_enabled()
+    """兼容旧接口：CRM 模式是否开启 —— **恒为 True**。
+
+    2026-12-10 客户裁定：``crm_enabled`` 开关（四级可见 / 旧「本部门∪本人」口径）
+    已删除，新数据范围是客户维护的唯一口径，公共池 / 认领审批 / 进展看板始终可用。
+    保留本函数只为让既有调用方（客户详情、智能体服务）不改一行；
+    新代码请直接按数据范围 / 授权点判定，不要再把"是否 CRM 模式"当分支条件。
+    """
+    return True
 
 
 def in_sales_scope(user: User | None) -> bool:

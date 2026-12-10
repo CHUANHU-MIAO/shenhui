@@ -31,7 +31,6 @@ setup_env("runtime_delivery_scope")
 # 交付口径：只留客户维护（+员工档案/账号权限），其余关闭。与一键启动.bat、
 # deploy/start.sh、deploy/shenhui.service 保持一致。
 os.environ["SHENHUI_OFF_MODULES"] = "contract,expiry,supplier,file_library,assistant"
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from werkzeug.datastructures import FileStorage  # noqa: E402

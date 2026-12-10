@@ -45,8 +45,8 @@ DATA_DIR_PREFIX = "runtime_"
 # 从外层 shell 继承、并能改变测试行为的环境变量：
 #   SHENHUI_DATABASE_URL   —— 直接接管连接串，D25 的元凶
 #   DATABASE_URL           —— config.database_uri() 里的旧别名，同样的接管效果
-#   SHENHUI_CRM_ENABLED    —— 打开/关闭 CRM 四级可见口径
 #   SHENHUI_CRM_SALES_DEPTS—— 销售部门白名单，改变可见数据范围
+#   SHENHUI_CRM_ENABLED    —— 历史变量（开关已移除，保留了清理动作以防外部 shell 遗留）
 #   SHENHUI_OFF_MODULES    —— 交付模块开关，会让路由 404
 #   SHENHUI_ENV            —— 部署环境判定（prod/dev）
 POLLUTING_VARS = (

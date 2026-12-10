@@ -382,8 +382,7 @@ def main():
                 cert_no="ZS%06d" % (100000 + i), holder="河北鑫奥工程咨询有限公司",
                 remark=mark("演示时效")))
 
-        # ---- 打开 CRM 模式，销售一/二部为销售范围 ----
-        set_setting("crm_enabled", "1")
+        # ---- 销售一/二部为销售范围（CRM 能力始终开启，无 crm_enabled 开关） ----
         set_setting("crm_sales_depts", "%s,%s" % (depts["销售一部"].id, depts["销售二部"].id))
         # R5-3：停滞阈值基线默认 30 天（180 是意向阶段的回收候选期限，两者不是一回事）
         set_setting("crm_stale_days", "30")

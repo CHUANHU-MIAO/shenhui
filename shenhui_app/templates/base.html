@@ -63,7 +63,6 @@
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg></span>
         <span class="tx">客户维护</span>
       </a>
-      {% if crm_enabled() %}
       <a href="{{ url_for('crm.public_pool') }}" class="{{ 'active' if request.path.startswith('/crm/public') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v12H4z"/><path d="M8 11h8M8 15h5"/></svg></span>
         <span class="tx">公共客户池</span>
@@ -81,7 +80,6 @@
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a5 5 0 015 5v3H7V8a5 5 0 015-5z"/><path d="M7 11v3a5 5 0 0010 0v-3M12 19v3"/></svg></span>
         <span class="tx">客户关系智能体</span>
       </a>
-      {% endif %}
       {% endif %}
       {% endif %}
       {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}

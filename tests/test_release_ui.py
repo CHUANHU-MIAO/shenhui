@@ -11,7 +11,6 @@ from _env import setup_env  # noqa: E402
 
 
 setup_env("runtime_d4_release_ui")
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app  # noqa: E402

@@ -173,18 +173,17 @@ class SettingsPagesTest(unittest.TestCase):
             ids = [str(d.id) for d in depts]
         try:
             resp = self.client.post("/settings/save", data={
-                "section": "crm", "crm_enabled": "1", "crm_stale_days": "150",
+                "section": "crm", "crm_stale_days": "150",
                 "crm_sales_depts": [ids[0], ids[1]],
             }, follow_redirects=True)
             self.assertEqual(resp.status_code, 200)
             with self.app.app_context():
-                self.assertEqual(get_setting("crm_enabled"), "1")
                 self.assertEqual(get_setting("crm_stale_days"), "150")
                 self.assertEqual(get_setting("crm_sales_depts"), ",".join(ids))
                 self.assertEqual(get_setting("unit_name"), "别动我")
             # 取消全部勾选 = 清空白名单（不是"没提交"）
             self.client.post("/settings/save", data={
-                "section": "crm", "crm_enabled": "1", "crm_stale_days": "150",
+                "section": "crm", "crm_stale_days": "150",
             }, follow_redirects=True)
             with self.app.app_context():
                 self.assertEqual(get_setting("crm_sales_depts"), "")
@@ -194,6 +193,18 @@ class SettingsPagesTest(unittest.TestCase):
                 set_setting("crm_sales_depts", prev_depts)
                 set_setting("crm_stale_days", prev_days)
                 db.session.commit()
+
+    def test_crm_switch_and_claim_window_removed(self):
+        """crm_enabled 开关与「认领后成交窗口」已移出设置页。
+
+        2026-12-10 客户裁定：① 数据范围统一走新权限体系，不再提供
+        「四级可见/旧数据范围」开关；② 认领后成交窗口改为看板筛选（claim_window），
+        不再由系统设置维护。设置页必须收敛到只剩「本期」窗口。
+        """
+        html = self.client.get("/settings/crm").get_data(as_text=True)
+        self.assertNotIn('name="crm_enabled"', html)
+        self.assertNotIn('name="crm_claim_deal_window_days"', html)
+        self.assertIn('name="crm_stats_period_days"', html)
 
     def test_dingtalk_section_rejects_bad_field_map(self):
         """字段映射写错 JSON 时不覆盖原值，页面不 500。"""

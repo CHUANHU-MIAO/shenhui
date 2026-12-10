@@ -41,19 +41,19 @@ class PermissionContextPureTest(unittest.TestCase):
     def test_in_sales_scope(self):
         ctx = PermissionContext.build(
             user_id=1, dept_id=1, role=STAFF,
-            sales_dept_ids={1, 2}, crm_enabled=True
+            sales_dept_ids={1, 2}
         )
         self.assertTrue(ctx.in_sales_scope())
 
         ctx2 = PermissionContext.build(
             user_id=1, dept_id=3, role=STAFF,
-            sales_dept_ids={1, 2}, crm_enabled=True
+            sales_dept_ids={1, 2}
         )
         self.assertFalse(ctx2.in_sales_scope())
 
         ctx3 = PermissionContext.build(
             user_id=1, dept_id=3, role=GM,
-            sales_dept_ids={1, 2}, crm_enabled=True
+            sales_dept_ids={1, 2}
         )
         self.assertTrue(ctx3.in_sales_scope())
 
@@ -63,7 +63,7 @@ class PermissionContextPureTest(unittest.TestCase):
         # 已登录用户仍沿用「白名单为空 = 不限制」的过渡口径。
         ctx4 = PermissionContext.build(
             user_id=1, dept_id=3, role=STAFF,
-            sales_dept_ids=set(), crm_enabled=True
+            sales_dept_ids=set()
         )
         self.assertTrue(ctx4.in_sales_scope())
 
@@ -116,7 +116,7 @@ class PermissionContextPureTest(unittest.TestCase):
 
         ctx = PermissionContext.build(
             user_id=1, dept_id=1, role=MANAGER,
-            sales_dept_ids={1}, crm_enabled=True,
+            sales_dept_ids={1},
         )
         self.assertTrue(scope.can_transfer(make_customer(1), ctx))
         self.assertFalse(scope.can_transfer(make_customer(2), ctx))

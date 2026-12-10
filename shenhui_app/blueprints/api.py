@@ -24,7 +24,7 @@ from flask import Blueprint, jsonify, request
 from flask_login import current_user
 from sqlalchemy.orm import joinedload
 
-from config import crm_enabled, crm_sales_dept_ids
+from config import crm_sales_dept_ids
 from domain.context import GM, PermissionContext
 from extensions import db
 from models import Contract, Customer, ExpiryItem, Supplier, get_setting
@@ -140,7 +140,7 @@ def _api_permission_context():
         return build_permission_context(current_user)
     return PermissionContext.build(
         user_id=0, dept_id=None, role=GM,
-        sales_dept_ids=crm_sales_dept_ids(), crm_enabled=crm_enabled(),
+        sales_dept_ids=crm_sales_dept_ids(),
     )
 
 

@@ -29,7 +29,6 @@ from _env import setup_env  # noqa: E402
 setup_env("runtime_w3b_dedup")
 # 认领入口与公共池路由受 CRM 开关保护（blueprints/crm.py::_guard → 404），
 # 走 HTTP 的认领用例必须在 import app 之前打开它。
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 
 from openpyxl import Workbook  # noqa: E402
 from werkzeug.datastructures import MultiDict  # noqa: E402

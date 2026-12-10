@@ -4,7 +4,8 @@
 池状态/释放原因字典在 domain/customer_pool.py，可见性在 utils/customer_scope.py；
 本模块只接参数、鉴权、调服务、渲染/跳转（AGENTS §2.2）。
 
-全部入口受 crm_enabled() 开关保护：关闭时 404，避免存量部署出现半成品页面。
+入口按销售条线（``in_sales_scope``）收敛：非销售部门一律 404，不暴露入口。
+2026-12-10 起 ``crm_enabled`` 开关已移除，CRM 能力始终开启。
 """
 from collections import Counter
 
@@ -13,7 +14,6 @@ from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
 from flask_login import current_user, login_required
 from sqlalchemy import or_
 
-from config import crm_enabled
 from decorators import module_permission
 from domain import customer as customer_rules
 from domain import customer_pool as pool_rules
@@ -49,8 +49,8 @@ LOCKED_PREVIEW = 50
 
 
 def _guard():
-    """CRM 未启用或非销售条线一律 404，不暴露入口。"""
-    if not crm_enabled() or not in_sales_scope(current_user):
+    """非销售条线一律 404，不暴露入口。"""
+    if not in_sales_scope(current_user):
         abort(404)
 
 
@@ -765,12 +765,19 @@ def coowner_remove(cid, coowner_id):
 def board():
     """维护看板（V1.3 §8.3 表 8-2 / D55）：数据范围与口径全在服务层。
 
-    路由只做权限转发与响应组装：8 类指标的取数与聚合统一走
+    路由只做权限转发、参数校验与响应组装：8 类指标的取数与聚合统一走
     ``services.crm_stats_service.board_stats``（内部经统一数据范围函数
     ``customer_query`` 取可见客户，AGENTS §2.4 / R5-6）。模板不写业务口径。
+
+    「认领后成交窗口」是看板筛选（query 参数 ``claim_window``：空 = 不限 /
+    30 / 60 / 90 / 180 天）；合法性由 ``crm_stats_service.parse_claim_window``
+    单点判定，非法值按「不限」处理，不再从系统设置读取。
     """
     _guard()
-    return render_template("crm_board.html", **crm_stats.board_stats(current_user))
+    claim_window = crm_stats.parse_claim_window(request.args.get("claim_window"))
+    return render_template(
+        "crm_board.html",
+        **crm_stats.board_stats(current_user, deal_window_days=claim_window))
 
 
 # -------------------------------------------------------------- 客户分布地图

@@ -66,7 +66,6 @@ class SetupEnvIsolationTest(unittest.TestCase):
         os.environ["SHENHUI_DATA_DIR"] = WRONG_DATA_DIR
         os.environ["SHENHUI_DATABASE_URL"] = WRONG_DATABASE_URL
         os.environ["DATABASE_URL"] = WRONG_DATABASE_URL_ALIAS
-        os.environ["SHENHUI_CRM_ENABLED"] = "1"
         os.environ["SHENHUI_CRM_SALES_DEPTS"] = "11,22"
         os.environ["SHENHUI_OFF_MODULES"] = "supplier,employee"
         os.environ["SHENHUI_ENV"] = "prod"

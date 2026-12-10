@@ -3,8 +3,8 @@
 {% block title %}{{ customer.name }}{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>详情</b>{% endblock %}
 {% block content %}
-{% set direct_release_allowed = crm_enabled() and can_direct_release_customer(customer) %}
-{% set apply_release_allowed = crm_enabled() and can_apply_customer_release(customer) %}
+{% set direct_release_allowed = can_direct_release_customer(customer) %}
+{% set apply_release_allowed = can_apply_customer_release(customer) %}
 
 <div class="profile">
   <div class="av">{{ customer.name[0] if customer.name else '客' }}</div>

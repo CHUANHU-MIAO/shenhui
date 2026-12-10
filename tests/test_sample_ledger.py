@@ -36,7 +36,6 @@ from _env import setup_env  # noqa: E402
 
 # 禁止 setdefault：setup_env 硬赋值库目录，并清掉外层 shell 的污染变量。
 setup_env("runtime_t2_samples")
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402

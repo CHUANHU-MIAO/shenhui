@@ -25,7 +25,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # 保证能 import _en
 from _env import setup_env  # noqa: E402
 
 setup_env("runtime_d66_migration")
-os.environ["SHENHUI_CRM_ENABLED"] = "1"
 sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from alembic import command  # noqa: E402

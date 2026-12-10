@@ -9,7 +9,7 @@ from typing import Optional
 
 from sqlalchemy import and_, or_
 
-from config import crm_enabled as _crm_enabled, crm_sales_dept_ids
+from config import crm_sales_dept_ids
 from domain.context import PermissionContext, role_of, SUPER
 from models import PermissionGrant, User
 
@@ -44,7 +44,6 @@ def build_permission_context(user: User | None, *, _now: Optional[datetime] = No
         dept_id=dept_id,
         role=role,
         sales_dept_ids=crm_sales_dept_ids(),
-        crm_enabled=_crm_enabled(),
     )
 
     if role == SUPER:

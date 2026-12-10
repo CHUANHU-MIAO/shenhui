@@ -19,7 +19,6 @@ from datetime import date
 from flask import Blueprint, abort, request, send_file
 from flask_login import current_user, login_required
 
-from config import crm_enabled
 from decorators import module_permission
 from domain.context import GM, SUPER, PermissionContext
 from extensions import db
@@ -64,8 +63,6 @@ def public_export():
     路径 `/crm/public/export` 与 `/crm/public/<int:cid>` 的 POST 路由不冲突
     （int 转换器不会匹配 `export`）。字段白名单与导出日志与私有导出同口径。
     """
-    if not crm_enabled():
-        abort(404)
     ctx = build_permission_context(current_user)
     if not can_export_public_pool(ctx):
         abort(403, description=PUBLIC_EXPORT_DENIED)

@@ -8,19 +8,13 @@
   <input type="hidden" name="section" value="crm">
 
   <div class="card">
-    <h2>客户维护模式</h2>
+    <h2>进展停滞阈值</h2>
     <p class="muted small" style="margin:-6px 0 14px">
-      关闭时沿用原有的「本部门 ∪ 本人」数据范围；开启后启用四级可见：
-      员工只看自己绑定的客户、部门经理看本部门、总经理看全公司、超管看全部。
-      同时开放公共客户池、客户移交、认领审批与进展停滞预警。
+      客户维护只有一套数据范围，始终按新权限体系执行：
+      员工只看本人主负责/协办的客户、部门经理看本部门及下级、总经理看全公司、超管看全部；
+      公共客户池、客户移交、认领审批与进展停滞预警始终可用。
     </p>
     <div class="form-grid cols-3">
-      <div class="field"><label>客户维护模块</label>
-        <select name="crm_enabled">
-          <option value="1" {{ 'selected' if s.crm_enabled == '1' }}>启用（四级可见）</option>
-          <option value="0" {{ 'selected' if s.crm_enabled != '1' }}>停用（沿用原数据范围）</option>
-        </select>
-      </div>
       <div class="field"><label>进展停滞阈值（天）</label>
         <input name="crm_stale_days" type="number" min="1" max="3650"
                value="{{ s.crm_stale_days or deadline.stale_days }}">
@@ -80,9 +74,11 @@
   <div class="card">
     <h2>看板统计窗口（V1.3 表 8-2 / C3）</h2>
     <p class="muted small" style="margin:-6px 0 14px">
-      「本期」窗口用于维护看板的<b>新增</b>、<b>释放</b>、<b>认领</b>三类指标；
-      「认领后成交窗口」只作用于<b>认领后成交率</b>。两项都是系统设置项
-      （AGENTS §2.7：窗口不得硬编码），<b>保存后下次打开看板即生效，无需重启</b>。
+      「本期」窗口用于维护看板的<b>新增</b>、<b>释放</b>、<b>认领</b>三类指标，
+      是系统级口径（AGENTS §2.7：窗口不得硬编码），
+      <b>保存后下次打开看板即生效，无需重启</b>。
+      「认领后成交窗口」已迁到<b>维护看板页</b>作为筛选（不限 / 30 / 60 / 90 / 180 天，
+      默认不限），不再在系统设置里维护。
     </p>
     <div class="form-grid cols-3">
       <div class="field"><label>看板「本期」窗口（天）</label>
@@ -91,16 +87,6 @@
                placeholder="{{ board_stats.period_default }}">
         <div class="muted small" style="margin-top:4px">
           默认 <b>{{ board_stats.period_default }}</b> 天；留空或填非法值回落到该默认值。
-        </div>
-      </div>
-      <div class="field"><label>认领后成交窗口（天）</label>
-        <input name="crm_claim_deal_window_days" type="number" min="1" max="3650"
-               value="{{ s.crm_claim_deal_window_days }}"
-               placeholder="留空 = 不限（C3 默认口径）">
-        <div class="muted small" style="margin-top:4px">
-          C3：<b>默认不限时间窗</b>——认领审批通过后阶段曾变为成交即计入；
-          只有填正整数才收窄为「通过后该天数内」的成交。
-          当前生效：<b>{{ board_stats.deal_window_days or '不限' }}</b>{% if board_stats.deal_window_days %} 天{% endif %}。
         </div>
       </div>
     </div>

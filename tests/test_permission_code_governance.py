@@ -434,10 +434,15 @@ class TestDeptLeaderNav(GovernanceBase):
         self.assertEqual(resp.status_code, 200, f"{path} 必须能打开")
         return resp.get_data(as_text=True)
 
-    def test_01_nav_entry_visible_only_for_gm_and_super(self):
-        for uid, label in ((self.super_id, "超管"), (self.gm_id, "总经理")):
-            self.assertIn("/admin/dept-leaders", self._page(uid),
-                          f"{label}必须在导航里看到部门负责人入口")
+    def test_01_nav_entry_visible_only_for_gm(self):
+        # 超管在 /admin 页内已有「部门负责人」区块，导航不再重复给入口；
+        # 总经理进不了 /admin，才需要独立导航入口。
+        self.assertIn("/admin/dept-leaders", self._page(self.gm_id),
+                      "总经理必须在导航里看到部门负责人入口")
+        self.assertNotIn("/admin/dept-leaders", self._page(self.super_id),
+                         "超管不应看到重复入口，改从 /admin 页内区块进入")
+        self.assertIn("部门负责人", self._page(self.super_id, "/admin"),
+                      "超管必须在 /admin 页内看到部门负责人区块")
         self.assertNotIn("/admin/dept-leaders", self._page(self.user_id),
                          "员工不该看到入口（且直达 403）")
 
