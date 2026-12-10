@@ -15,9 +15,12 @@ from domain import customer_pool as pool_rules
 from domain.dept_tree import DeptTree
 from domain.masterdata import name_key, tax_no_key
 from extensions import db
-from models import (Customer, CustomerCoOwner, CustomerContact, CustomerFollowup,
-                    CustomerStageHistory, Dept, User, USER_STATUS_ACTIVE,
-                    normalize_segment, sync_customer_segment)
+from models import (Attachment, Contract, Customer, CustomerClaim,
+                    CustomerCoOwner, CustomerContact, CustomerFollowup,
+                    CustomerRelation, CustomerReleaseRequest,
+                    CustomerStageHistory, CustomerTransferRequest, Dept, User,
+                    USER_STATUS_ACTIVE, normalize_segment,
+                    sync_customer_segment)
 from repositories import customer_repo as repo
 from utils import customer_duplicate as duplicate
 from utils.audit import write_log
@@ -664,16 +667,35 @@ def _merge_source_text(text, source_customer, direction="from"):
     return f"{base}｜{mark}" if base else mark
 
 
+def _pending_merge_applications(customer):
+    """返回从记录上尚未办结、会因归档而悬空的申请类型。"""
+    checks = (
+        (CustomerClaim, "认领申请"),
+        (CustomerReleaseRequest, "释放申请"),
+        (CustomerTransferRequest, "移交申请"),
+    )
+    return [
+        label for model, label in checks
+        if db.session.query(model.id).filter(
+            model.customer_id == customer.id,
+            model.status == "pending",
+        ).first()
+    ]
+
+
 def merge_customers(primary, secondary, actor):
-    """R4-4：合并客户。保留主记录，从记录的进展 / 阶段流水 / 协办关系并入主记录。
+    """R4-4：合并客户，并把从记录的从属业务数据迁到主记录。
 
     - **仅管理员**可执行（路由层 403，这里再判一次，服务端强制）；
     - 并入的每条数据都标注来源（``合并来源：KH-xxx（名称）``）；
     - 从记录逻辑删除（保留历史，可追溯），不物理删除（AGENTS §2.8）；
     - 协办关系去重并守住 0～5 人上限；超限时拒绝合并，不做静默截断。
+    - 合同、联系人、客户关联、附件与既有三类数据在同一事务内迁移；
+    - 合同只改 ``customer_id``，合同上的名称/税号等签约快照保持不变；
+    - 从记录若有 pending 的认领/释放/移交申请，先拒绝并提示办结。
 
-    未并入的从属数据：合同（``contracts.customer_id``）与联系人**不**迁移，
-    合同改挂属于业务动作，需单独确认（见交付报告「需 Lead 决策」）。
+    为兼容既有调用方，返回值仍是主记录；迁移汇总挂在
+    ``primary.merge_summary``，关联跳过明细在 ``relation_conflicts``。
     """
     role_name = getattr(getattr(actor, "role", None), "name", "")
     if role_name != SUPER_ADMIN:
@@ -682,8 +704,26 @@ def merge_customers(primary, secondary, actor):
         raise ValidationError("合并的主记录与从记录都必须存在")
     if primary.id == secondary.id:
         raise ValidationError("不能把客户与自身合并")
+
+    # 固定顺序锁两行：与释放/移交申请的客户行锁串行，并串行化同一主记录上的
+    # 合并、协办上限和关联上限判断。锁后必须重新读取存在性与删除状态。
+    locked = Customer.query.filter(
+        Customer.id.in_((primary.id, secondary.id))
+    ).order_by(Customer.id.asc()).with_for_update().all()
+    locked_by_id = {row.id: row for row in locked}
+    primary = locked_by_id.get(primary.id)
+    secondary = locked_by_id.get(secondary.id)
+    if primary is None or secondary is None:
+        raise ValidationError("合并的主记录与从记录都必须存在")
     if primary.is_deleted or secondary.is_deleted:
         raise ValidationError("已删除的客户不能参与合并，请先申请恢复")
+
+    pending = _pending_merge_applications(secondary)
+    if pending:
+        raise ValidationError(
+            f"从记录 {secondary.customer_no}（{secondary.name}）存在待处理申请："
+            f"{'、'.join(pending)}；请先处理后再合并"
+        )
 
     now = datetime.now()
     active_primary = {
@@ -697,6 +737,99 @@ def merge_customers(primary, secondary, actor):
         raise ValidationError(
             f"合并后协办人将达 {len(active_primary) + len(new_users)} 名，超过 "
             f"{MAX_CO_OWNERS} 名上限；请先移除部分协办关系再合并（V1.3 §3.1.2）")
+
+    moved_contracts = 0
+    for contract in Contract.query.filter_by(customer_id=secondary.id).all():
+        # 仅改主数据关联；counterparty / party_snapshot 等历史签约快照不重写。
+        contract.customer_id = primary.id
+        moved_contracts += 1
+
+    primary_has_primary_contact = CustomerContact.query.filter_by(
+        customer_id=primary.id, is_primary=True).first() is not None
+    moved_contacts = 0
+    for contact in CustomerContact.query.filter_by(customer_id=secondary.id).all():
+        contact.customer_id = primary.id
+        if contact.is_primary and primary_has_primary_contact:
+            contact.is_primary = False
+        moved_contacts += 1
+
+    # 关联是双向有序对：迁移后重新按 a < b 排序，并只把 active 关系计入上限。
+    from services import customer_relation_service as relation_svc
+
+    relation_limit = relation_svc.max_active_relations()
+    active_relation_count = CustomerRelation.query.filter(
+        CustomerRelation.status == "active",
+        or_(
+            CustomerRelation.customer_a_id == primary.id,
+            CustomerRelation.customer_b_id == primary.id,
+        ),
+    ).count()
+    active_target_pairs = set()
+    for relation in CustomerRelation.query.filter(
+            CustomerRelation.status == "active",
+            or_(
+                CustomerRelation.customer_a_id == primary.id,
+                CustomerRelation.customer_b_id == primary.id,
+            )).all():
+        other_id = (relation.customer_b_id
+                    if relation.customer_a_id == primary.id
+                    else relation.customer_a_id)
+        active_target_pairs.add(tuple(sorted((primary.id, other_id))))
+
+    relation_rows = CustomerRelation.query.filter(or_(
+        CustomerRelation.customer_a_id == secondary.id,
+        CustomerRelation.customer_b_id == secondary.id,
+    )).order_by(CustomerRelation.id.asc()).all()
+    counterpart_ids = {
+        (row.customer_b_id if row.customer_a_id == secondary.id
+         else row.customer_a_id)
+        for row in relation_rows
+    }
+    counterparts = {
+        row.id: row
+        for row in Customer.query.filter(Customer.id.in_(counterpart_ids)).all()
+    } if counterpart_ids else {}
+
+    moved_relations = 0
+    relation_conflicts = []
+    for relation in relation_rows:
+        other_id = (relation.customer_b_id
+                    if relation.customer_a_id == secondary.id
+                    else relation.customer_a_id)
+        other = counterparts.get(other_id)
+        other_label = (
+            f"{other.customer_no}（{other.name}）" if other
+            else f"客户 #{other_id}"
+        )
+        prefix = f"关联 #{relation.id}（对方 {other_label}）"
+
+        if other_id == primary.id:
+            relation_conflicts.append(f"{prefix}：自关联，已跳过")
+            continue
+
+        target_pair = tuple(sorted((primary.id, other_id)))
+        if relation.status == "active" and target_pair in active_target_pairs:
+            relation_conflicts.append(f"{prefix}：重复对，主记录已有同一有效关联")
+            continue
+        if (relation.status == "active"
+                and active_relation_count >= relation_limit):
+            relation_conflicts.append(
+                f"{prefix}：超过 {relation_limit} 条有效关联上限"
+                f"（当前 {active_relation_count} 条）"
+            )
+            continue
+
+        relation.customer_a_id, relation.customer_b_id = target_pair
+        moved_relations += 1
+        if relation.status == "active":
+            active_target_pairs.add(target_pair)
+            active_relation_count += 1
+
+    moved_attachments = 0
+    for attachment in Attachment.query.filter_by(
+            biz_type="customer", biz_id=secondary.id).all():
+        attachment.biz_id = primary.id
+        moved_attachments += 1
 
     moved_followups = 0
     for followup in CustomerFollowup.query.filter_by(customer_id=secondary.id).all():
@@ -730,13 +863,37 @@ def merge_customers(primary, secondary, actor):
     secondary.deleted_at = now
     secondary.remark = _merge_source_text(
         secondary.remark, primary, direction="to")
-    write_log(
-        "合并客户", "客户", primary.customer_no,
-        f"从记录 {secondary.customer_no}（{secondary.name}）并入：进展 {moved_followups} 条、"
+    migration_summary = (
+        f"合同 {moved_contracts}、联系人 {moved_contacts}、"
+        f"关联 {moved_relations}（跳过 {len(relation_conflicts)}）、"
+        f"附件 {moved_attachments}"
+    )
+    audit_detail = (
+        f"从记录 {secondary.customer_no}（{secondary.name}）并入："
+        f"{migration_summary}；进展 {moved_followups} 条、"
         f"阶段流水 {moved_history} 条、协办 {moved_coowners} 名"
         + (f"（{dropped_coowners} 名重复协办已合并）" if dropped_coowners else "")
-        + f"；操作人 {_actor_name(actor)}")
+        + (
+            "；关联跳过明细：" + "；".join(relation_conflicts)
+            if relation_conflicts else ""
+        )
+        + f"；操作人 {_actor_name(actor)}"
+    )
+    write_log(
+        "合并客户", "客户", primary.customer_no,
+        audit_detail)
     db.session.commit()
+    primary.merge_summary = {
+        "contracts": moved_contracts,
+        "contacts": moved_contacts,
+        "relations": moved_relations,
+        "relations_skipped": len(relation_conflicts),
+        "attachments": moved_attachments,
+        "relation_conflicts": relation_conflicts,
+        "followups": moved_followups,
+        "stage_history": moved_history,
+        "coowners": moved_coowners,
+    }
     return primary
 
 
