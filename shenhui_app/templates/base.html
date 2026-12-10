@@ -35,21 +35,24 @@
     <div class="brand">{{ unit_name }}<span>{{ system_name }}</span></div>
     <nav>
       <div class="group">业务模块</div>
-      <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+      {% if current_user.is_authenticated %}
+      {# 唯一入口：工作台 = 今天要做的事；经营概览只在合同/时效模块开启时出现。 #}
+      <a href="{{ url_for('workbench.index') }}" class="{{ 'active' if request.path.startswith('/workbench') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M7.5 14h3M7.5 17h6"/></svg></span>
         <span class="tx">工作台</span>
       </a>
-      {% if current_user.is_authenticated %}
+      {% if module_enabled('contract') or module_enabled('expiry') %}
+      <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+        <span class="tx">经营概览</span>
+      </a>
+      {% endif %}
       <a href="{{ url_for('notifications.inbox') }}" class="{{ 'active' if request.path.startswith('/notifications') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h12v16l-6-3-6 3z"/><path d="M9 9h6M9 12h4"/></svg></span>
-        <span class="tx">待办</span>
+        <span class="tx">通知</span>
         {% if notification_pending_count %}
         <span class="badge navy" id="navNotificationBadge" style="margin-left:auto" title="待处理通知">{{ notification_pending_count if notification_pending_count < 100 else '99+' }}</span>
         {% endif %}
-      </a>
-      <a href="{{ url_for('workbench.index') }}" class="{{ 'active' if request.path.startswith('/workbench') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M7.5 14h3M7.5 17h6"/></svg></span>
-        <span class="tx">今日工作台</span>
       </a>
       {% endif %}
       {% if current_user.has_permission('contract', 'view') %}

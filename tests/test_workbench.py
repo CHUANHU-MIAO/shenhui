@@ -279,7 +279,7 @@ class WorkbenchTest(unittest.TestCase):
         html = resp.get_data(as_text=True)
 
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("今日工作台", html)
+        self.assertIn("工作台", html)
         self.assertIn('id="wb-card-followups" data-count="1"', html)
         self.assertIn('id="wb-card-approvals" data-count="1"', html)
         self.assertIn('id="wb-card-unread" data-count="1"', html)

@@ -13,7 +13,7 @@ bp = Blueprint("auth", __name__)
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if current_user.is_authenticated:
-        return redirect(url_for("dashboard.index"))
+        return redirect(url_for("workbench.index"))
 
     if request.method == "POST":
         username = (request.form.get("username") or "").strip()
@@ -35,7 +35,7 @@ def login():
             next_page = request.args.get("next")
             if next_page and next_page.startswith("/"):
                 return redirect(next_page)
-            return redirect(url_for("dashboard.index"))
+            return redirect(url_for("workbench.index"))
         write_log("登录", "用户", username, "账号或密码错误", result="失败")
         db.session.commit()
         flash("账号或密码错误，或账号已停用", "error")
@@ -62,7 +62,7 @@ def change_password():
             write_log("修改密码", "用户", current_user.id, "密码已更新")
             db.session.commit()
             flash("密码已修改，请使用新密码", "success")
-            return redirect(url_for("dashboard.index"))
+            return redirect(url_for("workbench.index"))
     return render_template("change_password.html", forced=forced)
 
 
