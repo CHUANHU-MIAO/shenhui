@@ -1,6 +1,6 @@
 """客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
 import json
-from datetime import date
+from datetime import date, datetime
 
 from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
                    request, send_file, session, url_for)
@@ -399,8 +399,7 @@ def _apply_customer_filters(query, args, *, include_stage=True):
     return query
 
 
-SAVED_VIEWS_SESSION_KEY = "customer_saved_views"
-SAVED_VIEW_LIMIT = 10
+SAVED_VIEW_LIMIT = 20
 SAVED_VIEW_FILTER_KEYS = (
     "scope", "q", "type", "stage", "dept_id", "region", "region_code",
 )
@@ -490,40 +489,48 @@ def _list_url(filters):
     return url_for("customers.list_customers", **values)
 
 
-def _saved_view_bucket():
-    """Return the current user's bucket inside the single session key.
+def _saved_view_params(filters):
+    """Serialize only the whitelisted filter keys persisted for a saved view."""
+    payload = {
+        key: str((filters or {}).get(key) or "")
+        for key in SAVED_VIEW_FILTER_KEYS
+    }
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
-    The outer value is keyed by user id so a reused browser session cannot leak
-    one account's saved filters into another account's list page.
-    """
-    raw = session.get(SAVED_VIEWS_SESSION_KEY)
-    store = raw if isinstance(raw, dict) else {}
-    user_key = str(current_user.id)
-    rows = store.get(user_key, [])
-    if not isinstance(rows, list):
-        rows = []
-    clean = []
+
+def _saved_view_filters(params):
+    """Decode stored JSON into canonical filters, ignoring unknown/corrupt keys."""
+    try:
+        payload = json.loads(params or "{}")
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        key: str(payload.get(key) or "")
+        for key in SAVED_VIEW_FILTER_KEYS
+    }
+
+
+def _saved_views_for_current_user():
+    """Return the current user's persisted views, newest first."""
+    from models import CustomerSavedView
+
+    rows = (
+        CustomerSavedView.query
+        .filter_by(user_id=current_user.id)
+        .order_by(
+            CustomerSavedView.updated_at.desc(),
+            CustomerSavedView.id.desc(),
+        )
+        .all()
+    )
+    result = []
     for row in rows:
-        if not isinstance(row, dict):
-            continue
-        name = str(row.get("name") or "").strip()[:60]
-        filters = row.get("filters")
-        if not name or not isinstance(filters, dict):
-            continue
-        clean.append({
-            "name": name,
-            "filters": {
-                key: str(filters.get(key) or "")[:200]
-                for key in SAVED_VIEW_FILTER_KEYS
-            },
-        })
-    return store, user_key, clean[:SAVED_VIEW_LIMIT]
-
-
-def _store_saved_view_rows(store, user_key, rows):
-    store = dict(store)
-    store[user_key] = rows[:SAVED_VIEW_LIMIT]
-    session[SAVED_VIEWS_SESSION_KEY] = store
+        filters = _saved_view_filters(row.params)
+        if filters is not None:
+            result.append({"name": row.name, "filters": filters})
+    return result
 
 
 def _parse_customer_ids(args):
@@ -547,7 +554,9 @@ def _parse_customer_ids(args):
 @login_required
 @module_permission("customer", "view")
 def save_customer_saved_view():
-    """Save or overwrite one named filter view in the signed session."""
+    """Save or overwrite one named filter view for the current database user."""
+    from models import CustomerSavedView, User
+
     role = role_of(current_user)
     scope = _resolve_customer_scope(request.form.get("scope"), role)
     filters = _clean_customer_filters(request.form, scope=scope)
@@ -555,22 +564,38 @@ def save_customer_saved_view():
     if not name:
         flash("请输入筛选视图名称", "error")
         return redirect(_list_url(filters))
-    name = name[:60]
+    if len(name) > 60:
+        flash("筛选视图名称不能超过 60 个字符", "error")
+        return redirect(_list_url(filters))
 
-    store, user_key, rows = _saved_view_bucket()
-    new_row = {"name": name, "filters": filters}
-    replaced = False
-    for index, row in enumerate(rows):
-        if row.get("name") == name:
-            rows[index] = new_row
-            replaced = True
-            break
-    if not replaced:
-        if len(rows) >= SAVED_VIEW_LIMIT:
-            flash(f"每人最多保存 {SAVED_VIEW_LIMIT} 个筛选视图，请先删除不用的视图", "error")
+    # 锁当前用户行，串行化同一账号的“查重/计数/写入”，避免并发绕过 20 条上限。
+    db.session.execute(
+        db.select(User.id).where(User.id == current_user.id).with_for_update()
+    ).scalar_one()
+    existing = CustomerSavedView.query.filter_by(
+        user_id=current_user.id, name=name
+    ).first()
+    params = _saved_view_params(filters)
+    if existing is not None:
+        existing.params = params
+        existing.updated_at = datetime.now()
+    else:
+        count = CustomerSavedView.query.filter_by(
+            user_id=current_user.id
+        ).count()
+        if count >= SAVED_VIEW_LIMIT:
+            db.session.rollback()
+            flash(
+                f"每人最多保存 {SAVED_VIEW_LIMIT} 个筛选视图，请先删除不用的视图",
+                "error",
+            )
             return redirect(_list_url(filters))
-        rows.append(new_row)
-    _store_saved_view_rows(store, user_key, rows)
+        db.session.add(CustomerSavedView(
+            user_id=current_user.id,
+            name=name,
+            params=params,
+        ))
+    db.session.commit()
     flash(f"筛选视图「{name}」已保存", "success")
     return redirect(_list_url(filters))
 
@@ -580,16 +605,26 @@ def save_customer_saved_view():
 @module_permission("customer", "view")
 def delete_customer_saved_view():
     """Delete one named filter view for the current user only."""
+    from models import CustomerSavedView
+
     role = role_of(current_user)
     scope = _resolve_customer_scope(request.form.get("scope"), role)
     filters = _clean_customer_filters(request.form, scope=scope)
     name = (request.form.get("name") or "").strip()
-    store, user_key, rows = _saved_view_bucket()
-    remaining = [row for row in rows if row.get("name") != name]
-    if len(remaining) == len(rows):
+    view = CustomerSavedView.query.filter_by(
+        user_id=current_user.id, name=name
+    ).first()
+    if view is None:
+        owned_by_other = CustomerSavedView.query.filter(
+            CustomerSavedView.user_id != current_user.id,
+            CustomerSavedView.name == name,
+        ).first() is not None
+        if owned_by_other:
+            abort(403, description="只能删除自己的筛选视图")
         flash("筛选视图不存在或已被删除", "error")
     else:
-        _store_saved_view_rows(store, user_key, remaining)
+        db.session.delete(view)
+        db.session.commit()
         flash(f"筛选视图「{name}」已删除", "success")
     return redirect(_list_url(filters))
 
@@ -696,7 +731,7 @@ def list_customers():
     from services import custom_field_service
     cf_cols = custom_field_service.list_fields()
     cf_map = custom_field_service.values_map("customer", ids) if cf_cols else {}
-    _store, _user_key, saved_views = _saved_view_bucket()
+    saved_views = _saved_views_for_current_user()
     return render_template(
         "customer_list.html",
         customers=customers,
@@ -715,6 +750,7 @@ def list_customers():
         scope_tabs=scope_tabs,
         stage_tabs=stage_tabs,
         saved_views=saved_views,
+        saved_view_limit=SAVED_VIEW_LIMIT,
         saved_view_filter_keys=SAVED_VIEW_FILTER_KEYS,
         linked_supplier_ids=linked_supplier_ids,
         coowner_ids=coowner_ids,

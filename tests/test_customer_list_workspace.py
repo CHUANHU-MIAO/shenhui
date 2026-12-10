@@ -1,4 +1,5 @@
 """D7：客户列表工作台（范围、阶段、保存视图、批量条、地区选择器）。"""
+import json
 import re
 import sys
 import unittest
@@ -15,8 +16,8 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 from app import create_app, init_db  # noqa: E402
 from config import SUPER_ADMIN  # noqa: E402
 from extensions import db  # noqa: E402
-from models import (Customer, CustomerCoOwner, Dept, Permission, Role,  # noqa: E402
-                    User)
+from models import (Customer, CustomerCoOwner, CustomerSavedView,  # noqa: E402
+                    Dept, Permission, Role, User)
 
 
 class CustomerListWorkspaceTest(unittest.TestCase):
@@ -198,6 +199,10 @@ class CustomerListWorkspaceTest(unittest.TestCase):
 
     def test_03_saved_views_apply_overwrite_isolate_and_delete(self):
         client = self._client(self.ids["staff"])
+        with self.app.app_context():
+            CustomerSavedView.query.filter_by(
+                user_id=self.ids["staff"]).delete()
+            db.session.commit()
         payload = {
             "name": "重点关注",
             "scope": "my",
@@ -209,11 +214,11 @@ class CustomerListWorkspaceTest(unittest.TestCase):
         }
         response = client.post("/customers/saved-views", data=payload)
         self.assertEqual(response.status_code, 302)
-        with client.session_transaction() as sess:
-            store = sess["customer_saved_views"]
-            rows = store[str(self.ids["staff"])]
+        with self.app.app_context():
+            rows = CustomerSavedView.query.filter_by(
+                user_id=self.ids["staff"]).all()
             self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["filters"]["stage"], "意向")
+            self.assertEqual(json.loads(rows[0].params)["stage"], "意向")
 
         body = client.get("/customers", query_string=payload).get_data(as_text=True)
         self.assertIn("重点关注", body)
@@ -224,10 +229,11 @@ class CustomerListWorkspaceTest(unittest.TestCase):
 
         payload["q"] = "线索"
         client.post("/customers/saved-views", data=payload)
-        with client.session_transaction() as sess:
-            rows = sess["customer_saved_views"][str(self.ids["staff"])]
+        with self.app.app_context():
+            rows = CustomerSavedView.query.filter_by(
+                user_id=self.ids["staff"]).all()
             self.assertEqual(len(rows), 1, "同名视图应覆盖而不是新增")
-            self.assertEqual(rows[0]["filters"]["q"], "线索")
+            self.assertEqual(json.loads(rows[0].params)["q"], "线索")
 
         manager_body = self._client(self.ids["manager"]).get("/customers").get_data(
             as_text=True)
@@ -237,9 +243,10 @@ class CustomerListWorkspaceTest(unittest.TestCase):
             "name": "重点关注", "scope": "my",
         })
         self.assertEqual(response.status_code, 302)
-        with client.session_transaction() as sess:
-            rows = sess["customer_saved_views"][str(self.ids["staff"])]
-            self.assertEqual(rows, [])
+        with self.app.app_context():
+            self.assertEqual(
+                CustomerSavedView.query.filter_by(
+                    user_id=self.ids["staff"]).count(), 0)
 
     def test_04_bulk_bar_and_selected_export_ids(self):
         body = self._body(self.ids["staff"], scope="coowner")
@@ -286,22 +293,27 @@ class CustomerListWorkspaceTest(unittest.TestCase):
         self.assertIn(">D7甲重点意向</a>", body)
         self.assertNotIn(">D7甲重点线索</a>", body)
 
-    def test_06_saved_views_are_capped_at_ten(self):
+    def test_06_saved_views_are_capped_at_twenty(self):
         client = self._client(self.ids["staff"])
-        for index in range(10):
+        with self.app.app_context():
+            CustomerSavedView.query.filter_by(
+                user_id=self.ids["staff"]).delete()
+            db.session.commit()
+        for index in range(20):
             response = client.post("/customers/saved-views", data={
                 "name": f"视图{index}",
                 "scope": "my",
             })
             self.assertEqual(response.status_code, 302)
         client.post("/customers/saved-views", data={
-            "name": "第十一条",
+            "name": "第二十一条",
             "scope": "my",
         })
-        with client.session_transaction() as sess:
-            rows = sess["customer_saved_views"][str(self.ids["staff"])]
-            self.assertEqual(len(rows), 10)
-            self.assertNotIn("第十一条", [row["name"] for row in rows])
+        with self.app.app_context():
+            rows = CustomerSavedView.query.filter_by(
+                user_id=self.ids["staff"]).all()
+            self.assertEqual(len(rows), 20)
+            self.assertNotIn("第二十一条", [row.name for row in rows])
 
 
 if __name__ == "__main__":

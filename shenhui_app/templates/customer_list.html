@@ -94,11 +94,11 @@
   <a class="btn ghost sm" href="{{ url_for('customers.list_customers') }}">重置</a>
 </form>
 
-<section class="cl-saved-views" aria-label="常用筛选">
+<section class="cl-saved-views" aria-label="我的筛选">
   <div class="cl-saved-head">
     <div>
-      <b>常用筛选</b>
-      <span>每人最多保存 10 个，同名覆盖</span>
+      <b>我的筛选</b>
+      <span>每人最多保存 {{ saved_view_limit }} 个，同名覆盖</span>
     </div>
     <form method="post"
           action="{{ url_for('customers.save_customer_saved_view') }}"
@@ -108,7 +108,7 @@
       <input type="hidden" name="{{ key }}" value="{{ filters.get(key, '') }}">
       {% endfor %}
       <input name="name" maxlength="60" required placeholder="给当前筛选命名" aria-label="筛选视图名称">
-      <button class="btn ghost sm" type="submit">保存当前筛选</button>
+      <button class="btn ghost sm" type="submit">保存到我的筛选</button>
     </form>
   </div>
   {% if saved_views %}
@@ -128,7 +128,7 @@
     {% endfor %}
   </div>
   {% else %}
-  <div class="cl-saved-empty">还没有保存的筛选。调整范围、阶段或条件后，在上方命名保存。</div>
+  <div class="cl-saved-empty">还没有保存到我的筛选。调整范围、阶段或条件后，在上方命名并保存到我的筛选。</div>
   {% endif %}
 </section>
 

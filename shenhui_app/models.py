@@ -1420,6 +1420,37 @@ class CustomerTransferRequest(db.Model):
     decided_by = db.relationship("User", foreign_keys=[decided_by_id])
 
 
+class CustomerSavedView(db.Model):
+    """当前用户保存的客户列表筛选条件，跨登录、浏览器与进程重启持久化。"""
+
+    __tablename__ = "customer_saved_views"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "user_id", "name", name="uq_customer_saved_views_user_name"
+        ),
+        db.Index(
+            "ix_customer_saved_views_user_updated", "user_id", "updated_at"
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    name = db.Column(db.String(60), nullable=False)
+    params = db.Column(db.Text, nullable=False)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        server_default=db.func.now(),
+    )
+    updated_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        onupdate=datetime.now, server_default=db.func.now(),
+    )
+
+    user = db.relationship("User")
+
+
 class HandoverBatch(db.Model):
     """离职交接批次快照（R6-7 / D74）。
 
