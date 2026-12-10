@@ -38,7 +38,8 @@ from config import DEPT_MANAGER
 from domain import customer_pool as pool_rules
 from extensions import db
 from models import (Customer, CustomerClaim, CustomerCoOwner, CustomerTransfer,
-                     Role, User, get_setting, sync_customer_segment)
+                     CustomerTransferRequest, Role, User, get_setting,
+                     sync_customer_segment)
 from services import notification_service
 from utils import data_scope as scope_guard
 from utils.audit import write_log
@@ -51,6 +52,10 @@ ACTION_CLAIM = "claim"
 ACTION_CLAIM_REJECT = "claim_reject"
 ACTION_LOCK = "lock"
 ACTION_UNLOCK = "unlock"
+
+# 直接移交成功时作废同客户 pending 移交申请的裁决说明（写
+# ``customer_transfer_requests.decision_note``，同时作为操作日志的取消原因）。
+TRANSFER_REQUEST_CANCEL_NOTE = "已被直接移交取消"
 
 # V1.3 R2-11 业务事件编码
 EVENT_CLAIM_SUBMITTED = "claim.submitted"
@@ -388,6 +393,49 @@ def _last_rejected_decision_at(customer_id, claimant_id):
     )
 
 
+def _cancel_pending_transfer_requests(customer, actor, replaced_from=None):
+    """作废该客户当前 pending 的移交申请（直接移交成功后、同一事务内调用）。
+
+    ``customer_transfer_requests`` 的 ``ux_customer_transfer_requests_pending``
+    只约束 pending 行，所以直接移交（经理直移 / 回收改派等）改完主负责人后，
+    旧申请必须立即收口：否则审批列表会留下一条 ``from_user_id`` 已不再是
+    负责人的“幽灵申请”，经理点通过只会拿到失败提示。
+
+    行锁顺序与 ``customer_transfer_request_service.decide`` 一致（先客户行、
+    后申请行），调用方 :func:`transfer` 已持有客户行锁，本函数只加申请行锁。
+    返回被取消的条数；不提交事务——由 :func:`transfer` 的主事务一并提交。
+    """
+    rows = (
+        db.session.query(CustomerTransferRequest)
+        .filter(
+            CustomerTransferRequest.customer_id == customer.id,
+            CustomerTransferRequest.status == "pending",
+        )
+        .with_for_update()
+        .all()
+    )
+    if not rows:
+        return 0
+    now = datetime.now()
+    operator = user_name(_actor_id(actor))
+    for row in rows:
+        row.status = "cancelled"
+        row.decision_note = TRANSFER_REQUEST_CANCEL_NOTE
+        row.decided_by_id = _actor_id(actor)
+        row.decided_at = now
+        row.updated_at = now
+        write_log(
+            "取消移交申请",
+            "客户",
+            customer.customer_no,
+            f"移交申请 #{row.id} 已取消：{TRANSFER_REQUEST_CANCEL_NOTE}"
+            + (f"（原负责人 {replaced_from}，现负责人 {customer.owner_name}）"
+               if replaced_from else ""),
+            operator=operator,
+        )
+    return len(rows)
+
+
 def transfer(customer, to_user, actor=None, reason="", note="", source="manual",
              clear_coowners=False):
     """独占转移：owner_id 从原持有人改为 to_user，原持有人立即失去权限。
@@ -396,6 +444,10 @@ def transfer(customer, to_user, actor=None, reason="", note="", source="manual",
     ``domain.customer_pool.TRANSFER_REASONS`` 编码（V1.3 未给出编码表，
     本波按交接归因收敛，待 Lead 确认）。
     R3-4：``clear_coowners=True`` 时同时解除协办关系，默认保留。
+
+    互斥：直接移交成功后，同客户所有 pending 的「员工移交申请」在同一事务内
+    置 ``cancelled`` 并留操作日志——主负责人已由本次移交决定，旧申请不得
+    再被批准，也不允许继续挂在审批列表里。
     """
     actor = actor or current_user
     reason_code = _require_dictionary_reason(reason, pool_rules.TRANSFER_REASONS, "移交")
@@ -431,9 +483,14 @@ def transfer(customer, to_user, actor=None, reason="", note="", source="manual",
     cleared = _clear_coowners(customer, actor) if clear_coowners else 0
     _log(customer, ACTION_TRANSFER, from_user, to_user, actor, reason_code, source,
          note_text, old_dept_id, customer.dept_id)
+    # 互斥（同一事务）：主负责人已改，pending 的员工移交申请一律作废并留日志。
+    cancelled_requests = _cancel_pending_transfer_requests(
+        customer, actor, replaced_from=old_name)
     write_log("客户移交", "客户", customer.customer_no,
               f"{old_name or '—'} → {to_user.real_name}"
-              + (f"（同时解除 {cleared} 名协办）" if cleared else ""),
+              + (f"（同时解除 {cleared} 名协办）" if cleared else "")
+              + (f"（同时取消 {cancelled_requests} 条待审批移交申请）"
+                 if cancelled_requests else ""),
               operator=user_name(_actor_id(actor)))
     db.session.commit()
     return customer

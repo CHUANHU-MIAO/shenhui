@@ -157,6 +157,28 @@ def pending_for(user):
     return query
 
 
+def _cancel_request(row: CustomerTransferRequest, customer: Customer | None, actor,
+                    reason: str) -> None:
+    """把 pending 申请作废为 ``cancelled`` 并留操作日志（不提交事务）。
+
+    与 ``customer_transfer_service.transfer`` 的取消口径一致：状态、裁决人、
+    裁决时间、说明一起写，审批列表立即看不到这条申请。
+    """
+    now = datetime.now()
+    row.status = "cancelled"
+    row.decided_by_id = getattr(actor, "id", None)
+    row.decided_at = now
+    row.decision_note = reason
+    row.updated_at = now
+    write_log(
+        "取消移交申请",
+        "客户",
+        customer.customer_no if customer is not None else str(row.customer_id),
+        f"移交申请 #{row.id} 已取消：{reason}",
+        operator=_actor_label(actor),
+    )
+
+
 def apply(customer, to_user, reason, note, actor):
     """主负责人发起移交申请；不改变客户归属，不写归属流水。"""
     if customer is None:
@@ -164,6 +186,11 @@ def apply(customer, to_user, reason, note, actor):
     locked = _locked_customer(customer.id)
     if locked is None or locked.is_deleted:
         raise TransferRequestError("客户不存在")
+    # 申请所依据的客户快照与库里不一致（申请期间主负责人已被直接移交/离职移交
+    # 改过）：拒绝并明确提示，不能让一条注定批不动的申请落库。
+    if getattr(customer, "owner_id", None) != locked.owner_id:
+        raise TransferRequestError(
+            "客户负责人已变更，请刷新客户详情后重新发起移交申请")
     if not can_apply(locked, actor):
         _raise_permission("仅该客户当前主负责人可发起移交申请")
     if locked.pool_status != pool_rules.PRIVATE:
@@ -261,7 +288,12 @@ def decide(request, approved, actor, note=""):
 
     if approved:
         if row.from_user_id != customer.owner_id:
-            raise TransferRequestError("客户归属已变化，该移交申请不能直接通过")
+            # 审批前复查：申请提交后客户主负责人已被直接移交/离职移交/认领改过。
+            # 旧申请不能再批（会把归属从 A 直接写到 B，覆盖中间的真实归属），
+            # 也不能留成 pending 幽灵单：置 cancelled 后提交，再抛业务异常。
+            _cancel_request(row, customer, actor, "客户负责人已变更")
+            db.session.commit()
+            raise TransferRequestError("客户负责人已变更，移交申请已取消")
         to_user = db.session.get(User, row.to_user_id)
         _validate_receiver(customer, to_user)
 
