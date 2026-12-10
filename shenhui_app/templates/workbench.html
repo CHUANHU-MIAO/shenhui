@@ -30,11 +30,11 @@
   <a class="stat v-warn" id="wb-card-approvals" data-count="{{ approval_count }}"
      href="{{ url_for('workbench.index', tab='approvals') }}">
     <div class="top">
-      <span class="label">待审批</span>
+      <span class="label">待我处理</span>
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h6"/><path d="M15.5 16.5l1.5 1.5 3-3"/></svg></span>
     </div>
     <div class="num">{{ approval_count }}<span class="unit">条</span></div>
-    <div class="sub">认领 {{ claims|length }} · 释放 {{ releases|length }} · 回收 {{ recycle_candidates|length }}</div>
+    <div class="sub">认领 {{ approval_kind_counts.claim }} · 释放 {{ approval_kind_counts.release }} · 移交 {{ approval_kind_counts.transfer }}</div>
   </a>
   <a class="stat" id="wb-card-unread" data-count="{{ unread_count }}"
      href="{{ url_for('workbench.index', tab='todo') }}">
@@ -57,7 +57,7 @@
 </div>
 
 <nav class="wb-tabs" aria-label="工作台页签">
-  {% for key, label in [('followups', '待跟进'), ('approvals', '待审批'), ('todo', '待处理'), ('reminders', '提醒')] %}
+  {% for key, label in [('followups', '待跟进'), ('approvals', '审批中心'), ('todo', '待处理'), ('reminders', '提醒')] %}
   <a id="wb-tab-{{ key }}" class="wb-tab {{ 'on' if tab == key }}"
      href="{{ url_for('workbench.index', tab=key) }}">
     {{ label }}
@@ -144,51 +144,97 @@
 {# ------------------------------------------------------------ 待审批 #}
 {% if tab == 'approvals' %}
 <section class="wb-panel" aria-labelledby="wb-tab-approvals">
-  {% if role == 'staff' %}
+  <nav class="wb-tabs" id="wb-approval-scopes" aria-label="审批中心范围">
+    {% for key, label in [('mine', '待我处理'), ('submitted', '我发起的'), ('history', '历史')] %}
+    <a class="wb-tab {{ 'on' if approval_scope == key }}"
+       id="wb-scope-{{ key }}"
+       href="{{ url_for('workbench.index', tab='approvals', scope=key) }}"
+       {% if approval_scope == key %}aria-current="page"{% endif %}>
+      {{ label }} <span class="wb-count">{{ approval_scope_counts[key] }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+
+  {% if approval_scope == 'mine' %}
   <div class="card wb-note">
-    <b>当前身份：员工。</b>这里只展示你本人提交的认领/释放申请，供你跟踪进度；
-    审批动作由部门经理、总经理或超管完成。
+    <b>待我处理：</b>只展示当前角色有权裁决的认领、释放、移交 pending 申请。
+    行内同意、驳回和审批入口只在本段出现；服务端仍会逐条复查权限与状态。
+  </div>
+  {% elif approval_scope == 'submitted' %}
+  <div class="card wb-note">
+    <b>我发起的：</b>只展示当前账号本人提交、仍处于 pending 的认领、释放、移交申请。
+  </div>
+  {% else %}
+  <div class="card wb-note">
+    <b>历史：</b>按当前账号的审批可见范围，合并展示已处理认领、释放、移交，
+    按处理时间倒序取最近 100 条。
   </div>
   {% endif %}
 
-  <div class="card flush" id="wb-claims">
+  <div class="card flush" id="wb-approval-table">
     <div class="card-titlerow">
-      <h2>认领申请 <span class="muted small">pending {{ claims|length }} 条</span></h2>
-      {% if claims|selectattr('can_approve')|list %}
-      <form id="wbBatchClaims" method="post" action="{{ url_for('workbench.batch_approve_claims') }}"
-            onsubmit="return confirm('将逐条同意已勾选的认领申请，确认继续？')">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn sm" type="submit">批量同意勾选</button>
-      </form>
+      <h2>
+        {% if approval_scope == 'mine' %}待我处理
+        {% elif approval_scope == 'submitted' %}我发起的
+        {% else %}历史{% endif %}
+        <span class="muted small">{{ approval_rows|length }} 条</span>
+      </h2>
+      {% if approval_scope == 'mine' %}
+      <div>
+        {% if approval_kind_counts.claim %}
+        <form id="wbBatchClaims" method="post" action="{{ url_for('workbench.batch_approve_claims') }}"
+              style="display:inline"
+              onsubmit="return confirm('将逐条同意已勾选的认领申请，确认继续？')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn sm" type="submit">批量同意勾选</button>
+        </form>
+        {% endif %}
+        {% if role in ('manager', 'gm', 'super') %}
+        <a class="btn ghost sm" href="{{ url_for('crm.transfer_request_list') }}">全部移交申请</a>
+        {% endif %}
+      </div>
       {% endif %}
     </div>
     <div class="tbl-wrap tbl-scroll">
       <table class="has-act">
         <thead><tr>
-          <th style="width:42px">选</th>
+          <th style="width:110px">类型</th>
           <th style="min-width:220px">客户</th>
-          <th style="width:110px">申请人</th>
-          <th style="width:130px">提交时间</th>
-          <th style="width:110px">审批人</th>
-          <th class="right" style="min-width:300px">操作</th>
+          <th style="width:130px">申请人</th>
+          <th style="width:150px">{{ '处理时间' if approval_scope == 'history' else '提交时间' }}</th>
+          <th style="width:110px">结论</th>
+          {% if approval_scope == 'mine' %}<th class="right" style="min-width:300px">操作</th>{% endif %}
         </tr></thead>
         <tbody>
-        {% for item in claims %}
+        {% for item in approval_rows %}
           <tr>
             <td>
-              {% if item.can_approve %}
-              <input type="checkbox" name="claim_ids" value="{{ item.row.id }}" form="wbBatchClaims" aria-label="选择 {{ item.customer.name if item.customer else item.row.id }}">
-              {% else %}<span class="muted">—</span>{% endif %}
+              <b>{{ item.type_label }}</b>
+              {% if item.detail %}<div class="sub2 wb-clip">{{ item.detail }}</div>{% endif %}
+              {% if approval_scope == 'mine' and item.kind == 'claim' %}
+              <label class="sub2">
+                <input type="checkbox" name="claim_ids" value="{{ item.row.id }}" form="wbBatchClaims"
+                       aria-label="选择 {{ item.customer.name if item.customer else item.row.id }}">
+                选择
+              </label>
+              {% endif %}
             </td>
             <td>
               <b>{{ item.customer.name if item.customer else '—' }}</b>
               <div class="sub2 mono">{{ item.customer.customer_no if item.customer else '' }}</div>
             </td>
-            <td>{{ item.claimant.real_name if item.claimant else item.row.claimant_name }}</td>
-            <td class="nowrap">{{ item.row.submitted_at.strftime('%Y-%m-%d %H:%M') if item.row.submitted_at else '—' }}</td>
-            <td>{{ item.row.approver_name or '待分配' }}</td>
+            <td>
+              {{ item.applicant.real_name if item.applicant else ('#' ~ (item.row.claimant_id if item.kind == 'claim' else item.row.applicant_id)) }}
+            </td>
+            <td class="nowrap">
+              {{ item.action_at.strftime('%Y-%m-%d %H:%M') if item.action_at else '—' }}
+            </td>
+            <td>
+              <span class="badge {{ item.status_class }}">{{ item.status_label }}</span>
+            </td>
+            {% if approval_scope == 'mine' %}
             <td class="right">
-              {% if item.can_approve %}
+              {% if item.kind == 'claim' %}
               <form method="post" class="wb-inline" action="{{ url_for('workbench.decide_claim', claim_id=item.row.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="action" value="approve">
@@ -201,47 +247,7 @@
                 <input class="wb-reason" name="opinion" placeholder="驳回原因（必填）" aria-label="驳回原因">
                 <button class="btn ghost sm" type="submit">驳回</button>
               </form>
-              {% else %}
-              <span class="badge">我的申请 · 待审批</span>
-              {% endif %}
-            </td>
-          </tr>
-        {% else %}
-          <tr><td colspan="6" class="empty"><p>暂无待审批的认领申请</p></td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="card flush" id="wb-releases">
-    <div class="card-titlerow">
-      <h2>释放申请 <span class="muted small">pending {{ releases|length }} 条</span></h2>
-    </div>
-    <div class="tbl-wrap tbl-scroll">
-      <table class="has-act">
-        <thead><tr>
-          <th style="min-width:220px">客户</th>
-          <th style="width:110px">申请人</th>
-          <th style="width:150px">释放原因</th>
-          <th style="width:130px">申请时间</th>
-          <th class="right" style="min-width:300px">操作</th>
-        </tr></thead>
-        <tbody>
-        {% for item in releases %}
-          <tr>
-            <td>
-              <b>{{ item.customer.name if item.customer else '—' }}</b>
-              <div class="sub2 mono">{{ item.customer.customer_no if item.customer else '' }}</div>
-            </td>
-            <td>{{ item.applicant.real_name if item.applicant else ('#' ~ item.row.applicant_id) }}</td>
-            <td>
-              {{ item.row.reason_code }}
-              {% if item.row.note %}<div class="sub2 wb-clip">{{ item.row.note }}</div>{% endif %}
-            </td>
-            <td class="nowrap">{{ item.row.created_at.strftime('%Y-%m-%d %H:%M') if item.row.created_at else '—' }}</td>
-            <td class="right">
-              {% if item.can_approve %}
+              {% elif item.kind == 'release' %}
               <form method="post" class="wb-inline" action="{{ url_for('workbench.decide_release', request_id=item.row.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="decision" value="approve">
@@ -254,59 +260,28 @@
                 <button class="btn ghost sm" type="submit">驳回</button>
               </form>
               {% else %}
-              <span class="badge">我的申请 · 待审批</span>
+              <a class="btn ghost sm" href="{{ url_for('crm.transfer_request_list', _anchor='transfer-request-' ~ item.row.id) }}">去审批</a>
               {% endif %}
             </td>
+            {% endif %}
           </tr>
         {% else %}
-          <tr><td colspan="5" class="empty"><p>暂无待审批的释放申请</p></td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="card flush" id="wb-transfers">
-    <div class="card-titlerow">
-      <h2>移交申请 <span class="muted small">pending {{ transfers|length }} 条</span></h2>
-      <a class="btn ghost sm" href="{{ url_for('crm.transfer_request_list') }}">全部移交申请</a>
-    </div>
-    <div class="tbl-wrap tbl-scroll">
-      <table>
-        <thead><tr>
-          <th style="min-width:220px">客户</th>
-          <th style="width:110px">申请人</th>
-          <th style="width:110px">接收人</th>
-          <th style="width:130px">移交原因</th>
-          <th style="width:130px">申请时间</th>
-          <th class="right" style="width:100px">操作</th>
-        </tr></thead>
-        <tbody>
-        {% for item in transfers %}
           <tr>
-            <td>
-              <b>{{ item.customer.name if item.customer else '—' }}</b>
-              <div class="sub2 mono">{{ item.customer.customer_no if item.customer else '' }}</div>
-            </td>
-            <td>{{ item.applicant.real_name if item.applicant else '—' }}</td>
-            <td>{{ item.to_user.real_name if item.to_user else '—' }}</td>
-            <td>{{ item.row.reason or '—' }}
-              {% if item.row.note %}<div class="sub2 wb-clip">{{ item.row.note }}</div>{% endif %}
-            </td>
-            <td class="nowrap">{{ item.row.created_at.strftime('%Y-%m-%d %H:%M') if item.row.created_at else '—' }}</td>
-            <td class="right">
-              <a class="btn ghost sm" href="{{ item.approval_url }}">去审批</a>
+            <td colspan="{{ 6 if approval_scope == 'mine' else 5 }}" class="empty">
+              <p>
+                {% if approval_scope == 'mine' %}暂无需要我处理的审批
+                {% elif approval_scope == 'submitted' %}暂无我发起的待审批申请
+                {% else %}暂无已处理历史{% endif %}
+              </p>
             </td>
           </tr>
-        {% else %}
-          <tr><td colspan="6" class="empty"><p>暂无待审批的移交申请</p></td></tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
   </div>
 
-  {% if role in ('manager', 'gm', 'super') %}
+  {% if approval_scope == 'mine' and role in ('manager', 'gm', 'super') %}
   <div class="card flush" id="wb-recycle">
     <div class="card-titlerow">
       <h2>回收候选 <span class="muted small">pending {{ recycle_candidates|length }} 条</span></h2>

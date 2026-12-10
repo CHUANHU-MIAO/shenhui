@@ -281,7 +281,8 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("工作台", html)
         self.assertIn('id="wb-card-followups" data-count="1"', html)
-        self.assertIn('id="wb-card-approvals" data-count="1"', html)
+        # 员工提交的认领只能在「我发起的」中跟踪，不进入「待我处理」。
+        self.assertIn('id="wb-card-approvals" data-count="0"', html)
         self.assertIn('id="wb-card-unread" data-count="1"', html)
         self.assertIn('id="wb-card-stale" data-count="1"', html)
 
@@ -303,7 +304,16 @@ class WorkbenchTest(unittest.TestCase):
             self._recycle(rec_b)
 
         self.login("staff_a")
-        html = self.client.get("/workbench?tab=approvals").get_data(as_text=True)
+        mine_html = self.client.get(
+            "/workbench?tab=approvals&scope=mine"
+        ).get_data(as_text=True)
+        self.assertNotIn("可见性认领A", mine_html)
+        self.assertNotIn("可见性释放A", mine_html)
+        self.assertIn("暂无需要我处理的审批", mine_html)
+
+        html = self.client.get(
+            "/workbench?tab=approvals&scope=submitted"
+        ).get_data(as_text=True)
         self.assertIn("可见性认领A", html)
         self.assertIn("可见性释放A", html)
         self.assertNotIn("可见性认领B", html)

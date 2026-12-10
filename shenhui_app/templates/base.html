@@ -36,17 +36,56 @@
     <nav>
       <div class="group">业务模块</div>
       {% if current_user.is_authenticated %}
-      {# 唯一入口：工作台 = 今天要做的事；经营概览只在合同/时效模块开启时出现。 #}
-      <a href="{{ url_for('workbench.index') }}" class="{{ 'active' if request.path.startswith('/workbench') }}">
+      {% set _approval_center = request.path == '/workbench' and request.args.get('tab') == 'approvals' %}
+      {% set _customer_visible = current_user.has_permission('customer', 'view') %}
+      {% set _customer_active = _customer_visible and (_approval_center or request.path.startswith('/customers') or request.path.startswith('/crm/')) %}
+      {% set _workbench_active = request.path.startswith('/workbench') and not _approval_center %}
+      {% set _nav_super = current_user.role and current_user.role.name == '超级管理员' %}
+      {% set _nav_gm = current_user.role and current_user.role.name == '总经理' %}
+      {% set _nav_dept_admin = current_user.is_dept_admin and current_user.has_permission('dept', 'view') %}
+      {% set _employee_visible = current_user.has_permission('employee', 'view') %}
+      {% set _handover_visible = _nav_super or current_user.has_permission('dept', 'edit') %}
+      {% set _employee_active = request.path.startswith('/employees') or request.path.startswith('/admin/handover') %}
+      {% set _system_active = (
+        request.path.startswith('/settings')
+        or request.path.startswith('/contracts')
+        or request.path.startswith('/expiry')
+        or request.path.startswith('/samples')
+        or request.path.startswith('/suppliers')
+        or request.path.startswith('/receivables')
+        or request.path.startswith('/files')
+        or request.path.startswith('/assistant')
+        or request.path.startswith('/change-password')
+        or (request.path.startswith('/admin') and not request.path.startswith('/admin/handover'))
+      ) %}
+
+      {# 一级导航只保留五类入口；“审批中心”虽然使用工作台路由，也归入客户维护。 #}
+      <a href="{{ url_for('workbench.index') }}" class="{{ 'active' if _workbench_active }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M7.5 14h3M7.5 17h6"/></svg></span>
         <span class="tx">工作台</span>
       </a>
-      {% if module_enabled('contract') or module_enabled('expiry') %}
-      <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
-        <span class="tx">经营概览</span>
-      </a>
+
+      {% if _customer_visible %}
+      <button type="button" class="nav-toggle {{ 'active' if _customer_active }}" data-nav-toggle="customer" aria-expanded="{{ 'true' if _customer_active else 'false' }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg></span>
+        <span class="tx">客户维护</span>
+        <span class="caret" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
+      </button>
+      <div class="subnav" {{ '' if _customer_active else 'hidden' }}>
+        <a href="{{ url_for('customers.list_customers') }}" class="{{ 'active' if request.path.startswith('/customers') }}"><span class="tx">客户档案</span></a>
+        <a href="{{ url_for('crm.public_pool') }}" class="{{ 'active' if request.path.startswith('/crm/public') }}"><span class="tx">公共客户池</span></a>
+        <a href="{{ url_for('workbench.index', tab='approvals') }}" class="{{ 'active' if _approval_center or request.path.startswith('/crm/claims') }}"><span class="tx">审批中心</span></a>
+        {% if can_review_recycle() %}
+        <a href="{{ url_for('crm.recycle_list') }}" class="{{ 'active' if request.path.startswith('/crm/recycle') }}"><span class="tx">回收复核</span></a>
+        {% endif %}
+        <a href="{{ url_for('crm.board') }}" class="{{ 'active' if request.path.startswith('/crm/board') }}"><span class="tx">客户看板</span></a>
+        <a href="{{ url_for('crm.map_page') }}" class="{{ 'active' if request.path.startswith('/crm/map') }}"><span class="tx">客户地图</span></a>
+        {% if can_use_agent() %}
+        <a href="{{ url_for('crm.assistant_page') }}" class="{{ 'active' if request.path.startswith('/crm/assistant') }}"><span class="tx">客户智能体</span></a>
+        {% endif %}
+      </div>
       {% endif %}
+
       <a href="{{ url_for('notifications.inbox') }}" class="{{ 'active' if request.path.startswith('/notifications') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h12v16l-6-3-6 3z"/><path d="M9 9h6M9 12h4"/></svg></span>
         <span class="tx">通知</span>
@@ -54,116 +93,59 @@
         <span class="badge navy" id="navNotificationBadge" style="margin-left:auto" title="待处理通知">{{ notification_pending_count if notification_pending_count < 100 else '99+' }}</span>
         {% endif %}
       </a>
-      {% endif %}
-      {% if current_user.has_permission('contract', 'view') %}
-      <a href="{{ url_for('contracts.list_contracts') }}" class="{{ 'active' if request.path.startswith('/contracts') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg></span>
-        <span class="tx">合同管理</span>
-      </a>
-      {% endif %}
-      {% if current_user.has_permission('expiry', 'view') %}
-      <a href="{{ url_for('expiry.list_expiry') }}" class="{{ 'active' if request.path.startswith('/expiry') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
-        <span class="tx">时效文件</span>
-      </a>
-      {% endif %}
-      {% if current_user.has_permission('customer', 'view') %}
-      <a href="{{ url_for('customers.list_customers') }}" class="{{ 'active' if request.path.startswith('/customers') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16.5 9.5a3 3 0 100-6"/><path d="M20.5 20c0-2.4-1.6-4-3.8-4.4"/></svg></span>
-        <span class="tx">客户维护</span>
-      </a>
-      <a href="{{ url_for('crm.public_pool') }}" class="{{ 'active' if request.path.startswith('/crm/public') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v12H4z"/><path d="M8 11h8M8 15h5"/></svg></span>
-        <span class="tx">公共客户池</span>
-      </a>
-      <a href="{{ url_for('crm.claims') }}" class="{{ 'active' if request.path.startswith('/crm/claims') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16l-7-4-7 4z"/></svg></span>
-        <span class="tx">认领审批</span>
-      </a>
-      <a href="{{ url_for('crm.board') }}" class="{{ 'active' if request.path.startswith('/crm/board') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>
-        <span class="tx">进展看板</span>
-      </a>
-      {% if can_use_agent() %}
-      <a href="{{ url_for('crm.assistant_page') }}" class="{{ 'active' if request.path.startswith('/crm/assistant') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a5 5 0 015 5v3H7V8a5 5 0 015-5z"/><path d="M7 11v3a5 5 0 0010 0v-3M12 19v3"/></svg></span>
-        <span class="tx">客户关系智能体</span>
-      </a>
-      {% endif %}
-      {% endif %}
-      {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
-      <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg></span>
-        <span class="tx">样品快递台账</span>
-      </a>
-      {% endif %}
-      {% if current_user.has_permission('supplier', 'view') %}
-      <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg></span>
-        <span class="tx">供应商维护</span>
-      </a>
-      {% endif %}
-      {% if current_user.has_permission('employee', 'view') %}
-      <a href="{{ url_for('employees.list_employees') }}" class="{{ 'active' if request.path.startswith('/employees') }}">
+
+      {% if _employee_visible or _handover_visible %}
+      <button type="button" class="nav-toggle {{ 'active' if _employee_active }}" data-nav-toggle="employees" aria-expanded="{{ 'true' if _employee_active else 'false' }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 11l2 2 3-4"/></svg></span>
-        <span class="tx">员工档案</span>
-      </a>
-      {% endif %}
-      {% if current_user.has_permission('contract', 'view') %}
-      <a href="{{ url_for('receivables.aging_report') }}" class="{{ 'active' if request.path.startswith('/receivables') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l3.5-4 3 2.5L18 7"/><circle cx="18" cy="7" r="1.2"/></svg></span>
-        <span class="tx">应收账款</span>
-      </a>
-      {% endif %}
-
-      {% if current_user.has_permission('contract', 'view') and module_enabled('file_library') %}
-      <a href="{{ url_for('file_library.library') }}" class="{{ 'active' if request.path.startswith('/files') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 11h18"/></svg></span>
-        <span class="tx">统一文件库</span>
-      </a>
+        <span class="tx">员工与交接</span>
+        <span class="caret" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
+      </button>
+      <div class="subnav" {{ '' if _employee_active else 'hidden' }}>
+        {% if _employee_visible %}
+        <a href="{{ url_for('employees.list_employees') }}" class="{{ 'active' if request.path.startswith('/employees') }}"><span class="tx">员工档案</span></a>
+        {% endif %}
+        {% if _handover_visible %}
+        <a href="{{ url_for('handover.handover') }}" class="{{ 'active' if request.path.startswith('/admin/handover') }}"><span class="tx">人员交接</span></a>
+        {% endif %}
+      </div>
       {% endif %}
 
-      {% if module_enabled('assistant') %}
-      <a href="{{ url_for('assistant.chat_page') }}" class="{{ 'active' if request.path.startswith('/assistant') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a4 4 0 00-4 4v2H6a2 2 0 00-2 2v6a2 2 0 002 2h2v2h8v-2h2a2 2 0 002-2v-6a2 2 0 00-2-2h-2V7a4 4 0 00-4-4z"/><path d="M9 13h.01M15 13h.01M10 17h4"/></svg></span>
-        <span class="tx">AI 助手</span>
-      </a>
-      {% endif %}
-
-      <div class="group">账户</div>
-      <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4.5" y="10" width="15" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg></span>
-        <span class="tx">修改密码</span>
-      </a>
-
-      {# 管理组：超管 / 部门经理进 /admin；总经理只用部门负责人页（PK-03 起
-         /admin/dept-leaders 对总经理开放，但 account_admin_required 不放总经理
-         进 /admin，所以这里给总经理单独一个入口，不能只靠直达 URL）。 #}
-      {% set _nav_super = current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
-      {% set _nav_gm = current_user.is_authenticated and current_user.role and current_user.role.name == '总经理' %}
-      {% set _nav_dept_admin = current_user.is_authenticated and current_user.is_dept_admin and current_user.has_permission('dept', 'view') %}
-      {% if _nav_super or _nav_dept_admin or _nav_gm %}
-      <div class="group">管理</div>
-      {% if _nav_super or _nav_dept_admin %}
-      <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/><path d="M9.2 12l2 2 3.6-3.8"/></svg></span>
-        <span class="tx">部门与权限</span>
-      </a>
-      {% endif %}
-      {% if _nav_gm %}
-      <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}">
-        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15.5 20v-1.5a3.5 3.5 0 00-3.5-3.5H7a3.5 3.5 0 00-3.5 3.5V20"/><circle cx="9.5" cy="8" r="3.5"/><path d="M17 11.5l1.6 1.6L22 9.7"/></svg></span>
-        <span class="tx">部门负责人</span>
-      </a>
-      {% endif %}
-      {% endif %}
-      {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
-      <button type="button" class="nav-toggle" data-nav-toggle="settings" aria-expanded="{{ 'true' if request.path.startswith('/settings') else 'false' }}">
+      <button type="button" class="nav-toggle {{ 'active' if _system_active }}" data-nav-toggle="system" aria-expanded="{{ 'true' if _system_active else 'false' }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg></span>
         <span class="tx">系统设置</span>
         <span class="caret" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
       </button>
-      <div class="subnav" {{ '' if request.path.startswith('/settings') else 'hidden' }}>
+      <div class="subnav" {{ '' if _system_active else 'hidden' }}>
+        {% if module_enabled('contract') or module_enabled('expiry') %}
+        <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}"><span class="tx">经营概览</span></a>
+        {% endif %}
+        {% if current_user.has_permission('contract', 'view') %}
+        <a href="{{ url_for('contracts.list_contracts') }}" class="{{ 'active' if request.path.startswith('/contracts') }}"><span class="tx">合同管理</span></a>
+        <a href="{{ url_for('receivables.aging_report') }}" class="{{ 'active' if request.path.startswith('/receivables') }}"><span class="tx">应收账款</span></a>
+        {% endif %}
+        {% if current_user.has_permission('expiry', 'view') %}
+        <a href="{{ url_for('expiry.list_expiry') }}" class="{{ 'active' if request.path.startswith('/expiry') }}"><span class="tx">时效文件</span></a>
+        {% endif %}
+        {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
+        <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}"><span class="tx">样品快递台账</span></a>
+        {% endif %}
+        {% if current_user.has_permission('supplier', 'view') %}
+        <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}"><span class="tx">供应商维护</span></a>
+        {% endif %}
+        {% if current_user.has_permission('contract', 'view') and module_enabled('file_library') %}
+        <a href="{{ url_for('file_library.library') }}" class="{{ 'active' if request.path.startswith('/files') }}"><span class="tx">统一文件库</span></a>
+        {% endif %}
+        {% if module_enabled('assistant') %}
+        <a href="{{ url_for('assistant.chat_page') }}" class="{{ 'active' if request.path.startswith('/assistant') }}"><span class="tx">AI 助手</span></a>
+        {% endif %}
+        <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}"><span class="tx">修改密码</span></a>
+        {% if _nav_super or _nav_dept_admin %}
+        <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') and not request.path.startswith('/admin/handover') }}"><span class="tx">部门与权限</span></a>
+        {% endif %}
+        {% if _nav_gm %}
+        <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}"><span class="tx">部门负责人</span></a>
+        {% endif %}
+        {% if _nav_super %}
         <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path in ('/settings','/settings/mail') }}"><span class="tx">邮件设置</span></a>
         <a href="{{ url_for('settings.ai_settings') }}" class="{{ 'active' if request.path.startswith('/settings/ai') }}"><span class="tx">AI 设置</span></a>
         <a href="{{ url_for('settings.api_settings') }}" class="{{ 'active' if request.path.startswith('/settings/api') }}"><span class="tx">数据接口设置</span></a>
@@ -171,6 +153,7 @@
         <a href="{{ url_for('settings.dingtalk_settings') }}" class="{{ 'active' if request.path.startswith('/settings/dingtalk') }}"><span class="tx">钉钉集成设置</span></a>
         <a href="{{ url_for('settings.basic_settings') }}" class="{{ 'active' if request.path.startswith('/settings/basic') }}"><span class="tx">基础设置</span></a>
         <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">最近操作</span></a>
+        {% endif %}
       </div>
       {% endif %}
     </nav>

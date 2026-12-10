@@ -51,11 +51,29 @@ bp = Blueprint("workbench", __name__)
 ROW_LIMIT = 200
 
 TABS = ("followups", "approvals", "todo", "reminders")
+APPROVAL_SCOPES = ("mine", "submitted", "history")
+APPROVAL_HISTORY_STATUSES = ("approved", "rejected", "cancelled")
+APPROVAL_STATUS_LABELS = {
+    "pending": "待审批",
+    "approved": "通过",
+    "rejected": "驳回",
+    "cancelled": "已取消",
+}
+APPROVAL_TYPE_LABELS = {
+    "claim": "认领",
+    "release": "释放",
+    "transfer": "移交",
+}
 
 
 def _tab_arg():
     tab = (request.args.get("tab") or "").strip()
     return tab if tab in TABS else "followups"
+
+
+def _approval_scope_arg():
+    scope = (request.args.get("scope") or "").strip()
+    return scope if scope in APPROVAL_SCOPES else "mine"
 
 
 def _visible_customer_ids(ctx):
@@ -157,14 +175,14 @@ def _due_followups(ctx):
 
 # ---------------------------------------------------------------- 待审批
 
-def _claims_query(ctx):
-    """pending 认领查询（列表与计数共用）。"""
+def _claims_query(ctx, statuses=("pending",)):
+    """认领查询（默认 pending；历史页复用同一数据范围）。"""
     query = (
         CustomerClaim.query
         .join(Customer, Customer.id == CustomerClaim.customer_id)
         .join(User, User.id == CustomerClaim.claimant_id)
         .filter(
-            CustomerClaim.status == "pending",
+            CustomerClaim.status.in_(tuple(statuses)),
             Customer.is_deleted.is_(False),
         )
     )
@@ -197,13 +215,13 @@ def _pending_claims(ctx):
     ]
 
 
-def _releases_query(ctx):
-    """pending 释放申请查询（列表与计数共用）。"""
+def _releases_query(ctx, statuses=("pending",)):
+    """释放申请查询：pending 待办按客户当前归属校验数据范围。"""
     query = (
         CustomerReleaseRequest.query
         .join(Customer, Customer.id == CustomerReleaseRequest.customer_id)
         .filter(
-            CustomerReleaseRequest.status == "pending",
+            CustomerReleaseRequest.status.in_(tuple(statuses)),
             Customer.is_deleted.is_(False),
         )
     )
@@ -214,6 +232,31 @@ def _releases_query(ctx):
             query = query.filter(CustomerReleaseRequest.id.is_(None))
         else:
             query = query.filter(Customer.dept_id == ctx.dept_id)
+    return query
+
+
+def _release_history_query(ctx):
+    """已处理释放申请：按原申请人部门保留经理可见的历史。"""
+    query = (
+        CustomerReleaseRequest.query
+        .join(Customer, Customer.id == CustomerReleaseRequest.customer_id)
+        .join(User, User.id == CustomerReleaseRequest.applicant_id)
+        .filter(
+            CustomerReleaseRequest.status.in_(APPROVAL_HISTORY_STATUSES),
+            Customer.is_deleted.is_(False),
+        )
+    )
+    if ctx.role == STAFF:
+        query = query.filter(
+            CustomerReleaseRequest.applicant_id == ctx.user_id
+        )
+    elif ctx.role == MANAGER:
+        if ctx.dept_id is None:
+            query = query.filter(CustomerReleaseRequest.id.is_(None))
+        else:
+            query = query.filter(User.dept_id == ctx.dept_id)
+    elif ctx.role not in (GM, SUPER):
+        query = query.filter(CustomerReleaseRequest.id.is_(None))
     return query
 
 
@@ -242,6 +285,31 @@ def _transfers_query(ctx):
     return transfer_requests.pending_for(current_user)
 
 
+def _transfer_history_query(ctx):
+    """已处理移交申请：按原申请人部门保留经理可见的历史。"""
+    query = (
+        CustomerTransferRequest.query
+        .join(Customer, Customer.id == CustomerTransferRequest.customer_id)
+        .join(User, User.id == CustomerTransferRequest.applicant_id)
+        .filter(
+            CustomerTransferRequest.status.in_(APPROVAL_HISTORY_STATUSES),
+            Customer.is_deleted.is_(False),
+        )
+    )
+    if ctx.role == STAFF:
+        query = query.filter(
+            CustomerTransferRequest.applicant_id == ctx.user_id
+        )
+    elif ctx.role == MANAGER:
+        if ctx.dept_id is None:
+            query = query.filter(CustomerTransferRequest.id.is_(None))
+        else:
+            query = query.filter(User.dept_id == ctx.dept_id)
+    elif ctx.role not in (GM, SUPER):
+        query = query.filter(CustomerTransferRequest.id.is_(None))
+    return query
+
+
 def _pending_transfers(ctx):
     """待审批移交申请：员工本人 / 经理本部门 / GM/SUPER 全部。"""
     rows = (
@@ -267,6 +335,186 @@ def _pending_transfers(ctx):
         }
         for row in rows
     ]
+
+
+def _approval_item(kind, row, *, can_approve=False):
+    """把三类审批单适配为同一张表的数据结构，不复制状态机。"""
+    if kind == "claim":
+        applicant = row.claimant
+        submitted_at = row.submitted_at
+        action_at = row.approved_at or row.submitted_at
+        detail = row.claimant_name or ""
+    elif kind == "release":
+        applicant = row.applicant
+        submitted_at = row.created_at
+        action_at = row.decided_at or row.created_at
+        detail = row.reason_code or ""
+    else:
+        applicant = row.applicant
+        submitted_at = row.created_at
+        action_at = row.decided_at or row.created_at
+        detail = (
+            f"接收人：{row.to_user.real_name}"
+            if row.to_user is not None else ""
+        )
+    status = row.status or "pending"
+    return {
+        "kind": kind,
+        "type_label": APPROVAL_TYPE_LABELS[kind],
+        "row": row,
+        "customer": row.customer,
+        "applicant": applicant,
+        "submitted_at": submitted_at,
+        "action_at": action_at,
+        "status": status,
+        "status_label": APPROVAL_STATUS_LABELS.get(status, status),
+        "status_class": {
+            "approved": "ok",
+            "rejected": "danger",
+            "cancelled": "warn",
+        }.get(status, "warn"),
+        "detail": detail,
+        "can_approve": bool(can_approve),
+    }
+
+
+def _approval_sort_key(item):
+    return (
+        item["action_at"] or datetime.min,
+        getattr(item["row"], "id", 0),
+    )
+
+
+def _mine_approval_rows(ctx):
+    """待我处理：只保留当前权限上下文确实可裁决的三类 pending。"""
+    rows = [
+        _approval_item("claim", item["row"], can_approve=True)
+        for item in _pending_claims(ctx)
+        if item["can_approve"]
+    ]
+    rows.extend(
+        _approval_item("release", item["row"], can_approve=True)
+        for item in _pending_releases(ctx)
+        if item["can_approve"]
+    )
+    rows.extend(
+        _approval_item("transfer", item["row"], can_approve=True)
+        for item in _pending_transfers(ctx)
+        if item["can_approve"]
+    )
+    rows.sort(key=_approval_sort_key, reverse=True)
+    return rows[:ROW_LIMIT]
+
+
+def _submitted_approval_rows(ctx):
+    """我发起的：只看当前用户自己的三类 pending。"""
+    claims = (
+        CustomerClaim.query
+        .join(Customer, Customer.id == CustomerClaim.customer_id)
+        .filter(
+            CustomerClaim.status == "pending",
+            CustomerClaim.claimant_id == ctx.user_id,
+            Customer.is_deleted.is_(False),
+        )
+        .order_by(CustomerClaim.submitted_at.desc(), CustomerClaim.id.desc())
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    releases = (
+        CustomerReleaseRequest.query
+        .join(Customer, Customer.id == CustomerReleaseRequest.customer_id)
+        .filter(
+            CustomerReleaseRequest.status == "pending",
+            CustomerReleaseRequest.applicant_id == ctx.user_id,
+            Customer.is_deleted.is_(False),
+        )
+        .order_by(
+            CustomerReleaseRequest.created_at.desc(),
+            CustomerReleaseRequest.id.desc(),
+        )
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    transfers = (
+        CustomerTransferRequest.query
+        .join(Customer, Customer.id == CustomerTransferRequest.customer_id)
+        .filter(
+            CustomerTransferRequest.status == "pending",
+            CustomerTransferRequest.applicant_id == ctx.user_id,
+            Customer.is_deleted.is_(False),
+        )
+        .order_by(
+            CustomerTransferRequest.created_at.desc(),
+            CustomerTransferRequest.id.desc(),
+        )
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    rows = (
+        [_approval_item("claim", row) for row in claims]
+        + [_approval_item("release", row) for row in releases]
+        + [_approval_item("transfer", row) for row in transfers]
+    )
+    rows.sort(key=_approval_sort_key, reverse=True)
+    return rows[:ROW_LIMIT]
+
+
+def _history_approval_rows(ctx):
+    """历史：按当前审批可见范围合并三类已处理单，共取最近 100 条。"""
+    claims = (
+        _claims_query(ctx, APPROVAL_HISTORY_STATUSES)
+        .order_by(
+            CustomerClaim.approved_at.desc().nulls_last(),
+            CustomerClaim.id.desc(),
+        )
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    releases = (
+        _release_history_query(ctx)
+        .order_by(
+            CustomerReleaseRequest.decided_at.desc().nulls_last(),
+            CustomerReleaseRequest.id.desc(),
+        )
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    transfers = (
+        _transfer_history_query(ctx)
+        .order_by(
+            CustomerTransferRequest.decided_at.desc().nulls_last(),
+            CustomerTransferRequest.id.desc(),
+        )
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    rows = (
+        [_approval_item("claim", row) for row in claims]
+        + [_approval_item("release", row) for row in releases]
+        + [_approval_item("transfer", row) for row in transfers]
+    )
+    rows.sort(key=_approval_sort_key, reverse=True)
+    return rows[:100]
+
+
+def _approval_scope_data(ctx):
+    scopes = {
+        "mine": _mine_approval_rows(ctx),
+        "submitted": _submitted_approval_rows(ctx),
+        "history": _history_approval_rows(ctx),
+    }
+    scope = _approval_scope_arg()
+    kind_counts = {"claim": 0, "release": 0, "transfer": 0}
+    for item in scopes["mine"]:
+        kind_counts[item["kind"]] += 1
+    return {
+        "approval_scope": scope,
+        "approval_rows": scopes[scope],
+        "approval_scope_counts": {
+            key: len(value) for key, value in scopes.items()
+        },
+        "approval_kind_counts": kind_counts,
+    }
 
 
 def _recycle_query(ctx):
@@ -429,6 +677,7 @@ def build_workbench_data(ctx):
     releases = _pending_releases(ctx)
     transfers = _pending_transfers(ctx)
     candidates = _pending_recycle(ctx)
+    approval_data = _approval_scope_data(ctx)
     unread = _unread_notifications()
     stale_rows, stale_total, stale_days = _stale_customers(ctx)
     missing_rows = _missing_field_customers(ctx)
@@ -438,17 +687,13 @@ def build_workbench_data(ctx):
         "releases": releases,
         "transfers": transfers,
         "recycle_candidates": candidates,
+        **approval_data,
         "unread_notifications": unread,
         "stale_customers": stale_rows,
         "missing_field_customers": missing_rows,
         # 卡片用精确计数；上面的列表只取前 ROW_LIMIT 行，避免工作台无限长。
         "followup_count": _due_followup_query(ctx).count() + due_plan_count,
-        "approval_count": (
-            _claims_query(ctx).count()
-            + _releases_query(ctx).count()
-            + _transfers_query(ctx).count()
-            + _recycle_query(ctx).count()
-        ),
+        "approval_count": approval_data["approval_scope_counts"]["mine"],
         "unread_count": _unread_query().count(),
         "stale_count": stale_total,
         "stale_days": stale_days,
