@@ -31,7 +31,7 @@ STATIC_VERSIONS = {
     "css/theme.css": "20261203a",
     "js/searchable-select.js": "20261201e",
     "js/region-picker.js": "20261130a",
-    "js/async-ui.js": "20261203a",
+    "js/async-ui.js": "20261210a",
     "js/command-palette.js": "20261201b",
     "js/ai-recognize.js": "20261203a",
     "js/echarts.min.js": "5.6.0",

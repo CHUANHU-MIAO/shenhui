@@ -194,7 +194,7 @@
           <span>{{ current_user.role.name if current_user.role else '—' }}</span>
         </div>
         <div class="avatar">{{ current_user.real_name[0] if current_user.real_name else '·' }}</div>
-        <a class="btn ghost sm" href="{{ url_for('auth.logout') }}">退出</a>
+        <a class="btn ghost sm" href="{{ url_for('auth.logout') }}" data-no-prefetch data-no-ajax>退出</a>
       </div>
     </header>
     <div class="content">

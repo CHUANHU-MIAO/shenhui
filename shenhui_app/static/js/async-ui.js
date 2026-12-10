@@ -90,9 +90,13 @@
   function linkTarget(node) {
     var a = node && node.closest && node.closest('a[href]');
     if (!a || a.target || a.hasAttribute('download') || a.hasAttribute('data-no-ajax')) return null;
+    if (a.hasAttribute('data-no-prefetch')) return null;
     var href = a.getAttribute('href');
     if (!href || href.charAt(0) === '#' || /^(javascript|mailto|tel):/i.test(href)) return null;
     if (!sameOrigin(href) || isDownload(href)) return null;
+    // 预取会真的发 GET：/logout 这类有副作用的链接绝不能预取，否则鼠标扫过就退出登录。
+    var path = new URL(href, location.href).pathname;
+    if (path === '/logout' || path.indexOf('/logout/') === 0) return null;
     return href;
   }
 
