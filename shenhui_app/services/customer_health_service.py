@@ -1,36 +1,33 @@
-"""客户进展与健康度：进展天数、停滞预警、健康度规则评分。
+"""客户进展与健康度：可配置维度、规则评分、建议与停滞预警。
 
-健康度是「规则算出来的」，AI 只把结果翻译成建议，不编造数据、不碰金额。
+健康度维度存于 ``health_rule_config``：管理员可增删、改名、启停、调权重，
+并为每条维度配置独立参数。``metric`` 只决定评分算法，首批支持
+``followup_freq / stale_days / stage / deal``；同一指标可配置多条维度。
 
-配置优先（AGENTS §2.7 / V1.3 §12.4 / D58）
-------------------------------------------
-健康度的**权重、阈值、分级边界**以及「近期跟进频次」统计窗口全部是配置项，
-不在本文件、模板或注释里写死数字：
-
-* ``health_rule_config`` 表（``models.HealthRuleConfig``）保存四维度及其参数，
-  支持按部门覆盖全局默认值（``dept_id`` 为空 = 全局行）；
-* 表里没有、或读库失败时，**唯一**的回退默认值在下面 ``DEFAULT_*`` 常量里，
-  模板与设置页都从这里取（不各自复制一遍数字）；
-* 改配置**无需改代码**，下一次调用即按新值评分。
-
-四维度与默认权重（客户 2026-12-08 已确认的建议值 D8）：
-``跟进频次 40 / 停滞天数 25 / 阶段 20 / 成交情况 15``，分级默认 80/60/40。
+表里尚无维度行时，服务返回内置四维的虚拟默认值，不因只读访问写库。首次
+新增/编辑/删除时才一次性落库四个默认维度，避免只写一行导致其余维度丢失。
+旧 ``threshold`` / ``level_boundary`` 字段继续兼容读取，旧函数
+``snapshot()`` / ``save_health_config()`` 仍保留。
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+import json
+import math
+import uuid
 
 from config import crm_followup_recent_days, crm_stale_days
 from domain.customer import STAGE_DEAL, STAGE_DEFAULT, STAGE_INTENT
 from extensions import db
-from models import Customer, CustomerFollowup
+from models import Customer, CustomerFollowup, HealthRuleConfig
 
 
 # ---------------------------------------------------------------------------
 # 维度定义与默认值（唯一来源）
 #
-# 维度顺序 = 设置页展示顺序，也 = 默认权重顺序（跟进频次→停滞天数→阶段→成交情况）。
-# 这些常量是「表里查不到时的回退值」，模板/设置页一律从这里取，避免多处复制数字。
+# 维度顺序 = 看板展示顺序，也 = 默认权重顺序（跟进频次→停滞天数→阶段→成交情况）。
+# 这些常量是「表里查不到时的回退值」，模板统一从这里取，避免多处复制数字。
 # ---------------------------------------------------------------------------
 DIMENSIONS = ("followup_freq", "stale_days", "stage", "deal")
+SUPPORTED_METRICS = DIMENSIONS
 DIMENSION_LABELS = {
     "followup_freq": "跟进频次",
     "stale_days": "停滞天数",
@@ -38,11 +35,13 @@ DIMENSION_LABELS = {
     "deal": "成交情况",
 }
 DIMENSION_HINTS = {
-    "followup_freq": "近 N 天有效进展条数（N 见「健康度跟进频次窗口」），达到目标条数满分。",
+    "followup_freq": "按本维度窗口统计有效进展条数，达到本维度目标条数即满分。",
     "stale_days": "距最近一次进展的天数：满分天数内满分，减半天数内线性减半，归零天数外计零。",
     "stage": "当前阶段与推进程度：成交满分、意向次之、线索较低，流失/停业/无效计零。",
     "deal": "成交距今天数在窗口内，或当前处于成交阶段 → 满分；否则计零。",
 }
+METRIC_LABELS = dict(DIMENSION_LABELS)
+METRIC_HINTS = dict(DIMENSION_HINTS)
 
 # 默认权重（客户确认：跟进频次 40 / 停滞天数 25 / 阶段 20 / 成交情况 15）
 DEFAULT_WEIGHTS = {
@@ -92,6 +91,152 @@ def _parse_floats(text):
     return out
 
 
+def _parse_params(text):
+    """解析 ``params`` JSON 对象；空值或脏值返回空字典。"""
+    if not text:
+        return {}
+    try:
+        value = json.loads(text) if isinstance(text, str) else text
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _as_number(value, default, *, positive=False):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number) or (positive and number <= 0):
+        return default
+    return int(number) if number.is_integer() else number
+
+
+def _default_params(metric):
+    """返回一个指标算法的默认参数（新对象，调用方可修改）。"""
+    if metric == "followup_freq":
+        return {
+            "target": DEFAULT_THRESHOLDS["followup_freq"],
+            "window_days": float(crm_followup_recent_days()),
+        }
+    if metric == "stale_days":
+        return {
+            "full_days": DEFAULT_STALE_BANDS[0],
+            "half_days": DEFAULT_STALE_BANDS[1],
+            "zero_days": DEFAULT_STALE_BANDS[2],
+        }
+    if metric == "deal":
+        return {"window_days": DEFAULT_THRESHOLDS["deal"]}
+    return {}
+
+
+def _normalize_params(metric, params=None, *, strict=False):
+    """把一条维度的参数规范为完整字典；缺项回退 DEFAULT_*。"""
+    if metric not in SUPPORTED_METRICS:
+        if strict:
+            raise ValueError("指标必须是 followup_freq/stale_days/stage/deal 之一")
+        return {}
+    incoming = _parse_params(params)
+    result = _default_params(metric)
+    if metric == "stage":
+        return result
+
+    if metric == "followup_freq":
+        for key in ("target", "window_days"):
+            default = result[key]
+            raw = incoming.get(key)
+            if strict and raw not in (None, ""):
+                number = _num(raw)
+                if number is None or not math.isfinite(number) or number <= 0:
+                    raise ValueError("跟进频次目标与窗口必须是正数")
+            value = _as_number(raw, default, positive=True)
+            result[key] = value
+        return result
+
+    if metric == "deal":
+        default = result["window_days"]
+        raw = incoming.get("window_days")
+        if strict and raw not in (None, ""):
+            number = _num(raw)
+            if number is None or not math.isfinite(number) or number <= 0:
+                raise ValueError("成交窗口天数必须是正数")
+        value = _as_number(raw, default, positive=True)
+        result["window_days"] = value
+        return result
+
+    keys = ("full_days", "half_days", "zero_days")
+    values = [
+        _as_number(incoming.get(key), result[key], positive=True)
+        for key in keys
+    ]
+    if not (values[0] < values[1] < values[2]):
+        if strict:
+            raise ValueError("停滞三档必须满足：满分天数 < 减半天数 < 归零天数")
+        return _default_params(metric)
+    return dict(zip(keys, values))
+
+
+def _legacy_params(row, metric):
+    """把 0017 之前的 threshold/level_boundary 转成维度参数。"""
+    legacy = {}
+    if metric in ("followup_freq", "deal") and row.threshold is not None:
+        key = "target" if metric == "followup_freq" else "window_days"
+        legacy[key] = row.threshold
+    if metric == "stale_days":
+        bands = _parse_floats(row.level_boundary)
+        if len(bands) >= 3 and bands[0] < bands[1] < bands[2]:
+            legacy.update(
+                full_days=bands[0], half_days=bands[1], zero_days=bands[2]
+            )
+    return legacy
+
+
+def _row_metric(row):
+    metric = (getattr(row, "metric", None) or "").strip()
+    if metric:
+        return metric
+    # 兼容 0017 之前在 create_all 库中直接创建的旧四维行；迁移本身仍负责
+    # 生产库回填，这不是对“列不存在”的运行时桥接。
+    return row.dimension if row.dimension in SUPPORTED_METRICS else ""
+
+
+def _public_dimension(row, *, virtual=False):
+    metric = _row_metric(row)
+    if metric not in SUPPORTED_METRICS:
+        return None
+    parsed = _parse_params(getattr(row, "params", None))
+    merged = _legacy_params(row, metric)
+    merged.update(parsed)
+    params = _normalize_params(metric, merged)
+    label = (getattr(row, "label", None) or "").strip()
+    return {
+        "id": None if virtual else row.id,
+        "code": row.dimension,
+        "label": label or METRIC_LABELS[metric],
+        "metric": metric,
+        "weight": float(row.weight or 0),
+        "params": params,
+        "enabled": True if virtual else bool(row.enabled),
+        "sort": int(getattr(row, "sort", 0) or 0),
+    }
+
+
+def _default_dimensions():
+    rows = []
+    for index, metric in enumerate(DIMENSIONS):
+        rows.append({
+            "id": None,
+            "code": metric,
+            "label": DIMENSION_LABELS[metric],
+            "metric": metric,
+            "weight": float(DEFAULT_WEIGHTS[metric]),
+            "params": _default_params(metric),
+            "enabled": True,
+            "sort": index,
+        })
+    return rows
+
+
 def _resolve_rows(dept_id):
     """取全局 +（可选）本部门的 health_rule_config 行，按维度去重（本部门优先）。"""
     from models import HealthRuleConfig
@@ -117,42 +262,100 @@ def _resolve_rows(dept_id):
     return resolved
 
 
-def health_config(dept_id=None):
-    """解析当前生效的健康度参数（本部门覆盖全局，缺省回退 DEFAULT_*）。
+def metric_options():
+    """看板下拉使用的指标白名单（顺序固定，文案与评分口径同源）。"""
+    return [
+        {"code": metric, "label": METRIC_LABELS[metric], "hint": METRIC_HINTS[metric]}
+        for metric in SUPPORTED_METRICS
+    ]
 
-    返回 ``{"weights", "thresholds", "stale_bands", "levels"}``。只读，不写库。
+
+def list_dimensions(dept_id=None, *, enabled_only=False):
+    """列出维度规则。
+
+    读库为空时返回四个虚拟默认维度（``id=None``，不写库）。管理员看板默认
+    同时展示停用行；评分调用传 ``enabled_only=True``。
     """
     resolved = _resolve_rows(dept_id)
+    dimensions = []
+    for row in resolved.values():
+        item = _public_dimension(row)
+        if item is not None:
+            dimensions.append(item)
+    if not dimensions:
+        dimensions = _default_dimensions()
+    if enabled_only:
+        dimensions = [item for item in dimensions if item["enabled"]]
+    dimensions.sort(key=lambda item: (item["sort"], item["code"]))
+    return dimensions
 
-    weights = dict(DEFAULT_WEIGHTS)
-    thresholds = dict(DEFAULT_THRESHOLDS)
+
+def _configured_rows():
+    return HealthRuleConfig.query.filter(
+        db.or_(
+            HealthRuleConfig.metric.in_(SUPPORTED_METRICS),
+            db.and_(
+                HealthRuleConfig.metric.is_(None),
+                HealthRuleConfig.dimension.in_(DIMENSIONS),
+            ),
+        )
+    ).all()
+
+
+def _global_configured_rows():
+    return [row for row in _configured_rows() if row.dept_id is None]
+
+
+def _ensure_dimensions_materialized(updated_by=None):
+    """首次写配置时把虚拟四维一次性落库，防止只保存一行丢其余维度。"""
+    if _global_configured_rows():
+        return
+    now = datetime.now()
+    for index, metric in enumerate(DIMENSIONS):
+        params = _normalize_params(metric)
+        db.session.add(HealthRuleConfig(
+            dept_id=None,
+            dimension=metric,
+            label=DIMENSION_LABELS[metric],
+            metric=metric,
+            params=json.dumps(params, ensure_ascii=False, sort_keys=True),
+            enabled=True,
+            sort=index,
+            weight=DEFAULT_WEIGHTS[metric],
+            updated_by=updated_by,
+            created_at=now,
+            updated_at=now,
+        ))
+    db.session.flush()
+
+
+def health_config(dept_id=None):
+    """解析当前启用维度和四级边界；本部门行覆盖全局同代码行。"""
+    resolved = _resolve_rows(dept_id)
+    dimensions = list_dimensions(dept_id, enabled_only=True)
+    weights = {item["code"]: item["weight"] for item in dimensions}
+    thresholds = {}
     stale_bands = DEFAULT_STALE_BANDS
+    for item in dimensions:
+        metric, params = item["metric"], item["params"]
+        if metric == "followup_freq" and metric not in thresholds:
+            thresholds[metric] = params["target"]
+        elif metric == "deal" and metric not in thresholds:
+            thresholds[metric] = params["window_days"]
+        elif metric == "stale_days" and stale_bands == DEFAULT_STALE_BANDS:
+            stale_bands = (
+                params["full_days"], params["half_days"], params["zero_days"]
+            )
+
     levels = DEFAULT_LEVELS
-
-    for dim in DIMENSIONS:
-        row = resolved.get(dim)
-        if row is None:
-            continue
-        if row.weight is not None:
-            weights[dim] = float(row.weight)
-        if row.threshold is not None:
-            thresholds[dim] = float(row.threshold)
-        if dim == "stale_days":
-            bands = _parse_floats(row.level_boundary)
-            if len(bands) >= 3 and bands[0] < bands[1] < bands[2]:
-                stale_bands = (bands[0], bands[1], bands[2])
-
     level_row = resolved.get(LEVEL_DIMENSION)
     if level_row is not None:
         parsed = _parse_floats(level_row.level_boundary)
         if len(parsed) >= 3 and parsed[0] > parsed[1] > parsed[2]:
             levels = (parsed[0], parsed[1], parsed[2])
 
-    # 权重全零/负 → 视为脏配置，回退默认，避免评分恒为 0
-    if sum(weights.values()) <= 0:
-        weights = dict(DEFAULT_WEIGHTS)
-
     return {
+        "dimensions": dimensions,
         "weights": weights,
         "thresholds": thresholds,
         "stale_bands": stale_bands,
@@ -161,17 +364,16 @@ def health_config(dept_id=None):
 
 
 def snapshot():
-    """设置页回显用：当前全局生效值 + 各维度标签/提示（模板不写数字）。
-
-    ``weights``/``thresholds``/``stale_bands``/``levels`` 已解析为生效值（本部门
-    覆盖合并后），并附带展示元数据，供 ``settings_crm.html`` 渲染。
-    """
+    """兼容旧调用方/旧设置页的完整快照；新看板直接使用 ``health_config``。"""
     cfg = health_config()
+    dimensions = []
+    for item in cfg["dimensions"]:
+        row = dict(item)
+        row["key"] = item["code"]
+        row["hint"] = METRIC_HINTS[item["metric"]]
+        dimensions.append(row)
     return {
-        "dimensions": [
-            {"key": dim, "label": DIMENSION_LABELS[dim], "hint": DIMENSION_HINTS[dim]}
-            for dim in DIMENSIONS
-        ],
+        "dimensions": dimensions,
         "weights": cfg["weights"],
         "thresholds": cfg["thresholds"],
         "stale_bands": cfg["stale_bands"],
@@ -192,18 +394,168 @@ def _num(value):
         return None
 
 
-def save_health_config(values, updated_by=None):
-    """把设置页提交的 ``health_*`` 键写入 ``health_rule_config``（全局行，dept_id=None）。
+def _validate_label(label):
+    text = (label or "").strip()
+    if not text:
+        raise ValueError("维度名称不能为空")
+    if len(text) > 64:
+        raise ValueError("维度名称最多 64 个字符")
+    return text
 
-    ``values`` 形如 ``{"health_weight_deal": "15", ...}``；只处理出现且合法的键，
-    缺省/非法值保持原有行不动。写库同时留痕（§12.4：记录变更人、时间与新值）。
-    """
-    from datetime import datetime as _dt
 
-    from models import HealthRuleConfig
+def _validate_weight(weight):
+    value = _num(weight)
+    if value is None or not math.isfinite(value) or value < 0 or value > 100:
+        raise ValueError("权重必须是 0～100 的数字")
+    return value
+
+
+def _row_for_identifier(identifier):
+    text = str(identifier or "").strip()
+    if not text:
+        raise ValueError("缺少维度标识")
+    row = None
+    if text.isdigit():
+        row = db.session.get(HealthRuleConfig, int(text))
+    if row is None:
+        row = HealthRuleConfig.query.filter_by(
+            dept_id=None, dimension=text
+        ).first()
+    if row is None or _row_metric(row) not in SUPPORTED_METRICS:
+        raise ValueError("维度不存在或不是评分维度")
+    return row
+
+
+def add_dimension(label, metric, weight, params, updated_by=None):
+    """新增一条维度；返回落库行，事务提交由调用方负责。"""
     from utils.audit import write_log
 
-    now = _dt.now()
+    metric = (metric or "").strip()
+    if metric not in SUPPORTED_METRICS:
+        raise ValueError("指标必须是 followup_freq/stale_days/stage/deal 之一")
+    label = _validate_label(label)
+    weight = _validate_weight(weight)
+    params = _normalize_params(metric, params, strict=True)
+    _ensure_dimensions_materialized(updated_by)
+
+    code = f"dim_{uuid.uuid4().hex[:16]}"
+    while HealthRuleConfig.query.filter_by(
+            dept_id=None, dimension=code).first() is not None:
+        code = f"dim_{uuid.uuid4().hex[:16]}"
+    max_sort = max(
+        (int(row.sort or 0) for row in _global_configured_rows()), default=-1
+    )
+    now = datetime.now()
+    row = HealthRuleConfig(
+        dept_id=None,
+        dimension=code,
+        label=label,
+        metric=metric,
+        params=json.dumps(params, ensure_ascii=False, sort_keys=True),
+        enabled=True,
+        sort=max_sort + 1,
+        weight=weight,
+        updated_by=updated_by,
+        created_at=now,
+        updated_at=now,
+    )
+    db.session.add(row)
+    db.session.flush()
+    write_log(
+        "新增健康度维度", "客户健康度", row.id,
+        f"{label} / {metric} / 权重 {weight:g} / 参数 {params}",
+    )
+    return row
+
+
+def update_dimension(identifier, label=None, metric=None, weight=None,
+                     params=None, enabled=None, sort=None, updated_by=None):
+    """修改维度。``identifier`` 支持数据库 ID 或稳定维度代码。"""
+    from utils.audit import write_log
+
+    _ensure_dimensions_materialized(updated_by)
+    row = _row_for_identifier(identifier)
+    old_metric = _row_metric(row)
+    new_metric = old_metric if metric is None else (metric or "").strip()
+    if new_metric not in SUPPORTED_METRICS:
+        raise ValueError("指标必须是 followup_freq/stale_days/stage/deal 之一")
+    new_label = row.label if label is None else _validate_label(label)
+    new_weight = float(row.weight or 0) if weight is None else _validate_weight(weight)
+    new_enabled = bool(row.enabled) if enabled is None else bool(enabled)
+    new_sort = int(row.sort or 0) if sort is None else int(sort)
+
+    if not new_enabled and row.enabled:
+        other_enabled = any(
+            other.id != row.id and bool(other.enabled)
+            and _row_metric(other) in SUPPORTED_METRICS
+            for other in _global_configured_rows()
+        )
+        if not other_enabled:
+            raise ValueError("至少保留一个启用维度")
+
+    if params is None:
+        current_params = _public_dimension(row)["params"]
+        if new_metric != old_metric:
+            current_params = _default_params(new_metric)
+    else:
+        current_params = params
+    new_params = _normalize_params(new_metric, current_params, strict=True)
+
+    before = (
+        row.label, _row_metric(row), float(row.weight or 0), row.params,
+        bool(row.enabled), int(row.sort or 0),
+    )
+    row.label = new_label
+    row.metric = new_metric
+    row.weight = new_weight
+    row.params = json.dumps(new_params, ensure_ascii=False, sort_keys=True)
+    row.enabled = new_enabled
+    row.sort = new_sort
+    row.updated_by = updated_by
+    row.updated_at = datetime.now()
+    db.session.flush()
+    after = (
+        row.label, row.metric, new_weight, row.params, new_enabled, new_sort,
+    )
+    if before != after:
+        write_log(
+            "调整健康度维度", "客户健康度", row.id,
+            f"{before} → {after}",
+        )
+    return row
+
+
+def delete_dimension(identifier, updated_by=None):
+    """删除维度；至少保留一个启用维度。"""
+    from utils.audit import write_log
+
+    _ensure_dimensions_materialized(updated_by)
+    row = _row_for_identifier(identifier)
+    if row.enabled:
+        other_enabled = any(
+            other.id != row.id and bool(other.enabled)
+            and _row_metric(other) in SUPPORTED_METRICS
+            for other in _global_configured_rows()
+        )
+        if not other_enabled:
+            raise ValueError("至少保留一个启用维度")
+    detail = (
+        f"{row.label or row.dimension} / {_row_metric(row)} / "
+        f"权重 {float(row.weight or 0):g}"
+    )
+    dimension_id = row.id
+    db.session.delete(row)
+    db.session.flush()
+    write_log("删除健康度维度", "客户健康度", dimension_id, detail)
+    return True
+
+
+def save_health_config(values, updated_by=None):
+    """兼容旧设置页的 ``health_*`` 提交，写入新维度参数结构。"""
+    from utils.audit import write_log
+
+    _ensure_dimensions_materialized(updated_by)
+    now = datetime.now()
 
     def upsert(dimension, *, weight=None, threshold=None, boundary=None):
         row = HealthRuleConfig.query.filter(
@@ -212,7 +564,20 @@ def save_health_config(values, updated_by=None):
         ).first()
         if row is None:
             row = HealthRuleConfig(
-                dept_id=None, dimension=dimension, weight=0, created_at=now)
+                dept_id=None,
+                dimension=dimension,
+                label=(
+                    DIMENSION_LABELS.get(dimension, "分级边界")
+                ),
+                metric=dimension if dimension in SUPPORTED_METRICS else LEVEL_DIMENSION,
+                enabled=dimension in SUPPORTED_METRICS,
+                sort=(
+                    DIMENSIONS.index(dimension)
+                    if dimension in SUPPORTED_METRICS else 99
+                ),
+                weight=0,
+                created_at=now,
+            )
             db.session.add(row)
         if weight is not None:
             row.weight = weight
@@ -223,6 +588,21 @@ def save_health_config(values, updated_by=None):
         row.updated_by = updated_by
         row.updated_at = now
         return row
+
+    def update_params(metric, **values):
+        row = HealthRuleConfig.query.filter(
+            HealthRuleConfig.dept_id.is_(None),
+            HealthRuleConfig.metric == metric,
+        ).order_by(HealthRuleConfig.sort, HealthRuleConfig.id).first()
+        if row is None:
+            return
+        params = _parse_params(row.params)
+        params.update(values)
+        row.params = json.dumps(
+            _normalize_params(metric, params), ensure_ascii=False, sort_keys=True
+        )
+        row.updated_by = updated_by
+        row.updated_at = now
 
     def take(key):
         if key not in values or values.get(key) is None:
@@ -237,7 +617,7 @@ def save_health_config(values, updated_by=None):
     weight_changes = {}
     for dim in DIMENSIONS:
         val = take(f"health_weight_{dim}")
-        if val is not None and val >= 0:
+        if val is not None and 0 <= val <= 100:
             upsert(dim, weight=val)
             weight_changes[DIMENSION_LABELS[dim]] = val
     if weight_changes:
@@ -248,10 +628,12 @@ def save_health_config(values, updated_by=None):
     target = take("health_followup_target")
     if target is not None and target > 0:
         upsert("followup_freq", threshold=target)
+        update_params("followup_freq", target=target)
         changed.append(f"跟进频次目标={target:g}")
     deal_window = take("health_deal_window_days")
     if deal_window is not None and deal_window > 0:
         upsert("deal", threshold=deal_window)
+        update_params("deal", window_days=deal_window)
         changed.append(f"成交窗口={deal_window:g}")
 
     # 3. 停滞天数三段（须单调递增：满分 < 减半 < 归零）
@@ -262,6 +644,10 @@ def save_health_config(values, updated_by=None):
         merged = [v if v is not None else cur[i] for i, v in enumerate(band_vals)]
         if merged[0] < merged[1] < merged[2]:
             upsert("stale_days", boundary=",".join(f"{v:g}" for v in merged))
+            update_params(
+                "stale_days", full_days=merged[0],
+                half_days=merged[1], zero_days=merged[2],
+            )
             changed.append("停滞三段=" + "/".join(f"{v:g}" for v in merged))
 
     # 4. 分级边界（健康 > 关注 > 预警）
@@ -383,46 +769,49 @@ def _level_of(score, levels):
 
 
 def health_score(customer, today=None, config=None):
-    """健康度评分（0-100）与等级：健康/关注/预警/停滞。
-
-    四维度加权，权重、阈值、分级边界全部来自 ``health_rule_config``（缺省回退
-    ``DEFAULT_*``）。改动配置后**无需改代码**，下一次调用即生效。
-    """
+    """按启用维度逐条评分并加权，返回 0～100 总分和四级等级。"""
     today = today or date.today()
     cfg = config or health_config(getattr(customer, "dept_id", None))
-    weights = cfg["weights"]
-
-    # 1. 跟进频次：近 N 天（N=crm_followup_recent_days）有效进展条数 / 目标条数
-    window = crm_followup_recent_days()
-    recent = CustomerFollowup.query.filter(
-        CustomerFollowup.customer_id == customer.id,
-        CustomerFollowup.status == "active",
-        CustomerFollowup.follow_date >= today - timedelta(days=window),
-    ).count()
-    target = cfg["thresholds"].get("followup_freq") or DEFAULT_THRESHOLDS["followup_freq"]
-    freq = weights["followup_freq"] * min(1.0, recent / target) if target > 0 else 0.0
-
-    # 2. 停滞天数
     days = days_since_followup(customer, today)
     if days is None:
         base = customer.created_at.date() if customer.created_at else today
         days = (today - base).days
-    fresh = _freshness_score(days, weights["stale_days"], cfg["stale_bands"])
-
-    # 3. 阶段
-    stage = weights["stage"] * STAGE_FACTORS.get(
-        (getattr(customer, "stage", None) or "").strip(), 0.0)
-
-    # 4. 成交情况：成交阶段，或距最近成交在窗口内 → 满分
-    deal_window = cfg["thresholds"].get("deal") or DEFAULT_THRESHOLDS["deal"]
     last_deal = getattr(customer, "last_deal_date", None)
-    if (getattr(customer, "stage", None) or "").strip() == STAGE_DEAL or (
-            last_deal and (today - last_deal).days <= deal_window):
-        deal = weights["deal"]
-    else:
-        deal = 0.0
+    current_stage = (getattr(customer, "stage", None) or "").strip()
+    recent_by_window = {}
+    total = 0.0
 
-    score = int(round(min(100.0, max(0.0, freq + fresh + stage + deal))))
+    for dimension in cfg["dimensions"]:
+        metric = dimension["metric"]
+        weight = float(dimension["weight"])
+        params = dimension["params"]
+
+        if metric == "followup_freq":
+            window = int(params["window_days"])
+            if window not in recent_by_window:
+                recent_by_window[window] = CustomerFollowup.query.filter(
+                    CustomerFollowup.customer_id == customer.id,
+                    CustomerFollowup.status == "active",
+                    CustomerFollowup.follow_date >= today - timedelta(days=window),
+                ).count()
+            target = float(params["target"])
+            total += weight * min(
+                1.0, recent_by_window[window] / target
+            ) if target > 0 else 0.0
+        elif metric == "stale_days":
+            bands = (
+                params["full_days"], params["half_days"], params["zero_days"]
+            )
+            total += _freshness_score(days, weight, bands)
+        elif metric == "stage":
+            total += weight * STAGE_FACTORS.get(current_stage, 0.0)
+        elif metric == "deal":
+            window = float(params["window_days"])
+            if current_stage == STAGE_DEAL or (
+                    last_deal and (today - last_deal).days <= window):
+                total += weight
+
+    score = int(round(min(100.0, max(0.0, total))))
     return score, _level_of(score, cfg["levels"])
 
 

@@ -206,6 +206,22 @@ class SettingsPagesTest(unittest.TestCase):
         self.assertNotIn('name="crm_claim_deal_window_days"', html)
         self.assertIn('name="crm_stats_period_days"', html)
 
+    def test_health_rule_configuration_removed_from_settings(self):
+        """健康度规则卡已迁到维护看板，设置页不再暴露任何 health_* 控件。"""
+        html = self.client.get("/settings/crm").get_data(as_text=True)
+        self.assertNotIn("健康度模型", html)
+        self.assertNotIn("健康度跟进频次窗口", html)
+        for name in (
+            "health_weight_followup_freq", "health_weight_stale_days",
+            "health_weight_stage", "health_weight_deal",
+            "health_followup_target", "health_deal_window_days",
+            "health_stale_full_days", "health_stale_half_days",
+            "health_stale_zero_days", "health_level_healthy",
+            "health_level_attention", "health_level_warning",
+            "crm_followup_recent_days",
+        ):
+            self.assertNotIn(f'name="{name}"', html)
+
     def test_dingtalk_section_rejects_bad_field_map(self):
         """字段映射写错 JSON 时不覆盖原值，页面不 500。"""
         self.client.post("/settings/save", data={

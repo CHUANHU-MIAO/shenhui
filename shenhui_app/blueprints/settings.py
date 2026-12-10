@@ -55,8 +55,6 @@ SECTION_KEYS = {
         "crm_stage_lead_days", "crm_stage_intent_days", "crm_stage_deal_days",
         # V1.3 §5.4：复核「延长跟进」单次最长天数（默认 180）
         "crm_recycle_extend_max_days",
-        # D58：健康度「跟进频次」统计窗口（默认 90，原先硬编码）
-        "crm_followup_recent_days",
         # V1.3 §7.3：查重规则参数（阈值、是否阻断、后缀清单）可在配置中调整
         "crm_dup_name_suffixes", "crm_dup_strip_brackets",
         "crm_dup_block_name", "crm_dup_block_tax_no",
@@ -89,16 +87,6 @@ SECTION_TITLES = {
     "basic": "基础设置",
     "logs": "最近操作",
 }
-
-# 健康度参数键（V1.3 §12.4 / D58）：不进 system_settings 表，而是写 ``health_rule_config``。
-# 在 save_settings() 的 crm 分区里单独处理，其余分区一律不碰（避免交叉清空）。
-HEALTH_CONFIG_KEYS = (
-    "health_weight_followup_freq", "health_weight_stale_days",
-    "health_weight_stage", "health_weight_deal",
-    "health_followup_target", "health_deal_window_days",
-    "health_stale_full_days", "health_stale_half_days", "health_stale_zero_days",
-    "health_level_healthy", "health_level_attention", "health_level_warning",
-)
 
 # 上次 AI 连接测试结果（仅内存，重启即清）：user_id -> result
 _AI_TEST_CACHE = {}
@@ -249,17 +237,6 @@ def _crm_export_values():
     }
 
 
-def _crm_health_values():
-    """健康度维度/权重/阈值/分级的当前生效值 + 维度元数据（V1.3 §12.4 / D58）。
-
-    默认值与键名全部来自 ``services.customer_health_service``：设置页只渲染，
-    不复制任何数字，避免「页面显示一套、评分实际另一套」（AGENTS §2.7）。
-    """
-    from services import customer_health_service as health
-
-    return health.snapshot()
-
-
 def _crm_segment_values():
     """部门业务板块（国内/国外）的当前值：只列 ``dept_type='sales'`` 的部门。
 
@@ -327,7 +304,6 @@ def _render_settings(tab):
         extra["relation"] = _crm_relation_values()
         extra["deadline"] = _crm_deadline_values()
         extra["export_fields"] = _crm_export_values()
-        extra["health"] = _crm_health_values()
         extra["board_stats"] = _crm_stats_values()
         extra["segments"] = _crm_segment_values()
     return render_template(
@@ -471,15 +447,7 @@ def save_settings():
                 continue
         set_setting(key, value.strip())
 
-    # 健康度参数（V1.3 §12.4 / D58）不进 system_settings，写 health_rule_config：
-    # 与 SECTION_KEYS 分开处理，避免把配置写错表；表里没有的字段保持原值不动。
     if section == "crm":
-        from services import customer_health_service as health
-
-        payload = {k: request.form.get(k) for k in HEALTH_CONFIG_KEYS
-                   if k in request.form}
-        if health.save_health_config(payload, updated_by=current_user.id):
-            flash("健康度参数已更新（改完即生效，无需改代码）。", "success")
         # 部门业务板块（C1 / 施工单 0010）：按部门逐项写 dept.segment + op_logs；
         # 与上面的 system_settings 分开处理，避免混进 SECTION_KEYS 被空值清掉。
         _save_dept_segments()

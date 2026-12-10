@@ -23,6 +23,7 @@ from models import (SEGMENT_VALUES, Customer, CustomerClaim, CustomerCoOwner,
                     CustomerReleaseRequest, User, normalize_segment)
 from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
+from services import customer_health_service as health
 from services import customer_release_service as release_service
 from services import customer_transfer_service as flow
 from services import crm_stats_service as crm_stats
@@ -52,6 +53,33 @@ def _guard():
     """非销售条线一律 404，不暴露入口。"""
     if not in_sales_scope(current_user):
         abort(404)
+
+
+def _health_admin_guard():
+    """健康度规则仅总经理/超管维护；服务端强制，不以卡片隐藏代替。"""
+    _guard()
+    ctx = build_permission_context(current_user)
+    if ctx.role not in (GM, SUPER):
+        abort(403)
+    return ctx
+
+
+def _health_params_from_form(metric):
+    """把看板表单中当前指标对应的参数收集成服务层输入。"""
+    if metric == "followup_freq":
+        return {
+            "target": request.form.get("followup_target"),
+            "window_days": request.form.get("followup_window_days"),
+        }
+    if metric == "stale_days":
+        return {
+            "full_days": request.form.get("stale_full_days"),
+            "half_days": request.form.get("stale_half_days"),
+            "zero_days": request.form.get("stale_zero_days"),
+        }
+    if metric == "deal":
+        return {"window_days": request.form.get("deal_window_days")}
+    return {}
 
 
 def _agent_guard():
@@ -775,9 +803,88 @@ def board():
     """
     _guard()
     claim_window = crm_stats.parse_claim_window(request.args.get("claim_window"))
+    data = crm_stats.board_stats(current_user, deal_window_days=claim_window)
+    ctx = build_permission_context(current_user)
+    if ctx.role in (GM, SUPER):
+        data.update(
+            health_config=health.health_config(),
+            health_dimensions=health.list_dimensions(),
+            health_metrics=health.metric_options(),
+        )
     return render_template(
         "crm_board.html",
-        **crm_stats.board_stats(current_user, deal_window_days=claim_window))
+        **data,
+    )
+
+
+@bp.route("/crm/health/dimensions/add", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def health_dimension_add():
+    """看板新增健康度维度。"""
+    _health_admin_guard()
+    metric = (request.form.get("metric") or "").strip()
+    try:
+        health.add_dimension(
+            request.form.get("label"),
+            metric,
+            request.form.get("weight"),
+            _health_params_from_form(metric),
+            updated_by=current_user.id,
+        )
+        db.session.commit()
+    except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        flash(f"健康度维度未新增：{exc}", "error")
+    else:
+        flash("健康度维度已新增，评分即时生效。", "success")
+    return redirect(url_for("crm.board"))
+
+
+@bp.route("/crm/health/dimensions/save", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def health_dimension_save():
+    """保存单条健康度维度的名称、指标、权重、参数、启停和排序。"""
+    _health_admin_guard()
+    metric = (request.form.get("metric") or "").strip()
+    try:
+        health.update_dimension(
+            request.form.get("dimension_id"),
+            label=request.form.get("label"),
+            metric=metric,
+            weight=request.form.get("weight"),
+            params=_health_params_from_form(metric),
+            enabled=request.form.get("enabled") == "1",
+            sort=request.form.get("sort", type=int) or 0,
+            updated_by=current_user.id,
+        )
+        db.session.commit()
+    except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        flash(f"健康度维度未保存：{exc}", "error")
+    else:
+        flash("健康度维度已保存，评分即时生效。", "success")
+    return redirect(url_for("crm.board"))
+
+
+@bp.route("/crm/health/dimensions/delete", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def health_dimension_delete():
+    """删除健康度维度；服务层保证至少保留一个启用维度。"""
+    _health_admin_guard()
+    try:
+        health.delete_dimension(
+            request.form.get("dimension_id"), updated_by=current_user.id
+        )
+        db.session.commit()
+    except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        flash(f"健康度维度未删除：{exc}", "error")
+    else:
+        flash("健康度维度已删除，评分即时生效。", "success")
+    return redirect(url_for("crm.board"))
 
 
 # -------------------------------------------------------------- 客户分布地图

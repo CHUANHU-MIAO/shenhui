@@ -379,7 +379,12 @@ class NotificationLog(db.Model):
 
 
 class HealthRuleConfig(db.Model):
-    """客户健康度参数，可按部门覆盖全局默认值。"""
+    """客户健康度维度规则，可按部门覆盖全局默认值。
+
+    ``dimension`` 是稳定代码，``metric`` 决定评分算法；同一指标可配置多条维度，
+    例如两个不同窗口的“重点客户跟进”和“常规客户跟进”。``level`` 行不是评分
+    维度，只承载四级分级边界。
+    """
     __tablename__ = "health_rule_config"
     __table_args__ = (
         db.UniqueConstraint(
@@ -389,6 +394,15 @@ class HealthRuleConfig(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"), index=True)
     dimension = db.Column(db.String(32), nullable=False)
+    label = db.Column(db.String(64))
+    metric = db.Column(db.String(32))
+    params = db.Column(db.Text)
+    enabled = db.Column(
+        db.Boolean, nullable=False, default=True, server_default=db.text("true")
+    )
+    sort = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0")
+    )
     weight = db.Column(db.Numeric(8, 2), nullable=False)
     threshold = db.Column(db.Numeric(8, 2))
     level_boundary = db.Column(db.String(64))

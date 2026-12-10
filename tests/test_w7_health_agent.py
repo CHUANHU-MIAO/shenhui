@@ -7,7 +7,7 @@
 4. 每个工具取数越权返回空、公共池仅名称+地区；
 5. ``create_todo`` 需显式确认、仅写本人 ``notification_logs``；不执行写业务动作；
 6. 入口 ``agent.customer_agent`` 授权点校验（§12.5）；
-7. 设置页暴露健康度配置控件。
+7. 健康度配置已移出设置页，改由总经理/超管在维护看板维护。
 
 使用独立 PostgreSQL 库 runtime_w7_health_agent。
 """
@@ -158,6 +158,14 @@ class TestHealthConfigurable(W7Base):
     def test_defaults_match_confirmed_values(self):
         """客户确认的默认值：权重 40/25/20/15，分级 80/60/40。"""
         cfg = health.health_config()
+        self.assertEqual(
+            [row["code"] for row in cfg["dimensions"]],
+            ["followup_freq", "stale_days", "stage", "deal"],
+        )
+        self.assertEqual(
+            [row["metric"] for row in cfg["dimensions"]],
+            ["followup_freq", "stale_days", "stage", "deal"],
+        )
         self.assertEqual(cfg["weights"]["followup_freq"], 40)
         self.assertEqual(cfg["weights"]["stale_days"], 25)
         self.assertEqual(cfg["weights"]["stage"], 20)
@@ -170,10 +178,9 @@ class TestHealthConfigurable(W7Base):
                           followup_days_ago=40)  # 40 天无进展
         before, _ = health.health_score(c)
 
-        # 只写一行配置：把「停滞天数」权重从 25 改成 0
-        db.session.add(HealthRuleConfig(
-            dept_id=None, dimension="stale_days", weight=0,
-            threshold=None, level_boundary=None))
+        # 通过新维度接口把「停滞天数」权重从 25 改成 0
+        health.update_dimension("stale_days", weight=0,
+                                updated_by=self.super.id)
         db.session.commit()
 
         after, _ = health.health_score(c)
@@ -190,7 +197,8 @@ class TestHealthConfigurable(W7Base):
 
         # 把「健康」阈值降到 score 之下 → 同一客户无需改代码即升为「健康」
         db.session.add(HealthRuleConfig(
-            dept_id=None, dimension="level", weight=0,
+            dept_id=None, dimension="level", label="分级边界", metric="level",
+            enabled=False, sort=99, weight=0,
             threshold=None, level_boundary=f"{score},60,40"))
         db.session.commit()
         score2, level2 = health.health_score(c)
@@ -203,9 +211,10 @@ class TestHealthConfigurable(W7Base):
                           followup_days_ago=45)
         before, _ = health.health_score(c)
         # 把三段改成 1/2/3：45 天已超归零 → 停滞维度归零
-        db.session.add(HealthRuleConfig(
-            dept_id=None, dimension="stale_days", weight=25,
-            threshold=None, level_boundary="1,2,3"))
+        health.update_dimension(
+            "stale_days",
+            params={"full_days": 1, "half_days": 2, "zero_days": 3},
+        )
         db.session.commit()
         after, _ = health.health_score(c)
         self.assertLess(after, before, "三段收紧后停滞维度应扣更多分")
@@ -213,10 +222,12 @@ class TestHealthConfigurable(W7Base):
     def test_dept_override_beats_global(self):
         """按部门覆盖全局默认（表已有 dept_id 维度，§12.4）。"""
         db.session.add(HealthRuleConfig(
-            dept_id=None, dimension="stage", weight=20,
+            dept_id=None, dimension="stage", label="全局阶段", metric="stage",
+            enabled=True, sort=0, weight=20,
             threshold=None, level_boundary=None))
         db.session.add(HealthRuleConfig(
-            dept_id=self.dept_a.id, dimension="stage", weight=0,
+            dept_id=self.dept_a.id, dimension="stage", label="一部阶段",
+            metric="stage", enabled=True, sort=0, weight=0,
             threshold=None, level_boundary=None))
         db.session.commit()
         self.assertEqual(health.health_config(self.dept_a.id)["weights"]["stage"], 0)
@@ -425,51 +436,30 @@ class TestAgentAuthorization(W7Base):
 
 # ============================================================ 5. 设置页
 
-class TestSettingsPage(W7Base):
-    def test_health_controls_present(self):
+class TestHealthConfigurationLocation(W7Base):
+    def test_health_controls_removed_from_settings(self):
         client = self.app.test_client()
         with client.session_transaction() as sess:
             sess.clear()
             sess["_user_id"] = str(self.super.id)
             sess["_fresh"] = True
         html = client.get("/settings/crm").get_data(as_text=True)
-        for name in ("health_weight_followup_freq", "health_weight_stale_days",
-                     "health_weight_stage", "health_weight_deal",
-                     "health_followup_target", "health_deal_window_days",
-                     "health_stale_full_days", "health_stale_half_days",
-                     "health_stale_zero_days", "health_level_healthy",
-                     "health_level_attention", "health_level_warning"):
-            self.assertIn(f'name="{name}"', html, f"设置页缺少健康度控件 {name}")
+        self.assertNotIn("健康度模型", html)
+        self.assertNotIn('name="health_weight_stale_days"', html)
+        self.assertNotIn('name="health_followup_target"', html)
+        self.assertNotIn('name="crm_followup_recent_days"', html)
 
-    def test_settings_save_writes_config_and_takes_effect(self):
-        """端到端：设置页 POST → health_rule_config 落库 → 评分随之变化（改完即生效）。"""
-        from flask import g
-
-        c = self.customer("S001", "设置保存客户", owner=self.staff_a,
-                          followup_days_ago=40)
-        before, _ = health.health_score(c)
-
+    def test_health_controls_on_board_for_super(self):
         client = self.app.test_client()
         with client.session_transaction() as sess:
             sess.clear()
             sess["_user_id"] = str(self.super.id)
             sess["_fresh"] = True
-        resp = client.post("/settings/save", data={
-            "section": "crm",
-            "health_weight_stale_days": "0",   # 停滞天数权重改 0
-        }, follow_redirects=True)
-        self.assertEqual(resp.status_code, 200)
-
-        # 行确实写进了 health_rule_config（不是 system_settings）
-        row = HealthRuleConfig.query.filter_by(
-            dept_id=None, dimension="stale_days").first()
-        self.assertIsNotNone(row, "保存后应写入 health_rule_config")
-        self.assertEqual(float(row.weight), 0)
-
-        g._settings_cache = None
-        db.session.expire_all()
-        after, _ = health.health_score(db.session.get(Customer, c.id))
-        self.assertLess(after, before, "改配置后评分应变化，无需改代码/重启")
+        html = client.get("/crm/board").get_data(as_text=True)
+        self.assertIn("健康度规则", html)
+        self.assertIn('name="dimension_id"', html)
+        self.assertIn('name="followup_target"', html)
+        self.assertIn("+ 添加维度", html)
 
 
 if __name__ == "__main__":
