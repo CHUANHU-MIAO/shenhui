@@ -9,7 +9,10 @@
 
   {% if module_enabled('contract') or module_enabled('expiry') %}
   <div class="card">
-    <h2>OCR 接口（取文字）</h2>
+    <div class="card-titlerow">
+      <h2>OCR 接口（取文字）</h2>
+      <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
+    </div>
     <p class="muted small" style="margin:-6px 0 14px">
       官方地址 <code>https://api.deepseek.com/v1/tools/ocr</code>，multipart 表单字段固定为 <code>file</code> 和 <code>purpose</code>，
       用 Bearer Key 鉴权。支持 PDF / Word / PPT / 图片，上限 100MB、1000 页、总时长 180 秒。
@@ -34,7 +37,10 @@
   {% endif %}
 
   <div class="card">
-    <h2>对话 API（归纳字段 / AI 助手）</h2>
+    <div class="card-titlerow">
+      <h2>对话 API（归纳字段 / AI 助手）</h2>
+      <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
+    </div>
     <p class="muted small" style="margin:-6px 0 14px">
       OpenAI 兼容的 <code>/chat/completions</code> 接口。DeepSeek 官方 OpenAI 格式 Base URL 是
       <code>https://api.deepseek.com</code>，当前模型名 <code>deepseek-flash</code> / <code>deepseek-v4-pro</code>；
@@ -68,12 +74,16 @@
 </form>
 
 <div class="card">
-  <h2>测试 AI 连通
-    <form method="post" action="{{ url_for('settings.test_ai') }}" style="margin-left:auto">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn ghost sm" type="submit">测试 AI 连接</button>
-    </form>
-  </h2>
+  <div class="card-titlerow">
+    <h2>测试 AI 连通</h2>
+    <div class="card-tools">
+      <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
+      <form method="post" action="{{ url_for('settings.test_ai') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn ghost sm" type="submit">测试 AI 连接</button>
+      </form>
+    </div>
+  </div>
 
   {% if ai_test %}
   <div class="ai-result {{ 'ok' if ai_test.ok else 'bad' }}">
@@ -108,5 +118,10 @@
   {% else %}
   <p class="muted small" style="margin:0">保存后点右上角按钮，分别验证「对话模型」与「OCR 接口」是否连通。测试只发一次极小的请求，按官方计费口径几乎不产生费用。</p>
   {% endif %}
+</div>
+
+<div class="settings-savebar">
+  <span class="muted small grow">保存本页全部 AI 设置</span>
+  <button class="btn" type="submit" form="aiForm">保存设置</button>
 </div>
 {% endblock %}

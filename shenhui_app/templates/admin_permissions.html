@@ -1,6 +1,8 @@
 {% extends "base.html" %}
-{% block title %}权限设置{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与账号</a><i>/</i><b>权限设置</b>{% endblock %}
+{% block title %}权限设置<script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
+{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与账号</a><i>/</i><b>权限设置</b><script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
+{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -36,11 +38,11 @@
 <div class="card">
   <div class="card-titlerow">
     <h2>权限矩阵 <span class="muted small">查看未开时，同模块的编辑自动关闭并锁定</span></h2>
-    <button class="btn ghost sm" type="button" id="resetAll">恢复为已保存</button>
+    <div class="card-tools"><button class="btn ghost sm" type="button" data-card-toggle="permTable">展开全部</button><button class="btn ghost sm" type="button" id="resetAll">恢复为已保存</button></div>
   </div>
   <form id="permForm" method="post" action="{{ url_for('admin.save_permissions') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="tbl-wrap"><table class="mx">
+    <div class="tbl-wrap"><table class="mx" id="permTable" data-collapse="3">
       <thead>
         <tr>
           <th class="first" rowspan="2">部门</th>
@@ -187,4 +189,5 @@
   if (r2) r2.addEventListener('click', reset);
 })();
 </script>
+<script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
 {% endblock %}

@@ -8,7 +8,10 @@
   <input type="hidden" name="section" value="basic">
 
   <div class="card">
-    <h2>单位与业务参数</h2>
+    <div class="card-titlerow">
+      <h2>单位与业务参数</h2>
+      <button class="btn ghost sm" type="submit" form="basicForm">保存</button>
+    </div>
     <div class="form-grid cols-4">
       <div class="field"><label>单位名称</label><input name="unit_name" value="{{ s.unit_name }}"></div>
       <div class="field"><label>系统名称</label><input name="system_name" value="{{ s.system_name }}"></div>
@@ -26,7 +29,10 @@
 </form>
 
 <div class="card">
-  <h2>文件本地保存位置</h2>
+  <div class="card-titlerow">
+    <h2>文件本地保存位置</h2>
+    <button class="btn ghost sm" type="submit" form="basicForm">保存</button>
+  </div>
   <p class="muted small" style="margin:-6px 0 12px">当前：附件 {{ s.upload_dir_short }} ｜ 回收站 {{ s.recycle_dir_short }} ｜ 备份 {{ s.backup_dir_short }}</p>
   {% for kind, label in [('upload','附件目录'),('recycle','回收站目录'),('backup','备份目录')] %}
   <form method="post" action="{{ url_for('settings.migrate_dir') }}" class="flex mb8" style="gap:8px">
@@ -39,10 +45,13 @@
 <div class="card flush">
   <div class="card-head">
     <h2 style="border:0;margin:0;padding:0">备份与恢复</h2>
-    <form method="post" action="{{ url_for('settings.run_backup') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="btn ghost sm" type="submit">立即备份</button>
-    </form>
+    <div class="card-tools">
+      <button class="btn ghost sm" type="submit" form="basicForm">保存</button>
+      <form method="post" action="{{ url_for('settings.run_backup') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn ghost sm" type="submit">立即备份</button>
+      </form>
+    </div>
   </div>
   <div class="tbl-wrap"><table><thead><tr><th>备份时间</th><th>大小</th><th>附件数</th><th>数据库</th><th style="width:88px">操作</th></tr></thead><tbody>
     {% for b in backups %}<tr><td class="mono nowrap">{{ b.time }}</td><td class="num">{{ b.size_mb }} MB</td><td class="num">{{ b.files }}</td><td>{{ '完整' if b.has_db else '缺失' }}</td>
@@ -54,5 +63,10 @@
       </div>
     </td></tr>{% endfor %}
   </tbody></table></div>
+</div>
+
+<div class="settings-savebar">
+  <span class="muted small grow">保存本页基础设置</span>
+  <button class="btn" type="submit" form="basicForm">保存设置</button>
 </div>
 {% endblock %}

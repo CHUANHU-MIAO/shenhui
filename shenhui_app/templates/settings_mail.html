@@ -8,7 +8,10 @@
   <input type="hidden" name="section" value="mail">
 
   <div class="card">
-    <h2>发件服务器（SMTP）</h2>
+    <div class="card-titlerow">
+      <h2>发件服务器（SMTP）</h2>
+      <button class="btn ghost sm" type="submit" form="mailForm">保存</button>
+    </div>
     <p class="muted small" style="margin:-6px 0 14px">
       常用组合：<b>QQ / 163 邮箱 → SSL/TLS + 465</b>，企业邮箱多为 <b>STARTTLS + 587</b>；
       端口 25 常被运营商和云平台封禁，密码栏填<b>授权码</b>而不是登录密码。
@@ -51,12 +54,20 @@
 </form>
 
 <div class="card">
-  <h2>测试邮件</h2>
+  <div class="card-titlerow">
+    <h2>测试邮件</h2>
+    <button class="btn ghost sm" type="submit" form="mailForm">保存</button>
+  </div>
   <form method="post" action="{{ url_for('settings.test_mail') }}" class="flex" style="gap:8px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input name="recipient" placeholder="测试收件人邮箱" style="width:280px">
     <button class="btn ghost sm" type="submit">测试发送</button>
   </form>
   <p class="muted small" style="margin:8px 0 0">先保存上面的服务器、账号、授权码和加密方式；失败时右上角会给出具体原因，同时写入「最近操作」。</p>
+</div>
+
+<div class="settings-savebar">
+  <span class="muted small grow">保存本页全部邮件设置</span>
+  <button class="btn" type="submit" form="mailForm">保存设置</button>
 </div>
 {% endblock %}

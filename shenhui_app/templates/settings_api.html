@@ -8,7 +8,10 @@
   <input type="hidden" name="section" value="api">
 
   <div class="card">
-    <h2>接口权限</h2>
+    <div class="card-titlerow">
+      <h2>接口权限</h2>
+      <button class="btn ghost sm" type="submit" form="apiForm">保存</button>
+    </div>
     <p class="muted small" style="margin:-6px 0 14px">
       开启并生成令牌后，对方用 <code>GET /api/v1/contracts</code>、<code>/customers</code>、
       <code>/suppliers</code>、<code>/expiry-items</code> 取数，请求头带
@@ -43,4 +46,9 @@
     </div>
   </div>
 </form>
+
+<div class="settings-savebar">
+  <span class="muted small grow">保存本页接口设置</span>
+  <button class="btn" type="submit" form="apiForm">保存设置</button>
+</div>
 {% endblock %}

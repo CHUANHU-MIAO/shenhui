@@ -24,11 +24,15 @@
 <div class="card">
   <div class="card-titlerow">
     <h2>账号清单 <span class="muted small">工号删除后可复用，历史记录保留姓名</span></h2>
+    <div class="card-tools">
+      <input type="search" data-card-search="userTable" placeholder="搜索工号 / 姓名 / 部门 / 角色" aria-label="搜索账号">
+      <button class="btn ghost sm" type="button" data-card-toggle="userTable" aria-expanded="false">展开全部（{{ users|length }}）</button>
+    </div>
   </div>
-  <div class="tbl-wrap"><table>
+  <div class="tbl-wrap"><table id="userTable" data-collapse="3">
     <thead><tr><th style="width:100px">工号</th><th style="width:100px">姓名</th><th style="width:110px">部门</th><th style="width:110px">角色</th><th>提醒邮箱</th><th style="width:74px">状态</th><th style="width:88px"></th></tr></thead>
     <tbody>
-      {% for u in users %}<tr>
+      {% for u in users %}<tr data-filter="{{ u.username }} {{ u.real_name }} {{ u.dept.name if u.dept else '' }} {{ u.role.name if u.role else '' }}">
         <td class="mono nowrap">{{ u.username }}</td>
         <td class="nowrap"><b>{{ u.real_name }}</b></td>
         <td class="nowrap">{{ u.dept.name if u.dept else '—' }}</td>
@@ -55,7 +59,8 @@
             </div>
           </details>
         </td></tr>
-      {% else %}<tr><td colspan="7" class="muted small">暂无账号</td></tr>{% endfor %}
+      {% else %}<tr data-empty-row><td colspan="7" class="muted small">暂无账号</td></tr>{% endfor %}
+      <tr class="filter-empty" data-empty-row hidden><td colspan="7" class="muted small">没有匹配的记录</td></tr>
     </tbody></table></div>
 
   <details class="addbox">
@@ -77,11 +82,15 @@
 <div class="card">
   <div class="card-titlerow">
     <h2>部门管理 <span class="muted small">有业务引用的部门只能停用，不能删除</span></h2>
+    <div class="card-tools">
+      <input type="search" data-card-search="deptTable" placeholder="搜索部门 / 负责人" aria-label="搜索部门">
+      <button class="btn ghost sm" type="button" data-card-toggle="deptTable" aria-expanded="false">展开全部（{{ depts|length }}）</button>
+    </div>
   </div>
-  <div class="tbl-wrap"><table>
+  <div class="tbl-wrap"><table id="deptTable" data-collapse="3">
     <thead><tr><th>部门</th><th style="width:110px">类型</th><th style="width:80px">排序</th><th style="width:80px">状态</th><th style="width:80px">账号数</th><th style="width:88px"></th></tr></thead>
     <tbody>
-      {% for d in depts %}<tr>
+      {% for d in depts %}<tr data-filter="{{ d.name }} {{ d.leader.real_name if d.leader else '' }}">
         <td class="nowrap"><b>{{ d.name }}</b></td>
         <td class="nowrap">{{ dept_type_labels[dept_type_of[d.id]] }}</td>
         <td class="num">{{ d.sort }}</td>
@@ -107,6 +116,7 @@
           </details>
         </td></tr>
       {% endfor %}
+      <tr class="filter-empty" data-empty-row hidden><td colspan="6" class="muted small">没有匹配的记录</td></tr>
     </tbody></table></div>
   {% if is_super %}
   <details class="addbox">
@@ -203,4 +213,5 @@
   </details>
 </div>
 {% endif %}
+<script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
 {% endblock %}

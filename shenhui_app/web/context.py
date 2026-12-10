@@ -28,10 +28,11 @@ STATUS_LABELS = {
 # 静态资源走 7 天强缓存（见 web/perf.py 与 SEND_FILE_MAX_AGE_DEFAULT），
 # 没有版本号的引用在浏览器里会一直用旧文件，样式改了也不生效。
 STATIC_VERSIONS = {
-    "css/theme.css": "20261203a",
+    "css/theme.css": "20261210a",
     "js/searchable-select.js": "20261201e",
     "js/region-picker.js": "20261130a",
     "js/async-ui.js": "20261210a",
+    "js/admin-cards.js": "20261210a",
     "js/command-palette.js": "20261201b",
     "js/ai-recognize.js": "20261203a",
     "js/echarts.min.js": "5.6.0",
