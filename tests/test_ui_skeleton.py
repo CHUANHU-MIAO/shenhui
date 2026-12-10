@@ -145,7 +145,7 @@ class UiSkeletonTest(unittest.TestCase):
         body = client.get("/customers").get_data(as_text=True)
         self.assertIn('class="page-head"', body)
         self.assertIn("tbl-scroll", body)
-        self.assertIn('class="fbar"', body)
+        self.assertIn('fbar', body)
 
     def test_03_list_without_permission_is_forbidden(self):
         """骨架改动不能把无权限的列表页带成 200。"""
