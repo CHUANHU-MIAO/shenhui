@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui claim approval timeout scan
+
+[Timer]
+OnCalendar=*-*-* 08:30:00
+Persistent=true
+Unit=shenhui-claim-timeout.service
+
+[Install]
+WantedBy=timers.target

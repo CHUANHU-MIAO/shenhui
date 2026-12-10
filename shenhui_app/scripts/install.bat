@@ -17,6 +17,7 @@ python -m pip install -r requirements.txt
 python app.py init-db
 echo === 注册计划任务 ===
 schtasks /create /tn "申辉精化平台-每日备份" /tr "\"%PYEXE%\" \"%~dp0..\jobs\backup_job.py\"" /sc daily /st 02:00 /f
+schtasks /create /tn "申辉精化平台-认领超时" /tr "\"%PYEXE%\" \"%~dp0..\jobs\claim_timeout_job.py\"" /sc daily /st 08:30 /f
 schtasks /create /tn "申辉精化平台-开机自启" /tr "\"%~dp0..\一键启动.bat\"" /sc onlogon /f
 echo === 安装完成 ===
 echo 默认账号 admin / 123456，请登录后立即修改密码。

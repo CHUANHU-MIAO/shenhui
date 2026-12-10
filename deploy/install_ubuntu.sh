@@ -215,7 +215,12 @@ echo "== 7. 生成 systemd 服务 =="
 sed -e "s|Environment=SHENHUI_PORT=8000|Environment=SHENHUI_PORT=${APP_PORT}|" \
     "$PKG_ROOT/deploy/shenhui.service" \
     > /etc/systemd/system/shenhui.service
+cp "$PKG_ROOT/deploy/shenhui-claim-timeout.service" \
+   /etc/systemd/system/shenhui-claim-timeout.service
+cp "$PKG_ROOT/deploy/shenhui-claim-timeout.timer" \
+   /etc/systemd/system/shenhui-claim-timeout.timer
 echo "ExecStart=$DEST/.venv/bin/python3 $DEST/shenhui_app/app.py  PORT=$APP_PORT"
+echo "认领超时任务：每日 08:30（shenhui-claim-timeout.timer）"
 echo
 
 echo "== 8. 生成 Nginx 配置 =="
@@ -270,6 +275,8 @@ systemctl enable shenhui >/dev/null
 # 重复安装（git pull 后重跑）必须 restart，否则 waitress 仍跑旧代码
 systemctl restart shenhui
 echo "shenhui 已重启，加载本次释放的代码"
+systemctl enable --now shenhui-claim-timeout.timer >/dev/null
+echo "shenhui-claim-timeout.timer 已启用，每日 08:30 执行认领超时扫描"
 systemctl enable --now nginx >/dev/null 2>&1 || systemctl start nginx
 systemctl reload nginx
 systemctl is-active shenhui | sed 's/^/shenhui: /'
