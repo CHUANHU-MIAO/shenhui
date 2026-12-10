@@ -43,22 +43,10 @@
       </div>
       <div class="field"><label>发件账号</label><input name="smtp_user" value="{{ s.smtp_user }}" placeholder="完整邮箱地址"></div>
       <div class="field"><label>授权码（留空不修改）</label><input type="password" name="smtp_password" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.smtp_password else '尚未填写' }}"></div>
-      <div class="field"><label>送达方式</label><select name="mail_mode"><option value="owner" {{ 'selected' if s.mail_mode=='owner' }}>按责任人送达</option><option value="summary" {{ 'selected' if s.mail_mode=='summary' }}>汇总发全部管理员</option></select></div>
       <div class="field"><label>通知邮件副本</label><select name="notification_email_enabled"><option value="0" {{ 'selected' if s.notification_email_enabled != '1' }}>关闭（只发站内待办）</option><option value="1" {{ 'selected' if s.notification_email_enabled == '1' }}>开启（认领/释放/锁定等同步邮件）</option></select>
         <div class="hint">一期默认关闭；开启前需先配置上方 SMTP，并确保已了解邮件只含事项/客户名称/站内链接。</div>
       </div>
     </div>
-  </div>
-
-  <div class="card">
-    <h2>到期提醒</h2>
-    <div class="form-grid cols-4">
-      <div class="field"><label>启用提醒</label><select name="remind_enabled"><option value="1" {{ 'selected' if s.remind_enabled=='1' }}>是</option><option value="0" {{ 'selected' if s.remind_enabled!='1' }}>否</option></select></div>
-      <div class="field"><label>提醒窗口一级（天）</label><input name="remind_w1" type="number" value="{{ s.remind_w1 }}"></div>
-      <div class="field"><label>提醒窗口二级（天）</label><input name="remind_w2" type="number" value="{{ s.remind_w2 }}"></div>
-      <div class="field"><label>发送时间（HH:MM）</label><input name="remind_at" value="{{ s.remind_at }}" placeholder="09:00" class="mono"></div>
-    </div>
-    <p class="muted small" style="margin:12px 0 0">发送时间同步到 Windows 计划任务「申辉精化平台-每日提醒」，需以管理员权限运行一次一键启动。</p>
   </div>
 </form>
 

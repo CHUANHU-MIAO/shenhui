@@ -19,6 +19,7 @@ from decorators import is_super_admin
 from extensions import db
 from models import Dept, OpLog, get_setting, set_setting
 from utils.audit import write_log
+from utils.mailer import send_mail
 
 bp = Blueprint("settings", __name__)
 
@@ -35,7 +36,6 @@ DEFAULT_FIELD_MAP = {
 SECTION_KEYS = {
     "mail": [
         "smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_security",
-        "mail_mode", "remind_enabled", "remind_w1", "remind_w2", "remind_at",
         # 一期默认 0：通知只发站内待办；开启后 CRM 事件才生成邮件副本
         "notification_email_enabled",
     ],
@@ -394,32 +394,28 @@ def _valid_hhmm(value):
         return False
 
 
-def _sync_schtasks(remind_at, backup_at):
-    """把设置里的时间同步到 Windows 计划任务，返回提示文字。"""
+def _sync_schtasks(backup_at):
+    """把每日备份时间同步到 Windows 计划任务，返回提示文字。"""
     import platform
     import subprocess
 
     if platform.system() != "Windows":
         return "（非 Windows 环境，计划任务未同步）"
-    notes = []
-    for task, value in (("申辉精化平台-每日提醒", remind_at), ("申辉精化平台-每日备份", backup_at)):
-        if not value:
-            continue
-        if not _valid_hhmm(value):
-            notes.append(f"{task} 时间格式无效（{value}），未更新")
-            continue
-        try:
-            proc = subprocess.run(
-                ["schtasks", "/change", "/tn", task, "/st", value],
-                capture_output=True, text=True, timeout=15, check=False,
-            )
-            if proc.returncode == 0:
-                notes.append(f"{task} 已更新为 {value}")
-            else:
-                notes.append(f"{task} 更新失败，请手动改计划任务（需管理员权限）")
-        except (OSError, subprocess.SubprocessError):
-            notes.append(f"{task} 更新失败，请手动改计划任务（需管理员权限）")
-    return "；".join(notes)
+    task = "申辉精化平台-每日备份"
+    if not backup_at:
+        return ""
+    if not _valid_hhmm(backup_at):
+        return f"{task} 时间格式无效（{backup_at}），未更新"
+    try:
+        proc = subprocess.run(
+            ["schtasks", "/change", "/tn", task, "/st", backup_at],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if proc.returncode == 0:
+            return f"{task} 已更新为 {backup_at}"
+        return f"{task} 更新失败，请手动改计划任务（需管理员权限）"
+    except (OSError, subprocess.SubprocessError):
+        return f"{task} 更新失败，请手动改计划任务（需管理员权限）"
 
 
 @bp.route("/settings/save", methods=["POST"])
@@ -494,19 +490,11 @@ def save_settings():
     write_log("修改设置", "系统设置", SECTION_TITLES[section], f"保存{SECTION_TITLES[section]}")
     db.session.commit()
 
-    notes = []
-    for key, label in (("remind_at", "提醒时间"), ("backup_at", "备份时间")):
-        if key in request.form and not _valid_hhmm(request.form[key]):
-            notes.append(f"{label}格式必须为 HH:MM（如 09:00）")
-    if notes:
-        flash("；".join(notes) + "，请检查", "error")
+    if "backup_at" in request.form and not _valid_hhmm(request.form["backup_at"]):
+        flash("备份时间格式必须为 HH:MM（如 02:00），请检查", "error")
     else:
-        synced = []
-        if "remind_at" in request.form:
-            synced.append(_sync_schtasks(request.form["remind_at"], ""))
-        if "backup_at" in request.form:
-            synced.append(_sync_schtasks("", request.form["backup_at"]))
-        flash("设置已保存。" + ("；".join(s for s in synced if s) if synced else ""), "success")
+        synced = _sync_schtasks(request.form["backup_at"]) if "backup_at" in request.form else ""
+        flash("设置已保存。" + synced, "success")
     return redirect(url_for(f"settings.{section}_settings" if section != "mail" else "settings.settings_page"))
 
 
@@ -528,8 +516,6 @@ def regenerate_api_token():
 @login_required
 @admin_required
 def test_mail():
-    from jobs.reminder_job import send_mail
-
     recipient = (request.form.get("recipient") or "").strip()
     if not recipient:
         flash("请填写测试收件人", "error")

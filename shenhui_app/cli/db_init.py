@@ -499,9 +499,6 @@ def init_db():
     defaults = {
         "unit_name": "申辉精化",
         "system_name": "综合业务管理平台",
-        "remind_w1": "10",
-        "remind_w2": "3",
-        "remind_at": "09:00",
         "backup_at": "02:00",
         "attachment_max_mb": "20",
         "smtp_host": "",
@@ -513,7 +510,6 @@ def init_db():
         # 留空时按端口推断，兼容老库；QQ / 163 选 ssl + 465
         "smtp_security": "",
         "mail_mode": "owner",
-        "remind_enabled": "1",
         "last_backup_at": "",
         "backup_mirror": "",
         # AI 识别：OCR 接口（专用 Key）→ 对话 API（可填任意 OpenAI 兼容模型）

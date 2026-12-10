@@ -14,9 +14,9 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
-from jobs import reminder_job  # noqa: E402
 from models import OpLog, User, get_setting, set_setting  # noqa: E402
 from utils import ai_ocr  # noqa: E402
+from utils import mailer  # noqa: E402
 
 
 class SettingsPagesTest(unittest.TestCase):
@@ -85,11 +85,10 @@ class SettingsPagesTest(unittest.TestCase):
             set_setting("ai_model", "keep-me")
             set_setting("smtp_host", "keep-smtp")
             db.session.commit()
-        with patch("blueprints.settings._sync_schtasks", return_value="（测试跳过）"):
-            resp = self.client.post("/settings/save", data={
-                "section": "mail", "smtp_host": "smtp.qq.com", "smtp_port": "465",
-                "smtp_security": "ssl", "remind_at": "09:30",
-            }, follow_redirects=True)
+        resp = self.client.post("/settings/save", data={
+            "section": "mail", "smtp_host": "smtp.qq.com", "smtp_port": "465",
+            "smtp_security": "ssl",
+        }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
             self.assertEqual(get_setting("smtp_host"), "smtp.qq.com")
@@ -106,17 +105,24 @@ class SettingsPagesTest(unittest.TestCase):
             self.assertEqual(get_setting("smtp_host"), "smtp.qq.com")
             self.assertEqual(get_setting("ai_temperature"), "0.2")
 
-    def test_notification_email_toggle_saved(self):
-        with patch("blueprints.settings._sync_schtasks", return_value="（测试跳过）"):
-            resp = self.client.post("/settings/save", data={
-                "section": "mail", "notification_email_enabled": "1",
-            }, follow_redirects=True)
+    def test_notification_email_toggle_saved_without_expiry_reminder_ui(self):
+        with self.app.app_context():
+            set_setting("notification_email_enabled", "0")
+            db.session.commit()
+        html = self.client.get("/settings/mail").get_data(as_text=True)
+        self.assertIn('name="notification_email_enabled"', html)
+        self.assertRegex(html, r'<option value="0" selected>关闭（只发站内待办）</option>')
+        self.assertNotIn("到期提醒", html)
+        for field in ("remind_enabled", "remind_w1", "remind_w2", "remind_at", "mail_mode"):
+            self.assertNotIn(f'name="{field}"', html)
+
+        resp = self.client.post("/settings/save", data={
+            "section": "mail", "notification_email_enabled": "1",
+        }, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
             self.assertEqual(get_setting("notification_email_enabled"), "1")
-        html = self.client.get("/settings/mail").get_data(as_text=True)
-        self.assertIn('name="notification_email_enabled"', html)
-        # 复位，避免影响其它用例（默认关闭）
+        # 复位，避免影响其它用例
         with self.app.app_context():
             set_setting("notification_email_enabled", "0")
             db.session.commit()
@@ -127,7 +133,8 @@ class SettingsPagesTest(unittest.TestCase):
 
     def test_test_mail_uses_smtp(self):
         result = {"ok": True, "message": "发送成功（ssl / 465）"}
-        with patch.object(reminder_job, "send_mail", return_value=(True, result["message"])) as mock:
+        with patch("blueprints.settings.send_mail",
+                   return_value=(True, result["message"])) as mock:
             resp = self.client.post("/settings/test-mail", data={"recipient": "a@example.com"},
                                     follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
@@ -217,17 +224,18 @@ class SettingsPagesTest(unittest.TestCase):
 class MailSecurityTest(unittest.TestCase):
     def test_port_and_legacy_compat(self):
         values = {"smtp_security": "", "smtp_use_tls": "0"}
-        with patch.object(reminder_job, "get_setting", side_effect=lambda k, d=None: values.get(k, d)):
-            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 465), "ssl")
-            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 587), "starttls")
-            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 25), "none")
+        with patch.object(mailer, "get_setting", side_effect=lambda k, d=None: values.get(k, d)):
+            self.assertEqual(mailer.smtp_security("smtp.qq.com", 465), "ssl")
+            self.assertEqual(mailer.smtp_security("smtp.qq.com", 587), "starttls")
+            self.assertEqual(mailer.smtp_security("smtp.qq.com", 25), "none")
             values["smtp_use_tls"] = "1"
-            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 25), "starttls")
-        with patch.object(reminder_job, "get_setting", side_effect=lambda k, d=None: {"smtp_security": "ssl"}.get(k, d)):
-            self.assertEqual(reminder_job.smtp_security("smtp.qq.com", 587), "ssl")
+            self.assertEqual(mailer.smtp_security("smtp.qq.com", 25), "starttls")
+        with patch.object(mailer, "get_setting", side_effect=lambda k, d=None: {"smtp_security": "ssl"}.get(k, d)):
+            self.assertEqual(mailer.smtp_security("smtp.qq.com", 587), "ssl")
 
     def test_closed_connection_hint(self):
-        hint = reminder_job._mail_error_hint(ConnectionError("Connection unexpectedly closed"), "none", 25)
+        hint = mailer._mail_error_hint(
+            ConnectionError("Connection unexpectedly closed"), "none", 25)
         self.assertIn("加密方式与端口不匹配", hint)
         self.assertIn("465", hint)
 

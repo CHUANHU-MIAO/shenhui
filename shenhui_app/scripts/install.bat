@@ -16,7 +16,6 @@ for /f "tokens=*" %%P in ('where python') do (
 python -m pip install -r requirements.txt
 python app.py init-db
 echo === 注册计划任务 ===
-schtasks /create /tn "申辉精化平台-每日提醒" /tr "\"%PYEXE%\" \"%~dp0..\jobs\reminder_job.py\"" /sc daily /st 09:00 /f
 schtasks /create /tn "申辉精化平台-每日备份" /tr "\"%PYEXE%\" \"%~dp0..\jobs\backup_job.py\"" /sc daily /st 02:00 /f
 schtasks /create /tn "申辉精化平台-开机自启" /tr "\"%~dp0..\一键启动.bat\"" /sc onlogon /f
 echo === 安装完成 ===

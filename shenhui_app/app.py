@@ -10,7 +10,6 @@
 
 启动：python app.py            （waitress，8 线程）
 初始化：python app.py init-db
-提醒：  python -m jobs.reminder_job
 备份：  python -m jobs.backup_job
 """
 import os

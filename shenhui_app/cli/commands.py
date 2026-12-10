@@ -1,4 +1,4 @@
-"""应用 CLI 命令：init-db / db-upgrade / remind / backup。
+"""应用 CLI 命令：init-db / db-upgrade / backup。
 
 从 app.py 拆出（阶段 1）。V1.3 起结构变更走 ``db-upgrade``（Alembic），
 ``init-db`` 只负责迁移校验 + 幂等播种。
@@ -34,12 +34,6 @@ def register_commands(app):
     def db_upgrade_command():
         """按 D12 二分支探测结构并迁移到 head（部署脚本/启动共用同一逻辑）。"""
         _run_db_upgrade()
-
-    @app.cli.command("remind")
-    def remind_command():
-        from jobs.reminder_job import run
-        result = run()
-        click.echo(str(result))
 
     @app.cli.command("backup")
     def backup_command():
