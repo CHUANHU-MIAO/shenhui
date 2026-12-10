@@ -17,6 +17,7 @@ from services import customer_delete_service as delete_svc
 from services import customer_import_service as import_svc
 from services import customer_relation_service as relation_svc
 from services import custom_field_service
+from services import customer_timeline_service as timeline_svc
 from utils import customer_excel
 from utils.context_factory import build_permission_context
 from extensions import db
@@ -24,9 +25,11 @@ from utils.customer_scope import (PUBLIC_DETAIL_DENIED_MESSAGE, can_view_full_ar
                                   visible_customer_query, customer_visible_or_404,
                                   in_scope, crm_mode, role_of,
                                   can_edit_customer, can_write_followup,
+                                  can_transfer,
                                   can_export_customer, can_export_customers,
                                   can_delete_customer, customer_export_query,
                                   export_scope_label)
+from utils.release_scope import can_apply_release, can_direct_release
 from utils.attachments import save_attachment, save_form_files, attachments_for
 
 bp = Blueprint("customers", __name__)
@@ -536,9 +539,10 @@ def render_detail(customer, **extra):
 
     ``extra`` 优先级高于默认上下文（例如 ``upgrade_prompt``）。
     """
-    from models import Attachment
-    from domain import masterdata
+    from models import Attachment, CustomerClaim, CustomerReleaseRequest
+    from domain import customer_pool as pool_rules, masterdata
     from services import customer_stage_service as stage_svc
+    from services import customer_health_service as health_svc
     from services import party_service
     from services import custom_field_service
     if not can_view_full_archive(customer, build_permission_context(current_user)):
@@ -560,23 +564,102 @@ def render_detail(customer, **extra):
         for att in rows:
             followup_atts.setdefault(att.biz_id, []).append(att)
     ctx = authz_context()
+    active_coowners = [
+        row for row in customer.co_owners if row.status == "active"
+    ]
+    actor_is_coowner = bool(
+        ctx.user_id is not None
+        and coowner_edit.is_active_coowner(customer, ctx.user_id)
+    )
+    health_value, health_level = health_svc.health_score(customer)
+    last_followup_date = health_svc.last_followup_date(customer)
+    stale_days = health_svc.days_since_followup(customer)
+    if stale_days is None and customer.created_at:
+        stale_days = max(0, (date.today() - customer.created_at.date()).days)
+
+    open_items = []
+    for row in CustomerClaim.query.filter_by(
+            customer_id=customer.id, status="pending").all():
+        open_items.append({
+            "kind": "approval",
+            "title": "认领申请待审批",
+            "detail": f"{row.claimant_name or '员工'}提交，等待部门经理处理",
+        })
+    for row in CustomerReleaseRequest.query.filter_by(
+            customer_id=customer.id, status="pending").all():
+        open_items.append({
+            "kind": "approval",
+            "title": "释放申请待审批",
+            "detail": "审批完成前客户归属不变",
+        })
+
+    overdue_due = None
+    if followups:
+        latest_followup = followups[0]
+        due = latest_followup.next_at or latest_followup.next_date
+        if due is not None:
+            overdue_due = due.date() if hasattr(due, "date") else due
+            if overdue_due < date.today():
+                open_items.append({
+                    "kind": "overdue",
+                    "title": "跟进已逾期",
+                    "detail": f"计划跟进日期 {overdue_due.isoformat()}",
+                })
+    if not overdue_due and stale_days is not None and health_svc.is_stale(customer):
+        open_items.append({
+            "kind": "overdue",
+            "title": "客户维护已停滞",
+            "detail": f"距最近跟进 {stale_days} 天，请尽快补充维护记录",
+        })
+    if masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer):
+        missing = masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer)
+        open_items.append({
+            "kind": "missing",
+            "title": "客户资料待补全",
+            "detail": "缺少：" + "、".join(missing),
+        })
+
+    stages = list(svc.CUSTOMER_STAGES)
+    current_stage = customer.stage or "线索"
+    try:
+        stage_position = stages.index(current_stage)
+    except ValueError:
+        stage_position = 0
+
+    last_followup_label = "—"
+    if customer.last_followup_at:
+        last_followup_label = customer.last_followup_at.strftime("%Y-%m-%d %H:%M")
+    elif last_followup_date:
+        last_followup_label = last_followup_date.strftime("%Y-%m-%d")
+
+    can_edit_scope = _scope_allowed(customer, can_edit_customer)
+    can_coowner_edit_scope = (not can_edit_scope) and coowner_can_edit(customer)
+    can_transfer_scope = (
+        customer.pool_status == pool_rules.PRIVATE
+        and not actor_is_coowner
+        and _scope_allowed(customer, can_transfer)
+    )
     context = dict(
         customer=customer,
         contracts=customer.contracts,
         contacts=customer.contacts,
+        active_coowners=active_coowners,
         followups=followups,
         followup_map={f.id: f for f in followups},
         followup_atts=followup_atts,
         editable_followup_ids=svc.followup_editable_ids(customer, current_user, followups),
         # 写操作入口按范围级授权显隐（服务端仍会独立强制校验，前端只是配合）
-        can_edit_scope=_scope_allowed(customer, can_edit_customer),
+        can_edit_scope=can_edit_scope,
         # A3：协办人编辑入口 —— 只在「非主负责/GM/经理、但是有效协办人」时点亮，
         # 进入的是字段级白名单编辑态（服务端强制，前端只配合显隐）。
-        can_coowner_edit=(not _scope_allowed(customer, can_edit_customer))
-        and coowner_can_edit(customer),
+        can_coowner_edit=can_coowner_edit_scope,
         can_followup_scope=_scope_allowed(customer, can_write_followup),
         can_attach_scope=can_attach_scope(customer),
         can_delete=can_delete_customer(ctx),
+        can_export_scope=can_export_customer(customer, ctx),
+        can_transfer_scope=can_transfer_scope,
+        direct_release_allowed=can_direct_release(customer, ctx),
+        apply_release_allowed=can_apply_release(customer, ctx),
         attachments=attachments_for("customer", customer.id),
         users=repo.active_users(),
         missing=masterdata.missing_labels(masterdata.PARTY_CUSTOMER, customer),
@@ -590,8 +673,18 @@ def render_detail(customer, **extra):
         # 阶段变更（R1-5/R1-6/R1-13）：阶段流水与入口显隐（服务端仍然强制）
         stage_history=stage_svc.history_rows(customer),
         can_stage_scope=stage_svc.can_change_stage(customer, ctx=ctx, actor=current_user),
-        stages=svc.CUSTOMER_STAGES,
+        stages=stages,
+        stage_position=stage_position,
         invalid_reason_options=stage_svc.invalid_reason_options(),
+        timeline=timeline_svc.timeline_for(customer, limit=100),
+        health_score=health_value,
+        health_level=health_level,
+        last_followup_label=last_followup_label,
+        stale_days=stale_days,
+        open_items=open_items,
+        pool_status_label=pool_rules.POOL_STATUS_LABELS.get(
+            customer.pool_status, customer.pool_status or "—"
+        ),
         today=date.today().isoformat(),
         upgrade_prompt=None,
     )

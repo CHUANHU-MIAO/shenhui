@@ -1,612 +1,827 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ customer.name }}{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>详情</b>{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>{{ customer.name }}</b>{% endblock %}
 {% block content %}
-{% set direct_release_allowed = can_direct_release_customer(customer) %}
-{% set apply_release_allowed = can_apply_customer_release(customer) %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/customer360.css') }}">
 
-<div class="profile">
-  <div class="av">{{ customer.name[0] if customer.name else '客' }}</div>
-  <div style="min-width:0">
-    <h1>{{ customer.name }}</h1>
-    <div class="m">
-      <span class="mono" style="font-family:var(--fm)">{{ customer.customer_no }}</span>
-      <span class="sep"></span>
-      <span>{{ customer.type or '—' }}</span>
-      <span class="sep"></span>
-      <span>{{ customer.industry or '—' }}</span>
-      <span class="sep"></span>
-      <span>{{ customer.region or '—' }}</span>
-      <span class="sep"></span>
-      <span>责任人 {{ customer.owner_name or (customer.owner.real_name if customer.owner else '—') }}</span>
-    </div>
-  </div>
-  <div class="tags">
-    {% if customer.level %}<span class="badge gold">{{ customer.level }} 级客户</span>{% endif %}
-    <span class="badge {{ 'ok' if customer.status=='合作中' else '' }}">{{ customer.status }}</span>
-    <span class="badge" title="V1.3 客户阶段：线索/意向/成交/流失/停业/无效">{{ customer.stage or '线索' }}</span>
-    {% if linked_supplier %}
-    <a class="badge" href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" title="同一单位在供应商维护中的档案">兼供应商 · {{ linked_supplier.supplier_no }}</a>
-    {% endif %}
-    {% if direct_release_allowed %}
-    <a class="btn sm ghost" href="{{ url_for('crm.release_requests') }}">释放审批</a>
-    {% endif %}
-    {% if can_edit_scope %}
-    <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false">编辑档案</a>
-    {% elif can_coowner_edit %}
-    <a class="btn sm ghost" href="{{ url_for('customers.edit_customer', cid=customer.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false" title="协办人只能修改业务字段：行业 / 地区 / 地区编码 / 客户类型 / 地址 / 备注（V1.3 表 3-2）">编辑业务字段</a>
-    {% endif %}
-  </div>
-</div>
-
-{# ================= 阶段变更（V1.3 §4 R1-5/R1-6/R1-13/R1-14、§4.5） =================
-   展示当前阶段与每次变更的前后值（customer_stage_history）；
-   入口按权限显隐，但**服务端强制**（services/customer_stage_service）：
-   协办人改阶段 403、协办人/无经理身份者不能确认回退、成交缺日期或依据被拒、
-   判无效缺原因被拒、修改他人已标记的阶段缺原因被拒。 #}
-<div class="card">
-  <h2>客户阶段
-    <span class="badge" style="margin-left:6px">{{ customer.stage or '线索' }}</span>
-    <span class="muted small" style="margin-left:8px">
-      {% set last_change = stage_history[0] if stage_history else None %}
-      {% if last_change %}
-      最近变更：{{ last_change.from_stage or '—' }} → {{ last_change.to_stage }}
-      （{{ last_change.operator_name or '—' }}，{{ last_change.created_at.strftime('%Y-%m-%d %H:%M') if last_change.created_at else '—' }}，来源 {{ last_change.source }}）
-      {% else %}尚无阶段流水（建档默认「线索」）{% endif %}
-    </span>
-  </h2>
-
-  {% if can_stage_scope %}
-  <form method="post" action="{{ url_for('customers.change_stage', cid=customer.id) }}" class="mt8">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="form-grid cols-3">
-      <div class="field"><label>变更到阶段 *</label>
-        <select name="stage" required>
-          {% for s in stages %}<option value="{{ s }}" {{ 'selected' if s == (customer.stage or '线索') }}>{{ s }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="field"><label>成交日期（标记成交必填）</label><input type="date" name="deal_date"></div>
-      <div class="field"><label>判定依据（标记成交必填）</label><input name="basis" placeholder="如：已签合同/已付定金/中标通知"></div>
-      <div class="field"><label>变更原因（改他人已标记阶段 / 判无效必填）</label><input name="reason" placeholder="V1.3 R1-6 / R1-13"></div>
-      <div class="field"><label>无效释放原因（判无效用）</label>
-        <select name="release_reason">
-          {% for r in invalid_reason_options %}<option value="{{ r.code }}">{{ r.name }}（无效客户区）</option>{% endfor %}
-        </select>
-      </div>
-      <div class="field" style="justify-content:flex-end">
-        <label class="check-line"><input type="checkbox" name="manager_confirmed" value="1"> 部门经理确认（成交→意向 / 停业→活跃 回退必选）</label>
-      </div>
-    </div>
-    <button class="btn sm mt8" type="submit">提交阶段变更</button>
-    <span class="muted small" style="margin-left:8px">
-      R1-6：成交须填成交日期与判定依据；R1-13：回退须部门经理确认、判无效须填原因并进公共池无效分区；R1-14：普通改阶段不动归属。
-    </span>
-  </form>
-  {% else %}
-  <div class="muted small mt8">阶段变更仅主负责人 / 本部门经理 / 总经理可操作（服务端强制；协办人与系统管理员不参与）。</div>
-  {% endif %}
-
-  {% if stage_history %}
-  <div class="tbl-wrap mt16" style="border-top:1px solid var(--line-2);padding-top:10px">
-    <table>
-      <thead><tr><th style="width:150px">前后值</th><th>操作人</th><th>来源</th><th>原因 / 依据</th><th style="width:130px">时间</th></tr></thead>
-      <tbody>
-        {% for h in stage_history %}
-        <tr>
-          <td><b>{{ h.from_stage or '—' }}</b> <span class="muted">→</span> <b>{{ h.to_stage }}</b></td>
-          <td>{{ h.operator_name or '—' }}</td>
-          <td class="muted small">{{ h.source }}</td>
-          <td>{{ h.reason or '—' }}</td>
-          <td class="muted small nowrap">{{ h.created_at.strftime('%Y-%m-%d %H:%M') if h.created_at else '—' }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
-</div>
-
-{# 客户释放：主负责人提交申请；部门经理本部门 / GM / 超管直接释放。
-   模板显隐复用 utils.release_scope 的唯一口径，POST 路由仍会服务端强制校验。 #}
-{% if direct_release_allowed or apply_release_allowed %}
-<div class="card">
-  <h2>客户释放
-    {% if direct_release_allowed %}<span class="badge navy">管理操作</span>
-    {% else %}<span class="badge warn">待审批</span>{% endif %}
-  </h2>
-  {% if direct_release_allowed %}
-  <p class="muted small">
-    你有该客户的直接释放权限。释放后将清空主负责人与协办关系，客户进入公共客户池；
-    释放原因会写入归属流水。
-  </p>
-  <form method="post" action="{{ url_for('crm.release', cid=customer.id) }}"
-        onsubmit="return confirm('确认将该客户直接释放到公共客户池？此操作会立即变更客户归属。')">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="form-grid cols-2">
-      <div class="field">
-        <label for="direct-release-reason">释放原因 *</label>
-        <select id="direct-release-reason" name="reason" required>
-          <option value="">请选择 V1.3 表 5-4 原因</option>
-          {% for item in release_reason_items() %}
-          <option value="{{ item.code }}">{{ item.name }}（{{ item.zone }}）</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="direct-release-note">备注</label>
-        <textarea id="direct-release-note" name="note" rows="2" maxlength="500"
-                  placeholder="补充释放说明（选填）"></textarea>
-      </div>
-    </div>
-    <button class="btn danger sm mt8" type="submit">直接释放</button>
-  </form>
-  {% endif %}
-  {% if apply_release_allowed %}
-  {% if direct_release_allowed %}
-  <div class="mt16" style="border-top:1px solid var(--line-2);padding-top:14px"></div>
-  {% endif %}
-  <p class="muted small">
-    提交后进入部门经理审批，审批完成前客户归属与协办关系保持不变。
-  </p>
-  <form method="post" action="{{ url_for('crm.release_apply', cid=customer.id) }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="form-grid cols-2">
-      <div class="field">
-        <label for="apply-release-reason">释放原因 *</label>
-        <select id="apply-release-reason" name="reason" required>
-          <option value="">请选择 V1.3 表 5-4 原因</option>
-          {% for item in release_reason_items() %}
-          <option value="{{ item.code }}">{{ item.name }}（{{ item.zone }}）</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="apply-release-note">备注</label>
-        <textarea id="apply-release-note" name="note" rows="2" maxlength="500"
-                  placeholder="补充申请说明（选填）"></textarea>
-      </div>
-    </div>
-    <button class="btn sm mt8" type="submit">申请释放</button>
-  </form>
-  {% endif %}
-</div>
-{% endif %}
-
-{% if can_delete is defined and can_delete %}
-<div class="card" style="border-color:var(--danger)">
-  <h2>删除客户</h2>
-  <p class="muted small">
-    此操作执行<strong>逻辑删除，保留历史</strong>：客户、协办、关联、跟进和阶段流水不会被物理清除。
-  </p>
-  <form method="post" action="{{ url_for('customers.delete_customer', cid=customer.id) }}"
-        onsubmit="return confirm('确认逻辑删除该客户？删除后列表和详情不再显示，但历史记录仍保留。')">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="confirm" value="1">
-    <div class="field">
-      <label for="customer-delete-reason">删除原因 *（不超过 200 字）</label>
-      <textarea id="customer-delete-reason" name="reason" rows="3" maxlength="200" required
-                placeholder="请填写删除原因">{{ delete_reason if delete_reason is defined else '' }}</textarea>
-    </div>
-    <button class="btn sm mt8" type="submit" style="background:var(--danger);border-color:var(--danger)">
-      确认逻辑删除
-    </button>
-  </form>
-</div>
-{% endif %}
-
-<div class="two-col wide">
-  <div>
-    {% if missing %}
-    <div class="card" style="border-color:var(--warn)">
-      <b style="color:var(--warn)">信息待补全</b>
-      <span class="muted small" style="margin-left:8px">缺：{{ missing|join('、') }}（首页待办会持续提醒，补齐后自动消失）</span>
-    </div>
-    {% endif %}
-    <div class="card">
-      <h2>工商与联系信息</h2>
-      <dl class="dl">
-        <dt>信用代码</dt><dd class="mono" style="font-family:var(--fm);font-size: 12.5px">{{ customer.credit_code or '—' }}</dd>
-        <dt>税号</dt><dd class="mono" style="font-family:var(--fm);font-size: 12.5px">{{ customer.tax_no or '—' }}</dd>
-        <dt>地区编码</dt><dd class="mono" style="font-family:var(--fm);font-size: 12.5px">{{ customer.region_code or '—' }}</dd>
-        <dt>客户等级</dt><dd>{{ customer.level or '—' }}</dd>
-        <dt>客户类型</dt><dd>{{ customer.type or '—' }}</dd>
-        <dt>所属行业</dt><dd>{{ customer.industry or '—' }}</dd>
-        <dt>注册地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ customer.address or '—' }}</dd>
-        <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
-          {% if linked_supplier %}
-          同一单位也是供应商：<a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" style="color:var(--accent);font-weight:600">{{ linked_supplier.name }}</a>
-          <span class="muted small">（{{ linked_supplier.supplier_no }}，名称/信用代码/地址/地区双向同步）</span>
-          {% else %}<span class="muted">仅客户档案</span>{% endif %}
-        </dd>
-        <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ customer.remark or '—' }}</dd>
-      </dl>
-    </div>
-
-    {% if cf_rows %}
-    <div class="card">
-      <h2>扩展信息 <span class="muted small">{{ cf_rows|length }} 项</span>
-        {% if current_user.has_permission('customer','edit') %}
-        <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('custom_fields.list_fields') }}">调整字段</a>
+<div class="c360-page">
+  <section class="c360-actionbar" aria-label="客户关键信息与快捷动作">
+    <div class="c360-avatar">{{ customer.name[0] if customer.name else '客' }}</div>
+    <div class="c360-identity">
+      <h1>
+        {{ customer.name }}
+        <span class="mono">{{ customer.customer_no }}</span>
+      </h1>
+      <div class="c360-identity-line">
+        <span>{{ customer.type or '未分类客户' }}</span>
+        {% if customer.industry %}<i class="c360-dot"></i><span>{{ customer.industry }}</span>{% endif %}
+        {% if customer.region %}<i class="c360-dot"></i><span>{{ customer.region }}</span>{% endif %}
+        {% if linked_supplier %}
+        <i class="c360-dot"></i>
+        <a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}">兼供应商 · {{ linked_supplier.supplier_no }}</a>
         {% endif %}
-      </h2>
-      <dl class="dl">
-        {% for label, value, ftype in cf_rows %}
-        <dt>{{ label }}</dt>
-        <dd class="{{ 'span3' if ftype == 'textarea' }}" {% if ftype != 'textarea' %}style="font-weight:400"{% endif %}>{{ value or '—' }}</dd>
-        {% endfor %}
-      </dl>
-    </div>
-    {% endif %}
-
-    <div class="card">
-      <h2>联系人 <span class="muted small">{{ contacts|length }} 人</span></h2>
-      <div class="tbl-wrap">
-        <table>
-          <thead><tr><th>姓名</th><th>职务</th><th>电话</th><th>邮箱</th><th style="width:76px">主联系人</th><th style="width:56px"></th></tr></thead>
-          <tbody>
-            {% for c in contacts %}
-            <tr>
-              <td><b>{{ c.name }}</b></td>
-              <td>{{ c.position or '—' }}</td>
-              <td class="mono nowrap">{{ c.phone or '—' }}</td>
-              <td class="mono">{{ c.email or '—' }}</td>
-              <td>{% if c.is_primary %}<span class="badge gold">主</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
-              <td class="actions">
-                {% if can_edit_scope %}
-                <form method="post" action="{{ url_for('customers.delete_contact', cid=customer.id, contact_id=c.id) }}" onsubmit="return confirm('确认删除该联系人？')">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
-                </form>
-                {% endif %}
-              </td>
-            </tr>
-            {% else %}<tr><td colspan="6" class="muted small">暂无联系人</td></tr>{% endfor %}
-          </tbody>
-        </table>
       </div>
-      {% if can_edit_scope %}
-      <form method="post" action="{{ url_for('customers.add_contact', cid=customer.id) }}" class="mt16" style="padding-top:14px;border-top:1px solid var(--line-2)">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="form-grid cols-3">
-          <div class="field"><label>姓名 *</label><input name="name" required></div>
-          <div class="field"><label>职务</label><input name="position"></div>
-          <div class="field"><label>电话</label><input name="phone"></div>
-          <div class="field"><label>邮箱</label><input name="email"></div>
-          <div class="field" style="justify-content:flex-end"><label class="check-line"><input type="checkbox" name="is_primary" value="1"> 设为主联系人</label></div>
-        </div>
-        <button class="btn sm mt8" type="submit">添加联系人</button>
-      </form>
-      {% endif %}
     </div>
 
-    {# 协办人（V1.3 表 3-2 / R1-9）：部门经理本部门、总经理全部可增删；员工只读。
-       按钮显隐只是观感，权限/上限/日志/通知全部由 customer_coowner_service 强制。 #}
-    {% set coowner_rows = customer.co_owners | selectattr('status', 'equalto', 'active') | list %}
-    {% set coowner_user_ids = coowner_rows | map(attribute='user_id') | list %}
-    {% set may_manage_coowners = can_manage_coowners(customer) %}
-    {% if coowner_rows or may_manage_coowners %}
-    <div class="card">
-      <h2>协办人 <span class="muted small">{{ coowner_rows|length }} / {{ coowner_quota() }} 人</span></h2>
-      <div class="tbl-wrap">
-        <table>
-          <thead><tr><th>姓名</th><th>部门</th><th>添加时间</th><th>添加人</th><th style="width:56px"></th></tr></thead>
-          <tbody>
-            {% for co in coowner_rows %}
-            <tr>
-              <td><b>{{ co.user.real_name if co.user else '—' }}</b>{% if co.user_id == current_user.id %}<span class="badge gold" style="margin-left:5px">我</span>{% endif %}</td>
-              <td>{{ co.user.dept.name if co.user and co.user.dept else '—' }}</td>
-              <td class="muted small nowrap">{{ co.added_at.strftime('%Y-%m-%d') if co.added_at else '—' }}</td>
-              <td class="muted small">{{ co.adder.real_name if co.adder else '—' }}</td>
-              <td class="actions">
-                {% if may_manage_coowners and co.user_id != current_user.id %}
-                <form method="post" action="{{ url_for('crm.coowner_remove', cid=customer.id, coowner_id=co.id) }}" onsubmit="return confirm('确认解除该协办人？')">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="btn link sm" type="submit" style="color:var(--danger)">解除</button>
-                </form>
-                {% else %}<span class="muted small">—</span>{% endif %}
-              </td>
-            </tr>
-            {% else %}<tr><td colspan="5" class="muted small">暂无协办人（0～{{ coowner_quota() }} 人）</td></tr>{% endfor %}
-          </tbody>
-        </table>
+    <div class="c360-meta-strip">
+      <div class="c360-meta-item">
+        <span>主负责人</span>
+        <b>{{ customer.owner_name or (customer.owner.real_name if customer.owner else '未分配') }}</b>
       </div>
-      {% if may_manage_coowners %}
-        {% if coowner_rows|length >= coowner_quota() %}
-        <div class="muted small mt8">已达上限（{{ coowner_quota() }} 人）：请先解除一名协办人再添加。</div>
-        {% else %}
-        <form method="post" action="{{ url_for('crm.coowner_add', cid=customer.id) }}" class="mt16" style="padding-top:14px;border-top:1px solid var(--line-2)">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="form-grid cols-2">
-            <div class="field"><label>添加协办人</label>
-              <select name="user_id" required>
-                <option value="">请选择员工</option>
-                {% for u in users if u.id != customer.owner_id and u.id not in coowner_user_ids %}
-                <option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>
-                {% endfor %}
-              </select>
-            </div>
-          </div>
-          <button class="btn sm mt8" type="submit">添加协办</button>
-          <span class="muted small" style="margin-left:8px">被添加人收到站内待办（邮件提醒 W6 接入）；协办人不可自行退出，由上级解除。</span>
-        </form>
-        {% endif %}
-      {% else %}
-      <div class="muted small mt8">仅主负责人可编辑主数据；协办人可填写进展，增删协办人由部门经理或总经理操作。</div>
-      {% endif %}
-    </div>
-    {% endif %}
-  </div>
-
-  <div>
-    <div class="card">
-      <h2>跟进记录 <span class="muted small">{{ followups|length }} 条</span>
-        {% if followups %}
-        <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('customers.export_followups', cid=customer.id) }}">导出 Excel</a>
-        {% endif %}
-      </h2>
-      <div class="tl">
-        {% for f in followups %}
-        <div class="tl-i {{ 'on' if loop.first }}">
-          <b>{{ f.way or '跟进' }}</b>
-          <span>
-            {{ f.follow_date }} ·
-            填写人 {{ (f.user.real_name if f.user else (f.owner_name or (f.owner.real_name if f.owner else '—'))) }}
-            {% if f.created_at %}· 录入 {{ f.created_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}
-          </span>
-          <div class="tx">{{ f.content or '—' }}</div>
-          {% set next_time = f.next_at or f.next_date %}
-          {% if next_time %}<div style="font-size: 12px;color:var(--gold);margin-top:3px">下次跟进：{{ next_time }}</div>{% endif %}
-
-          {# R5-5：更正链 —— 原记录不被改写，更正版本指向原记录并带更正原因 #}
-          {% if f.corrected_from %}
-          {% set origin = followup_map.get(f.corrected_from) if followup_map is defined else None %}
-          <div style="margin-top:5px">
-            <span class="badge warn">更正记录</span>
-            <span class="muted small">
-              更正自 {{ origin.follow_date if origin else ('记录 #' ~ f.corrected_from) }}；
-              更正原因：{{ f.correction_reason or '—' }}
-            </span>
-            {% if origin %}
-            <div class="muted small" style="margin-top:3px">
-              原内容（保留）：{{ origin.content or '—' }}
-              <span class="muted">（{{ origin.way or '—' }}，填写人 {{ origin.owner_name or '—' }}）</span>
-            </div>
-            {% endif %}
-          </div>
-          {% endif %}
-
-          {% set atts = followup_atts.get(f.id, []) %}
-          {% if atts %}
-          <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
-            {% for a in atts %}
-            <a class="badge" href="{{ url_for('attachments.download', aid=a.id) }}" title="{{ a.original_name }}">{{ a.original_name|truncate(18, True) }}</a>
-            {% endfor %}
-          </div>
-          {% endif %}
-
-          {% if can_followup_scope %}
-          <div style="display:flex;align-items:center;gap:10px;margin-top:4px">
-            <details>
-              <summary class="btn link sm" style="font-size:12px">附件（{{ atts|length }}）</summary>
-              <form method="post" action="{{ url_for('customers.upload_followup_attachment', cid=customer.id, fid=f.id) }}" enctype="multipart/form-data" class="mt8" style="display:flex;gap:6px;align-items:center">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="file" name="file" required style="max-width:210px">
-                <button class="btn sm" type="submit">上传</button>
-              </form>
-            </details>
-            {% if f.id in editable_followup_ids %}
-            <details>
-              <summary class="btn link sm" style="color:var(--accent);font-size:12px">更正</summary>
-              <form method="post" action="{{ url_for('customers.correct_followup', cid=customer.id, fid=f.id) }}" class="mt8" style="display:grid;gap:6px;max-width:420px">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input name="way" value="{{ f.way or '' }}" placeholder="跟进方式 *" required>
-                <input name="next_at" value="{{ (f.next_at or f.next_date).strftime('%Y-%m-%d') if (f.next_at or f.next_date) else '' }}" placeholder="下次跟进时间 *" required>
-                <textarea name="content" rows="2" minlength="10" placeholder="更正后的内容摘要（≥10 字）*" required>{{ f.content or '' }}</textarea>
-                <input name="correction_reason" placeholder="更正原因 *（原内容会保留）" required>
-                <button class="btn sm" type="submit">保存更正（保留原内容）</button>
-              </form>
-            </details>
-            <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认作废该条跟进记录？记录会保留痕迹，可在操作日志中追溯。')" style="margin:0">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">作废</button>
-            </form>
-            {% else %}
-            <span class="muted small" style="font-size:11.5px">由 {{ f.owner_name or '他人' }} 录入，仅本人/客户责任人可更正或作废</span>
-            {% endif %}
-          </div>
-          {% elif atts %}
-          <div class="muted small" style="font-size:11.5px">附件 {{ atts|length }} 个</div>
-          {% endif %}
-        </div>
-        {% else %}<div class="muted small">暂无跟进记录</div>{% endfor %}
-      </div>
-
-      {# R5-4：命中「已洽谈/已报价/已打样」类进展时的升级确认面板。
-         第一次提交不落库，这里把原表单值原样带回，由填写人二选一。 #}
-      {% if upgrade_prompt %}
-      <div class="card mt16" style="border-color:var(--warn)">
-        <b style="color:var(--warn)">是否升级为意向阶段？（V1.3 R5-4）</b>
-        <div class="muted small" style="margin-top:4px">{{ upgrade_message }}</div>
-        <div class="muted small" style="margin-top:6px">待保存进展：{{ upgrade_prompt.way }} · {{ upgrade_prompt.content }} · 下次跟进 {{ upgrade_prompt.next_at }}</div>
-        <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt8" style="display:flex;gap:8px;flex-wrap:wrap">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="way" value="{{ upgrade_prompt.way }}">
-          <input type="hidden" name="content" value="{{ upgrade_prompt.content }}">
-          <input type="hidden" name="next_at" value="{{ upgrade_prompt.next_at }}">
-          <input type="hidden" name="follow_date" value="{{ upgrade_prompt.follow_date }}">
-          <button class="btn sm" type="submit" name="upgrade_choice" value="yes">确认升级为意向并保存进展</button>
-          <button class="btn ghost sm" type="submit" name="upgrade_choice" value="no">不升级，仅保存进展</button>
-        </form>
-      </div>
-      {% endif %}
-
-      {% if can_followup_scope %}
-      <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt16" style="padding-top:14px;border-top:1px solid var(--line-2)">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="form-grid cols-2">
-          <div class="field"><label>跟进日期 *</label><input type="date" name="follow_date" value="{{ today }}" required></div>
-          <div class="field"><label>跟进方式 *</label><input name="way" placeholder="电话 / 走访 / 邮件" required></div>
-          <div class="field"><label>下次跟进时间 *</label><input name="next_at" type="date" required></div>
-          <div class="field full"><label>内容摘要 *（不少于 10 字）</label><textarea name="content" rows="2" minlength="10" required></textarea></div>
-        </div>
-        <button class="btn sm mt8" type="submit">保存跟进</button>
-        <span class="muted small" style="margin-left:8px">
-          V1.3 R5-1：跟进方式 / 内容摘要（≥10 字）/ 下次跟进时间三项必填；
-          R5-2：填写人记当前登录人 {{ current_user.real_name or current_user.username }}，不由表单选择他人；
-          R5-4：填「已洽谈 / 已报价 / 已打样」类进展会先询问是否升级为意向。
-        </span>
-      </form>
-      {% endif %}
-    </div>
-
-    {# V1.3 §1.3：一期边界外的能力「不在客户档案上建立引用关系」。
-       合同模块交付时关闭（docs/交付范围-V1.3.md），这里整块不渲染，
-       既避免死链，也避免把范围外数据挂到客户档案上。 #}
-    {% if module_enabled('contract') %}
-    <div class="card">
-      <h2>关联合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
-      {% for c in contracts %}
-      <div class="rel-row">
-        <div class="rr-b">
-          <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
-          <div class="sub2">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
-        </div>
-        <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}">{{ c.display_status }}</span>
-      </div>
-      {% else %}
-      <div class="empty" style="padding:26px 10px">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
-        <p>暂无关联合同</p>
-        <span>登记合同时选中本客户，或填写与档案同名的对方单位即可自动关联</span>
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
-
-    <div class="card">
-      <h2>客户资料附件 <span class="muted small">{{ attachments|length }} 份</span></h2>
-      {% for a in attachments %}
-      <div class="file">
-        <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
-        <div class="fn"><b><a href="{{ url_for('attachments.download', aid=a.id) }}">{{ a.original_name }}</a></b><span>{{ (a.size/1024)|round(1) }} KB</span></div>
-      </div>
-      {% else %}<div class="muted small">暂无附件</div>{% endfor %}
-      {% if can_attach_scope %}
-      <form method="post" action="{{ url_for('customers.upload_attachment', cid=customer.id) }}" enctype="multipart/form-data" class="mt16">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% call file_upload('file', 'custFile', required=True, empty='未选择文件',
-              hint='支持 PDF / 图片 / Word / Excel / 压缩包，单个文件不超过 20MB。') %}
-          <button class="btn sm" type="submit">上传</button>
-        {% endcall %}
-      </form>
-      {% endif %}
-    </div>
-
-    {# ============ §11 历史寄样记录（V1.3 L849-851 / L911-913） ============
-       客户详情页的第二个样品查询入口：按客户 ID 拉取历史寄样记录（只读）。
-       数据来自钉钉样品快递审批同步（本系统不发起、不审批）；本区块只读，
-       人工关联在样品台账页 `/samples` 完成。客户可见性已由详情路由校验，
-       这里只再收一道交付开关（SHENHUI_OFF_MODULES=sample 时整块隐藏）。 #}
-    {% if module_enabled('sample') %}
-    {% set sample_rows = customer.sample_mails if customer.sample_mails is defined else [] %}
-    <div class="card">
-      <h2>历史寄样记录 <span class="muted small">{{ sample_rows|length }} 条</span>
-        <a class="muted small" style="float:right" href="{{ url_for('samples.list_samples', customer_id=customer.id) }}">在台账中查看全部</a>
-      </h2>
-      {% for s in sample_rows[:10] %}
-      <div class="rel-row">
-        <div class="rr-b">
-          <b>
-            {% for it in s.items %}{{ it.product_name or '（未填样品）' }}{% if it.qty is not none %} × {{ it.qty_label }}{% endif %}{% if it.unit %} {{ it.unit }}{% endif %}{{ '、' if not loop.last }}{% endfor %}
-          </b>
-          <div class="sub2">
-            {{ s.started_at.strftime('%Y-%m-%d') if s.started_at else (s.created_at.strftime('%Y-%m-%d') if s.created_at else '—') }}
-            {% if s.applicant_name %} · 申请人 {{ s.applicant_name }}{% endif %}
-            {% if s.tracking_no %} · {{ s.carrier or '快递' }} {{ s.tracking_no }}{% endif %}
-          </div>
-        </div>
-        <span class="badge {{ 'ok' if s.approval_status=='已通过' else 'warn' if s.approval_status=='审批中' else 'danger' if s.approval_status in ['已拒绝','已撤销','已终止'] else '' }}">{{ s.approval_status or '—' }}</span>
-      </div>
-      {% else %}
-      <div class="muted small">暂无寄样记录（同步到该客户的样品快递审批后自动显示）</div>
-      {% endfor %}
-    </div>
-    {% endif %}
-
-    {# ============ §13 关联信息卡片（F7-3 / F7-4 / R7-5 / R7-8 / A-13.1~A-13.3） ============
-       右下角展示；默认只显示对方名称、地区与关系，条数过多折叠为「查看全部」。
-       卡片出不出现只看**对本客户**的数据可见范围（路由已校验）；点「查看详情」再由
-       service 走一次对方客户的归属校验（A-13.1 两套校验），无权时统一提示并停留本页。
-       可见性与可管理性都由服务层按**当前** owner_id / dept_id 实时重算（A-13.3），
-       本模板不缓存、不读冗余字段。
-       失效（R7-8）与释放/停业（R7-5）标注均来自 service 的 state_label。 #}
-    {% set rel_rows = relation_rows if relation_rows is defined else [] %}
-    {% set rel_max = relation_max if relation_max is defined else 20 %}
-    {% macro relation_row(r) %}
-    <div class="rel-row" style="align-items:flex-start">
-      <div class="rr-b">
-        <b>
-          {% if r.invalid %}
-          {{ r.name }}
-          {% else %}
-          <a href="{{ url_for('customers.relation_open', cid=customer.id, rid=r.relation_id) }}">{{ r.name }}</a>
-          {% endif %}
+      <div class="c360-meta-item">
+        <span>协办人</span>
+        <b title="{% for co in active_coowners %}{{ co.user.real_name if co.user else '—' }}{{ '、' if not loop.last }}{% endfor %}">
+          {% if active_coowners %}
+            {% for co in active_coowners[:2] %}{{ co.user.real_name if co.user else '—' }}{{ '、' if not loop.last }}{% endfor %}{% if active_coowners|length > 2 %} +{{ active_coowners|length - 2 }}{% endif %}
+          {% else %}暂无{% endif %}
         </b>
-        <div class="sub2">
-          {{ r.relation_desc }}{% if r.region %} · {{ r.region }}{% endif %}
-          {% if r.state_label %}
-          <span class="badge {{ 'danger' if r.invalid else 'warn' }}" style="margin-left:6px">{{ r.state_label }}</span>
-          {% endif %}
-        </div>
-        {% if r.can_manage and not r.invalid %}
-        <div style="display:flex;gap:8px;align-items:center;margin-top:5px">
-          <form method="post" action="{{ url_for('customers.relation_update_desc', cid=customer.id, rid=r.relation_id) }}"
-                style="display:flex;gap:6px;align-items:center;margin:0">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input name="relation_desc" value="{{ r.relation_desc }}" maxlength="50" style="height:28px;font-size:12.5px;max-width:220px">
-            <button class="btn link sm" type="submit" style="font-size:12px">改描述</button>
-          </form>
-          <form method="post" action="{{ url_for('customers.relation_remove', cid=customer.id, rid=r.relation_id) }}"
-                onsubmit="return confirm('确认解除与「{{ r.name }}」的关联？双方卡片会同时移除，操作会写日志。')" style="margin:0">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">解除</button>
-          </form>
-        </div>
-        {% endif %}
       </div>
-      {% if not r.invalid %}
-      <a class="btn ghost sm" style="height:26px;flex:none"
-         href="{{ url_for('customers.relation_open', cid=customer.id, rid=r.relation_id) }}"
-         title="{{ '查看关联客户完整档案' if r.can_view_detail else '需对方客户在您的数据范围内；无权时将提示并停留在本页' }}">查看详情</a>
-      {% endif %}
+      <div class="c360-meta-item">
+        <span>当前阶段</span>
+        <b><span class="badge">{{ customer.stage or '线索' }}</span></b>
+      </div>
+      <div class="c360-meta-item">
+        <span>池状态</span>
+        <b>{{ pool_status_label }}</b>
+      </div>
+      <div class="c360-meta-item">
+        <span>健康度</span>
+        <b>
+          <span class="c360-health" data-level="{{ health_level }}">
+            <span class="c360-health-score" style="--health: {{ health_score }}%"><span>{{ health_score }}</span></span>
+            {{ health_level }}
+          </span>
+        </b>
+      </div>
+      <div class="c360-meta-item">
+        <span>最近跟进</span>
+        <b>{{ last_followup_label }}</b>
+      </div>
     </div>
-    {% endmacro %}
-    <div class="card">
-      <h2>关联客户 <span class="muted small">{{ rel_rows|length }} / {{ rel_max }} 条</span>
-        {% if relation_entry is defined and relation_entry %}
-        <a class="btn ghost sm" style="float:right;height:26px"
-           href="{{ url_for('customers.edit_customer', cid=customer.id) }}">去编辑页建立关联</a>
-        {% endif %}
-      </h2>
-      {% if rel_rows %}
-      {% for r in rel_rows[:3] %}{{ relation_row(r) }}{% endfor %}
-      {% if rel_rows|length > 3 %}
-      <details class="mt8">
-        <summary class="btn ghost sm" style="display:inline-block">查看全部（{{ rel_rows|length }} 条）</summary>
-        <div style="margin-top:8px">
-          {% for r in rel_rows[3:] %}{{ relation_row(r) }}{% endfor %}
+
+    <div class="c360-actions">
+      {% if can_followup_scope %}
+      <button class="btn sm c360-primary" type="button" data-dialog-open="followupDialog">记跟进</button>
+      {% endif %}
+      {% if can_stage_scope %}
+      <button class="btn sm" type="button" data-dialog-open="stageDialog">推进阶段</button>
+      {% endif %}
+      {% if can_transfer_scope %}
+      <a class="btn sm" href="{{ url_for('crm.transfer', cid=customer.id) }}">移交</a>
+      {% endif %}
+      {% if can_edit_scope %}
+      <a class="btn sm" href="{{ url_for('customers.edit_customer', cid=customer.id) }}"
+         onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false">编辑</a>
+      {% elif can_coowner_edit %}
+      <a class="btn sm" href="{{ url_for('customers.edit_customer', cid=customer.id) }}"
+         onclick="shOpen('{{ url_for('customers.edit_customer', cid=customer.id) }}?embed=1','编辑客户');return false"
+         title="协办人可修改行业、地区、地区编码、客户类型、地址与备注">编辑业务字段</a>
+      {% endif %}
+
+      <details class="c360-more">
+        <summary>更多</summary>
+        <div class="c360-menu">
+          {% if can_export_scope %}
+          <a href="{{ url_for('customers.export_followups', cid=customer.id) }}">导出跟进记录</a>
+          {% endif %}
+          <a href="#customer-timeline">查看审计</a>
+          {% if direct_release_allowed %}
+          <a href="{{ url_for('crm.release_requests') }}">释放审批中心</a>
+          <button class="danger" type="button" data-dialog-open="releaseDialog">释放到公共池</button>
+          {% elif apply_release_allowed %}
+          <button class="danger" type="button" data-dialog-open="releaseDialog">申请释放</button>
+          {% endif %}
+          {% if can_delete %}
+          <hr>
+          <button class="danger" type="button" data-dialog-open="deleteDialog">删除客户</button>
+          {% endif %}
         </div>
       </details>
-      {% endif %}
-      <div class="muted small mt8">
-        V1.3 §13：关联为双向单条记录，不改变归属、不计业绩、不进回收与健康度统计；
-        「查看详情」会再校验一次对方客户的数据范围。
+    </div>
+  </section>
+
+  <div class="card c360-facts">
+    <div class="c360-fact"><span>客户类型</span><b>{{ customer.type or '—' }}</b></div>
+    <div class="c360-fact"><span>所属行业</span><b>{{ customer.industry or '—' }}</b></div>
+    <div class="c360-fact"><span>地区编码</span><b class="mono">{{ customer.region_code or '—' }}</b></div>
+    <div class="c360-fact"><span>税号</span><b class="mono">{{ customer.tax_no or customer.credit_code or '—' }}</b></div>
+  </div>
+
+  <div class="c360-grid">
+    <div class="c360-stack">
+      <div class="card" id="customer-timeline">
+        <h2 class="c360-section-title">
+          客户历程
+          <span class="muted small">{{ timeline|length }} 个节点</span>
+          <span class="spacer"></span>
+          {% if current_user.role and current_user.role.name == '超级管理员' %}
+          <a class="muted small" href="{{ url_for('settings.op_logs') }}">全局操作日志</a>
+          {% endif %}
+        </h2>
+        {% if timeline %}
+        <ol class="c360-timeline">
+          {% for event in timeline %}
+          <li class="c360-event" data-type="{{ event.type }}">
+            <div class="c360-event-head">
+              <b>{{ event.title }}</b>
+              <time>{{ event.at.strftime('%Y-%m-%d %H:%M') }}</time>
+            </div>
+            {% if event.detail %}<div class="c360-event-detail">{{ event.detail }}</div>{% endif %}
+            <div class="c360-event-meta">操作人：{{ event.actor }}</div>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        <div class="c360-empty">暂无客户历程。建档、跟进、阶段或归属变化后会自动汇入这里。</div>
+        {% endif %}
       </div>
-      {% else %}
-      <div class="muted small">暂无关联客户。可在客户编辑页的「关联客户」区按名称 / 税号检索建立。</div>
+
+      <div class="card">
+        <h2 class="c360-section-title">
+          跟进记录
+          <span class="muted small">{{ followups|length }} 条</span>
+          <span class="spacer"></span>
+          {% if can_followup_scope %}
+          <button class="btn ghost sm" type="button" data-dialog-open="followupDialog">新增跟进</button>
+          {% endif %}
+        </h2>
+
+        {% if upgrade_prompt %}
+        <div class="card mt16" style="border-color:var(--warn)">
+          <b style="color:var(--warn)">是否升级为意向阶段？（V1.3 R5-4）</b>
+          <div class="muted small" style="margin-top:4px">{{ upgrade_message }}</div>
+          <div class="muted small" style="margin-top:6px">待保存进展：{{ upgrade_prompt.way }} · {{ upgrade_prompt.content }} · 下次跟进 {{ upgrade_prompt.next_at }}</div>
+          <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt8" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="way" value="{{ upgrade_prompt.way }}">
+            <input type="hidden" name="content" value="{{ upgrade_prompt.content }}">
+            <input type="hidden" name="next_at" value="{{ upgrade_prompt.next_at }}">
+            <input type="hidden" name="follow_date" value="{{ upgrade_prompt.follow_date }}">
+            <button class="btn sm" type="submit" name="upgrade_choice" value="yes">确认升级为意向并保存进展</button>
+            <button class="btn ghost sm" type="submit" name="upgrade_choice" value="no">不升级，仅保存进展</button>
+          </form>
+        </div>
+        {% endif %}
+
+        <div class="tl">
+          {% for f in followups %}
+          <div class="tl-i {{ 'on' if loop.first }}">
+            <b>{{ f.way or '跟进' }}</b>
+            <span>
+              {{ f.follow_date }} ·
+              填写人 {{ (f.user.real_name if f.user else (f.owner_name or (f.owner.real_name if f.owner else '—'))) }}
+              {% if f.created_at %}· 录入 {{ f.created_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}
+            </span>
+            <div class="tx">{{ f.content or '—' }}</div>
+            {% set next_time = f.next_at or f.next_date %}
+            {% if next_time %}<div style="font-size:12px;color:var(--gold);margin-top:3px">下次跟进：{{ next_time }}</div>{% endif %}
+
+            {% if f.corrected_from %}
+            {% set origin = followup_map.get(f.corrected_from) if followup_map is defined else None %}
+            <div style="margin-top:5px">
+              <span class="badge warn">更正记录</span>
+              <span class="muted small">
+                更正自 {{ origin.follow_date if origin else ('记录 #' ~ f.corrected_from) }}；
+                更正原因：{{ f.correction_reason or '—' }}
+              </span>
+              {% if origin %}
+              <div class="muted small" style="margin-top:3px">
+                原内容（保留）：{{ origin.content or '—' }}
+                <span class="muted">（{{ origin.way or '—' }}，填写人 {{ origin.owner_name or '—' }}）</span>
+              </div>
+              {% endif %}
+            </div>
+            {% endif %}
+
+            {% set atts = followup_atts.get(f.id, []) %}
+            {% if atts %}
+            <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
+              {% for a in atts %}
+              <a class="badge" href="{{ url_for('attachments.download', aid=a.id) }}" title="{{ a.original_name }}">{{ a.original_name|truncate(18, True) }}</a>
+              {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if can_followup_scope %}
+            <div style="display:flex;align-items:center;gap:10px;margin-top:4px;flex-wrap:wrap">
+              <details>
+                <summary class="btn link sm" style="font-size:12px">附件（{{ atts|length }}）</summary>
+                <form method="post" action="{{ url_for('customers.upload_followup_attachment', cid=customer.id, fid=f.id) }}" enctype="multipart/form-data" class="mt8" style="display:flex;gap:6px;align-items:center">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="file" name="file" required style="max-width:210px">
+                  <button class="btn sm" type="submit">上传</button>
+                </form>
+              </details>
+              {% if f.id in editable_followup_ids %}
+              <details>
+                <summary class="btn link sm" style="color:var(--accent);font-size:12px">更正</summary>
+                <form method="post" action="{{ url_for('customers.correct_followup', cid=customer.id, fid=f.id) }}" class="mt8" style="display:grid;gap:6px;max-width:420px">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input name="way" value="{{ f.way or '' }}" placeholder="跟进方式 *" required>
+                  <input name="next_at" value="{{ (f.next_at or f.next_date).strftime('%Y-%m-%d') if (f.next_at or f.next_date) else '' }}" placeholder="下次跟进时间 *" required>
+                  <textarea name="content" rows="2" minlength="10" placeholder="更正后的内容摘要（≥10 字）*" required>{{ f.content or '' }}</textarea>
+                  <input name="correction_reason" placeholder="更正原因 *（原内容会保留）" required>
+                  <button class="btn sm" type="submit">保存更正（保留原内容）</button>
+                </form>
+              </details>
+              <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认作废该条跟进记录？记录会保留痕迹，可在操作日志中追溯。')" style="margin:0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">作废</button>
+              </form>
+              {% else %}
+              <span class="muted small" style="font-size:11.5px">由 {{ f.owner_name or '他人' }} 录入，仅本人/客户责任人可更正或作废</span>
+              {% endif %}
+            </div>
+            {% elif atts %}
+            <div class="muted small" style="font-size:11.5px">附件 {{ atts|length }} 个</div>
+            {% endif %}
+          </div>
+          {% else %}
+          <div class="c360-empty">
+            {% if can_followup_scope %}
+            <button class="btn sm" type="button" data-dialog-open="followupDialog">记录第一次跟进</button>
+            {% else %}
+            暂无跟进记录
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>联系人 <span class="muted small">{{ contacts|length }} 人</span></h2>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>姓名</th><th>职务</th><th>电话</th><th>邮箱</th><th style="width:76px">主联系人</th><th style="width:56px"></th></tr></thead>
+            <tbody>
+              {% for c in contacts %}
+              <tr>
+                <td><b>{{ c.name }}</b></td>
+                <td>{{ c.position or '—' }}</td>
+                <td class="mono nowrap">{{ c.phone or '—' }}</td>
+                <td class="mono">{{ c.email or '—' }}</td>
+                <td>{% if c.is_primary %}<span class="badge gold">主</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
+                <td class="actions">
+                  {% if can_edit_scope %}
+                  <form method="post" action="{{ url_for('customers.delete_contact', cid=customer.id, contact_id=c.id) }}" onsubmit="return confirm('确认删除该联系人？')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% else %}<tr><td colspan="6" class="muted small">暂无联系人</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if can_edit_scope %}
+        <details class="mt16" style="border-top:1px solid var(--line-2);padding-top:14px">
+          <summary>添加联系人</summary>
+          <form method="post" action="{{ url_for('customers.add_contact', cid=customer.id) }}" class="mt8">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="form-grid cols-3">
+              <div class="field"><label>姓名 *</label><input name="name" required></div>
+              <div class="field"><label>职务</label><input name="position"></div>
+              <div class="field"><label>电话</label><input name="phone"></div>
+              <div class="field"><label>邮箱</label><input name="email"></div>
+              <div class="field" style="justify-content:flex-end"><label class="check-line"><input type="checkbox" name="is_primary" value="1"> 设为主联系人</label></div>
+            </div>
+            <button class="btn sm mt8" type="submit">保存联系人</button>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h2>工商与联系信息</h2>
+        <dl class="dl">
+          <dt>信用代码</dt><dd class="mono">{{ customer.credit_code or '—' }}</dd>
+          <dt>税号</dt><dd class="mono">{{ customer.tax_no or '—' }}</dd>
+          <dt>地区编码</dt><dd class="mono">{{ customer.region_code or '—' }}</dd>
+          <dt>客户等级</dt><dd>{{ customer.level or '—' }}</dd>
+          <dt>客户类型</dt><dd>{{ customer.type or '—' }}</dd>
+          <dt>所属行业</dt><dd>{{ customer.industry or '—' }}</dd>
+          <dt>注册地址</dt><dd class="span3" style="font-weight:400;color:var(--ink-2)">{{ customer.address or '—' }}</dd>
+          <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
+            {% if linked_supplier %}
+            同一单位也是供应商：<a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" style="color:var(--accent);font-weight:600">{{ linked_supplier.name }}</a>
+            <span class="muted small">（{{ linked_supplier.supplier_no }}，名称/信用代码/地址/地区双向同步）</span>
+            {% else %}<span class="muted">仅客户档案</span>{% endif %}
+          </dd>
+          <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ customer.remark or '—' }}</dd>
+        </dl>
+      </div>
+
+      {% if cf_rows %}
+      <div class="card">
+        <h2>扩展信息 <span class="muted small">{{ cf_rows|length }} 项</span>
+          {% if current_user.has_permission('customer','edit') %}
+          <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('custom_fields.list_fields') }}">调整字段</a>
+          {% endif %}
+        </h2>
+        <dl class="dl">
+          {% for label, value, ftype in cf_rows %}
+          <dt>{{ label }}</dt>
+          <dd class="{{ 'span3' if ftype == 'textarea' }}" {% if ftype != 'textarea' %}style="font-weight:400"{% endif %}>{{ value or '—' }}</dd>
+          {% endfor %}
+        </dl>
+      </div>
       {% endif %}
+
+      {% set rel_rows = relation_rows if relation_rows is defined else [] %}
+      {% set rel_max = relation_max if relation_max is defined else 20 %}
+      {% macro relation_row(r) %}
+      <div class="rel-row" style="align-items:flex-start">
+        <div class="rr-b">
+          <b>
+            {% if r.invalid %}
+            {{ r.name }}
+            {% else %}
+            <a href="{{ url_for('customers.relation_open', cid=customer.id, rid=r.relation_id) }}">{{ r.name }}</a>
+            {% endif %}
+          </b>
+          <div class="sub2">
+            {{ r.relation_desc }}{% if r.region %} · {{ r.region }}{% endif %}
+            {% if r.state_label %}
+            <span class="badge {{ 'danger' if r.invalid else 'warn' }}" style="margin-left:6px">{{ r.state_label }}</span>
+            {% endif %}
+          </div>
+          {% if r.can_manage and not r.invalid %}
+          <div style="display:flex;gap:8px;align-items:center;margin-top:5px;flex-wrap:wrap">
+            <form method="post" action="{{ url_for('customers.relation_update_desc', cid=customer.id, rid=r.relation_id) }}"
+                  style="display:flex;gap:6px;align-items:center;margin:0">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input name="relation_desc" value="{{ r.relation_desc }}" maxlength="50" style="height:28px;font-size:12.5px;max-width:220px">
+              <button class="btn link sm" type="submit" style="font-size:12px">改描述</button>
+            </form>
+            <form method="post" action="{{ url_for('customers.relation_remove', cid=customer.id, rid=r.relation_id) }}"
+                  onsubmit="return confirm('确认解除与「{{ r.name }}」的关联？双方卡片会同时移除，操作会写日志。')" style="margin:0">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">解除</button>
+            </form>
+          </div>
+          {% endif %}
+        </div>
+        {% if not r.invalid %}
+        <a class="btn ghost sm" style="height:26px;flex:none"
+           href="{{ url_for('customers.relation_open', cid=customer.id, rid=r.relation_id) }}"
+           title="{{ '查看关联客户完整档案' if r.can_view_detail else '需对方客户在您的数据范围内；无权时将提示并停留在本页' }}">查看详情</a>
+        {% endif %}
+      </div>
+      {% endmacro %}
+      <div class="card">
+        <h2>关联客户 <span class="muted small">{{ rel_rows|length }} / {{ rel_max }} 条</span>
+          {% if relation_entry is defined and relation_entry %}
+          <a class="btn ghost sm" style="float:right;height:26px"
+             href="{{ url_for('customers.edit_customer', cid=customer.id) }}">去编辑页建立关联</a>
+          {% endif %}
+        </h2>
+        {% if rel_rows %}
+        {% for r in rel_rows[:3] %}{{ relation_row(r) }}{% endfor %}
+        {% if rel_rows|length > 3 %}
+        <details class="mt8">
+          <summary class="btn ghost sm" style="display:inline-block">查看全部（{{ rel_rows|length }} 条）</summary>
+          <div style="margin-top:8px">
+            {% for r in rel_rows[3:] %}{{ relation_row(r) }}{% endfor %}
+          </div>
+        </details>
+        {% endif %}
+        <div class="muted small mt8">
+          关联为双向单条记录，不改变归属、不计业绩、不进回收与健康度统计；查看详情会再次校验对方客户的数据范围。
+        </div>
+        {% else %}
+        <div class="muted small">暂无关联客户。可在客户编辑页的「关联客户」区按名称 / 税号检索建立。</div>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h2>客户资料附件 <span class="muted small">{{ attachments|length }} 份</span></h2>
+        {% for a in attachments %}
+        <div class="file">
+          <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
+          <div class="fn"><b><a href="{{ url_for('attachments.download', aid=a.id) }}">{{ a.original_name }}</a></b><span>{{ (a.size/1024)|round(1) }} KB</span></div>
+        </div>
+        {% else %}<div class="muted small">暂无附件</div>{% endfor %}
+        {% if can_attach_scope %}
+        <form method="post" action="{{ url_for('customers.upload_attachment', cid=customer.id) }}" enctype="multipart/form-data" class="mt16">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% call file_upload('file', 'custFile', required=True, empty='未选择文件',
+                hint='支持 PDF / 图片 / Word / Excel / 压缩包，单个文件不超过 20MB。') %}
+            <button class="btn sm" type="submit">上传</button>
+          {% endcall %}
+        </form>
+        {% endif %}
+      </div>
+
+      {% if module_enabled('contract') %}
+      <div class="card">
+        <h2>关联合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
+        {% for c in contracts %}
+        <div class="rel-row">
+          <div class="rr-b">
+            <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
+            <div class="sub2">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
+          </div>
+          <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}">{{ c.display_status }}</span>
+        </div>
+        {% else %}
+        <div class="empty" style="padding:26px 10px">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
+          <p>暂无关联合同</p>
+          <span>登记合同时选中本客户，或填写与档案同名的对方单位即可自动关联</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if module_enabled('sample') %}
+      {% set sample_rows = customer.sample_mails if customer.sample_mails is defined else [] %}
+      <div class="card">
+        <h2>历史寄样记录 <span class="muted small">{{ sample_rows|length }} 条</span>
+          <a class="muted small" style="float:right" href="{{ url_for('samples.list_samples', customer_id=customer.id) }}">在台账中查看全部</a>
+        </h2>
+        {% for s in sample_rows[:10] %}
+        <div class="rel-row">
+          <div class="rr-b">
+            <b>
+              {% for it in s.items %}{{ it.product_name or '（未填样品）' }}{% if it.qty is not none %} × {{ it.qty_label }}{% endif %}{% if it.unit %} {{ it.unit }}{% endif %}{{ '、' if not loop.last }}{% endfor %}
+            </b>
+            <div class="sub2">
+              {{ s.started_at.strftime('%Y-%m-%d') if s.started_at else (s.created_at.strftime('%Y-%m-%d') if s.created_at else '—') }}
+              {% if s.applicant_name %} · 申请人 {{ s.applicant_name }}{% endif %}
+              {% if s.tracking_no %} · {{ s.carrier or '快递' }} {{ s.tracking_no }}{% endif %}
+            </div>
+          </div>
+          <span class="badge {{ 'ok' if s.approval_status=='已通过' else 'warn' if s.approval_status=='审批中' else 'danger' if s.approval_status in ['已拒绝','已撤销','已终止'] else '' }}">{{ s.approval_status or '—' }}</span>
+        </div>
+        {% else %}
+        <div class="muted small">暂无寄样记录（同步到该客户的样品快递审批后自动显示）</div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="c360-stack">
+      <div class="card">
+        <h2>归属与协作</h2>
+        <div class="c360-owner-row">
+          <div class="c360-person">{{ (customer.owner_name or '—')[0] }}</div>
+          <div>
+            <b>{{ customer.owner_name or (customer.owner.real_name if customer.owner else '未分配') }}</b>
+            <span>主负责人 · {{ customer.dept.name if customer.dept else '无归属部门' }}</span>
+          </div>
+        </div>
+
+        {% set coowner_rows = active_coowners %}
+        {% set coowner_user_ids = coowner_rows | map(attribute='user_id') | list %}
+        {% set may_manage_coowners = can_manage_coowners(customer) %}
+        <div class="tbl-wrap mt16">
+          <table>
+            <thead><tr><th>协办人</th><th>部门</th><th>添加时间</th><th style="width:56px"></th></tr></thead>
+            <tbody>
+              {% for co in coowner_rows %}
+              <tr>
+                <td><b>{{ co.user.real_name if co.user else '—' }}</b>{% if co.user_id == current_user.id %}<span class="badge gold" style="margin-left:5px">我</span>{% endif %}</td>
+                <td>{{ co.user.dept.name if co.user and co.user.dept else '—' }}</td>
+                <td class="muted small nowrap">{{ co.added_at.strftime('%Y-%m-%d') if co.added_at else '—' }}</td>
+                <td class="actions">
+                  {% if may_manage_coowners and co.user_id != current_user.id %}
+                  <form method="post" action="{{ url_for('crm.coowner_remove', cid=customer.id, coowner_id=co.id) }}" onsubmit="return confirm('确认解除该协办人？')">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn link sm" type="submit" style="color:var(--danger)">解除</button>
+                  </form>
+                  {% else %}<span class="muted small">—</span>{% endif %}
+                </td>
+              </tr>
+              {% else %}<tr><td colspan="4" class="muted small">暂无协办人（0～{{ coowner_quota() }} 人）</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if may_manage_coowners %}
+          {% if coowner_rows|length >= coowner_quota() %}
+          <div class="muted small mt8">已达上限（{{ coowner_quota() }} 人）：请先解除一名协办人再添加。</div>
+          {% else %}
+          <details class="mt16" style="border-top:1px solid var(--line-2);padding-top:14px">
+            <summary>添加协办</summary>
+            <form method="post" action="{{ url_for('crm.coowner_add', cid=customer.id) }}" class="mt8">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="field"><label>选择本部门员工</label>
+                <select name="user_id" required>
+                  <option value="">请选择员工</option>
+                  {% for u in users if u.id != customer.owner_id and u.id not in coowner_user_ids %}
+                  <option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <button class="btn sm mt8" type="submit">添加协办</button>
+            </form>
+          </details>
+          {% endif %}
+        {% else %}
+        <div class="muted small mt8">协办关系由部门经理或总经理维护；协办人不可自行退出。</div>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h2 class="c360-section-title">
+          阶段进度
+          <span class="badge">{{ customer.stage or '线索' }}</span>
+          <span class="spacer"></span>
+          {% if can_stage_scope %}
+          <button class="btn ghost sm" type="button" data-dialog-open="stageDialog">推进阶段</button>
+          {% endif %}
+        </h2>
+        <div class="c360-progress" aria-label="客户阶段进度">
+          {% for s in stages %}
+          {% set state = 'done' if loop.index0 < stage_position else ('current' if loop.index0 == stage_position else '') %}
+          <div class="c360-step {{ state }}">
+            <i></i>
+            <span>{{ s }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="muted small">
+          {% if stage_history %}
+          {% set last_change = stage_history[0] %}
+          最近变更：{{ last_change.from_stage or '—' }} → {{ last_change.to_stage }}（{{ last_change.operator_name or '—' }}，{{ last_change.created_at.strftime('%Y-%m-%d %H:%M') if last_change.created_at else '—' }}）
+          {% else %}
+          尚无阶段流水，建档默认「线索」。
+          {% endif %}
+        </div>
+        {% if stage_history %}
+        <details class="mt16" style="border-top:1px solid var(--line-2);padding-top:12px">
+          <summary>查看阶段流水（{{ stage_history|length }}）</summary>
+          <div class="tbl-wrap mt8">
+            <table>
+              <thead><tr><th>前后值</th><th>操作人</th><th>原因</th><th>时间</th></tr></thead>
+              <tbody>
+                {% for h in stage_history %}
+                <tr>
+                  <td><b>{{ h.from_stage or '—' }}</b> <span class="muted">→</span> <b>{{ h.to_stage }}</b></td>
+                  <td>{{ h.operator_name or '—' }}</td>
+                  <td>{{ h.reason or '—' }}</td>
+                  <td class="muted small nowrap">{{ h.created_at.strftime('%Y-%m-%d %H:%M') if h.created_at else '—' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+        {% endif %}
+      </div>
+
+      <div class="card">
+        <h2>开放事项 <span class="muted small">{{ open_items|length }} 项</span></h2>
+        {% if open_items %}
+        <div class="c360-open-list">
+          {% for item in open_items %}
+          <div class="c360-open-item" data-kind="{{ item.kind }}">
+            <i></i>
+            <div>
+              <b>{{ item.title }}</b>
+              <span>{{ item.detail }}</span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="c360-empty">暂无待审批、逾期跟进或资料待补全事项。</div>
+        {% endif %}
+      </div>
     </div>
   </div>
 </div>
+
+{% if can_followup_scope %}
+<dialog class="c360-dialog" id="followupDialog">
+  <div class="c360-dialog-head">
+    <h2>记录客户跟进</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    <p class="c360-dialog-note">跟进方式、内容摘要（不少于 10 字）和下次跟进时间均为必填。填写「已洽谈 / 已报价 / 已打样」类进展时，系统会先询问是否升级为意向阶段。</p>
+    <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field"><label>跟进日期 *</label><input type="date" name="follow_date" value="{{ today }}" required></div>
+        <div class="field"><label>跟进方式 *</label><input name="way" placeholder="电话 / 走访 / 邮件" required></div>
+        <div class="field"><label>下次跟进时间 *</label><input name="next_at" type="date" required></div>
+        <div class="field full"><label>内容摘要 *（不少于 10 字）</label><textarea name="content" rows="4" minlength="10" required></textarea></div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn sm c360-primary" type="submit">保存跟进</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+
+{% if can_stage_scope %}
+<dialog class="c360-dialog" id="stageDialog">
+  <div class="c360-dialog-head">
+    <h2>推进客户阶段</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    <p class="c360-dialog-note">只显示当前目标阶段需要的字段。普通阶段变更不改变归属；判为无效会按 V1.3 R1-13 释放到公共池无效客户区。</p>
+    <form method="post" action="{{ url_for('customers.change_stage', cid=customer.id) }}" id="stageChangeForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field full">
+          <label>目标阶段 *</label>
+          <select name="stage" id="stageTarget" required
+                  data-from-stage="{{ customer.stage or '线索' }}"
+                  data-actor-owner="{{ '1' if current_user.id == customer.owner_id else '0' }}">
+            <option value="">请选择目标阶段</option>
+            {% for s in stages %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field" data-stage-field="deal" hidden><label>成交日期 *</label><input type="date" name="deal_date"></div>
+        <div class="field" data-stage-field="deal" hidden><label>判定依据 *</label><input name="basis" placeholder="如：已签合同 / 已付定金 / 中标通知"></div>
+        <div class="field full" data-stage-field="invalid" hidden>
+          <label>无效客户释放原因 *</label>
+          <select name="release_reason">
+            {% for r in invalid_reason_options %}<option value="{{ r.code }}">{{ r.name }}（无效客户区）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field full" data-stage-field="confirm" hidden>
+          <label class="check-line"><input type="checkbox" name="manager_confirmed" value="1"> 本人确认执行本次回退（仅本部门经理 / 总经理可提交）</label>
+        </div>
+        <div class="field full" data-stage-field="reason" hidden>
+          <label>阶段变更原因 *</label>
+          <textarea name="reason" rows="3" placeholder="说明变更依据；修改他人已标记阶段或判无效时必须填写"></textarea>
+        </div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn sm c360-primary" type="submit">确认变更阶段</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+
+{% if direct_release_allowed or apply_release_allowed %}
+<dialog class="c360-dialog" id="releaseDialog">
+  <div class="c360-dialog-head">
+    <h2>{{ '释放客户' if direct_release_allowed else '申请释放客户' }}</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    {% if direct_release_allowed %}
+    <div class="c360-danger-note">直接释放会立即清空主负责人和协办关系，客户进入公共客户池；原因会写入归属流水。此动作需要二次确认。</div>
+    <form method="post" action="{{ url_for('crm.release', cid=customer.id) }}"
+          onsubmit="return confirm('确认直接释放该客户到公共客户池？此操作会立即变更归属。')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field">
+          <label>释放原因 *</label>
+          <select name="reason" required>
+            <option value="">请选择原因</option>
+            {% for item in release_reason_items() %}<option value="{{ item.code }}">{{ item.name }}（{{ item.zone }}）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>备注</label><textarea name="note" rows="3" maxlength="500" placeholder="补充释放说明"></textarea></div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn danger sm" type="submit">确认直接释放</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+    {% elif apply_release_allowed %}
+    <div class="c360-danger-note">申请提交后进入部门经理审批；审批完成前客户归属和协办关系保持不变。</div>
+    <form method="post" action="{{ url_for('crm.release_apply', cid=customer.id) }}"
+          onsubmit="return confirm('确认提交释放申请？审批完成前客户归属不会改变。')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field">
+          <label>释放原因 *</label>
+          <select name="reason" required>
+            <option value="">请选择原因</option>
+            {% for item in release_reason_items() %}<option value="{{ item.code }}">{{ item.name }}（{{ item.zone }}）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>备注</label><textarea name="note" rows="3" maxlength="500" placeholder="补充申请说明"></textarea></div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn danger sm" type="submit">确认提交申请</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+</dialog>
+{% endif %}
+
+{% if can_delete %}
+<dialog class="c360-dialog" id="deleteDialog">
+  <div class="c360-dialog-head">
+    <h2>删除客户</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    <div class="c360-danger-note">此操作执行逻辑删除并保留历史：客户、协办、关联、跟进和阶段流水不会物理清除。操作会写入审计日志，且需要二次确认。</div>
+    <form method="post" action="{{ url_for('customers.delete_customer', cid=customer.id) }}"
+          onsubmit="return confirm('确认逻辑删除该客户？删除后列表和详情不再显示，但历史记录仍保留。')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="confirm" value="1">
+      <div class="field">
+        <label>删除原因 *（不超过 200 字）</label>
+        <textarea name="reason" rows="4" maxlength="200" required placeholder="请填写删除原因">{{ delete_reason if delete_reason is defined else '' }}</textarea>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn danger sm" type="submit">确认逻辑删除</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+
+<script>
+(function () {
+  var root = document.querySelector('.c360-page');
+  if (!root) return;
+
+  function closeDialog(dialog) {
+    if (dialog && typeof dialog.close === 'function') dialog.close();
+  }
+
+  root.querySelectorAll('[data-dialog-open]').forEach(function (trigger) {
+    trigger.addEventListener('click', function () {
+      var dialog = document.getElementById(trigger.getAttribute('data-dialog-open'));
+      if (!dialog) return;
+      var more = trigger.closest('.c360-more');
+      if (more) more.open = false;
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', 'open');
+    });
+  });
+
+  document.querySelectorAll('.c360-dialog [data-dialog-close]').forEach(function (trigger) {
+    trigger.addEventListener('click', function () {
+      closeDialog(trigger.closest('dialog'));
+    });
+  });
+
+  document.querySelectorAll('.c360-dialog').forEach(function (dialog) {
+    dialog.addEventListener('click', function (event) {
+      if (event.target === dialog) closeDialog(dialog);
+    });
+  });
+
+  document.addEventListener('click', function (event) {
+    document.querySelectorAll('.c360-more[open]').forEach(function (more) {
+      if (!more.contains(event.target)) more.open = false;
+    });
+  });
+
+  var stageSelect = document.getElementById('stageTarget');
+  var stageForm = document.getElementById('stageChangeForm');
+  if (!stageSelect || !stageForm) return;
+
+  var fieldGroups = stageForm.querySelectorAll('[data-stage-field]');
+  var activeStages = ['线索', '意向', '成交'];
+
+  function setGroupEnabled(name, enabled, requiredSelector) {
+    stageForm.querySelectorAll('[data-stage-field="' + name + '"]').forEach(function (group) {
+      group.hidden = !enabled;
+      group.querySelectorAll('input, select, textarea').forEach(function (control) {
+        control.disabled = !enabled;
+        if (requiredSelector && control.matches(requiredSelector)) {
+          control.required = enabled;
+        }
+      });
+    });
+  }
+
+  function syncStageFields() {
+    var target = stageSelect.value;
+    var from = stageSelect.getAttribute('data-from-stage') || '';
+    var actorIsOwner = stageSelect.getAttribute('data-actor-owner') === '1';
+    var requiresDeal = target === '成交';
+    var requiresInvalid = target === '无效';
+    var requiresConfirm = (from === '成交' && target === '意向')
+      || (from === '停业' && activeStages.indexOf(target) >= 0);
+    var requiresReason = requiresInvalid || requiresConfirm || !actorIsOwner;
+
+    setGroupEnabled('deal', requiresDeal, 'input');
+    setGroupEnabled('invalid', requiresInvalid, 'select');
+    setGroupEnabled('confirm', requiresConfirm, 'input[type="checkbox"]');
+    setGroupEnabled('reason', requiresReason, 'textarea');
+  }
+
+  stageSelect.addEventListener('change', syncStageFields);
+  syncStageFields();
+
+  stageForm.addEventListener('submit', function (event) {
+    if (stageSelect.value === '无效'
+        && !confirm('判为无效会释放客户到公共池无效客户区，并清空当前主负责人和协办关系。确认继续？')) {
+      event.preventDefault();
+    }
+  });
+})();
+</script>
 {% endblock %}
