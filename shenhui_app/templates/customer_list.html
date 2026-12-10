@@ -55,7 +55,7 @@
 <form method="get" class="fbar cl-filter-bar" role="search" aria-label="客户筛选">
   <input type="hidden" name="scope" value="{{ scope }}">
   <div class="fb-i grow">
-    <input name="q" value="{{ filters.get('q','') }}" placeholder="客户名称 / 编号 / 信用代码 / 联系人" aria-label="关键词">
+    <input name="q" value="{{ filters.get('q','') }}" placeholder="客户名称 / 编号" aria-label="关键词">
   </div>
   <div class="fb-i">
     <select name="type" aria-label="客户类型">
@@ -74,6 +74,29 @@
       <option value="">全部部门</option>
       {% for d in filter_depts %}<option value="{{ d.id }}" {{ 'selected' if filters.get('dept_id','') == (d.id|string) }}>{{ d.name }}</option>{% endfor %}
     </select>
+  </div>
+  <div class="fb-i">
+    <select name="owner_id" aria-label="主负责人">
+      <option value="">全部负责人</option>
+      {% for u in filter_owners %}<option value="{{ u.id }}" {{ 'selected' if filters.get('owner_id','') == (u.id|string) }}>{{ u.real_name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
+    <input type="date"
+           name="updated_after"
+           value="{{ filters.get('updated_after','') }}"
+           title="更新时间起（含当天）"
+           aria-label="更新时间起">
+  </div>
+  <div class="fb-i">
+    <input type="number"
+           name="stale_min"
+           min="1"
+           step="1"
+           value="{{ filters.get('stale_min','') }}"
+           placeholder="停滞≥N天"
+           title="停滞天数不少于 N 天"
+           aria-label="停滞天数不少于">
   </div>
   <div class="fb-i cl-region-picker-wrap">
     <input name="region"
@@ -160,9 +183,11 @@
       <th style="width:80px">状态</th>
       <th style="width:72px">阶段</th>
       <th style="width:88px">停滞天数</th>
+      <th style="min-width:220px">最新进展</th>
       {% for f in cf_cols %}<th style="width:120px" title="{{ f.label }}">{{ f.label }}</th>{% endfor %}
       <th class="right" style="width:72px">合同</th>
       <th style="width:80px">责任人</th>
+      <th style="min-width:150px">协办人</th>
       <th style="width:84px"></th>
     </tr></thead>
     <tbody>
@@ -175,7 +200,7 @@
         <td>
           <b><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">{{ c.name }}</a></b>
           {% if c.id in linked_supplier_ids %}<span class="tag ac" style="margin-left:5px">兼供应商</span>{% endif %}
-          {% if c.id in coowner_ids %}<span class="tag" style="margin-left:5px">协办</span>{% endif %}
+          {% if c.id in coowner_ids %}<span class="tag" style="margin-left:5px">我协办</span>{% endif %}
           {% if c.credit_code %}<div class="sub2 mono">{{ c.credit_code }}</div>{% endif %}
         </td>
         <td>
@@ -187,19 +212,32 @@
         <td><span class="badge {{ 'ok' if c.status=='合作中' else '' }}">{{ c.status }}</span></td>
         <td class="nowrap">{% if c.stage %}<span class="badge">{{ c.stage }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
         <td class="nowrap num">{% set d = stale_days.get(c.id) %}{% if d is none %}<span class="muted small">—</span>{% else %}{{ d }} 天{% endif %}</td>
+        {% set lf = latest_followups.get(c.id) %}
+        {% set lf_summary = ((lf.content or '')|replace('\n', ' ')|replace('\r', ' ')|trim) if lf else '' %}
+        <td class="cl-latest"{% if lf_summary %} title="{{ lf_summary }}"{% endif %}>
+          {% if lf %}
+          <span class="nowrap">{% if lf.way %}{{ lf.way }} · {% endif %}{{ lf.follow_date.strftime('%Y-%m-%d') }}{% if lf_summary %} · {{ lf_summary[:20] }}{% if lf_summary|length > 20 %}…{% endif %}{% endif %}</span>
+          {% else %}<span class="muted small">—</span>{% endif %}
+        </td>
         {% set vals = cf_map.get(c.id, {}) %}
         {% for f in cf_cols %}
         <td class="cf-cell" title="{{ vals.get(f.field_key, '') }}">{{ vals.get(f.field_key, '') or '—' }}</td>
         {% endfor %}
         <td class="right num money-inline" style="font-family:var(--fm);font-weight:600;font-size:13px">{{ c.contracts|length }}</td>
         <td class="nowrap">{{ c.owner_name or (c.owner.real_name if c.owner else '—') }}</td>
+        {% set names = coowner_names.get(c.id, []) %}
+        <td class="cl-coowners">
+          {% if names %}
+          <span class="nowrap" title="{{ names|join('、') }}">{{ names[:3]|join('、') }}{% if names|length > 3 %} 等 {{ names|length }} 人{% endif %}</span>
+          {% else %}<span class="muted small">—</span>{% endif %}
+        </td>
         <td class="actions nowrap">
           <a href="{{ url_for('customers.customer_detail', cid=c.id) }}">详情</a>
           {% if current_user.has_permission('customer','edit') %}<a href="{{ url_for('customers.edit_customer', cid=c.id) }}" onclick="shOpen('{{ url_for('customers.edit_customer', cid=c.id) }}?embed=1','编辑客户');return false">编辑</a>{% endif %}
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="{{ 13 + cf_cols|length }}">
+      <tr><td colspan="{{ 14 + cf_cols|length }}">
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16.5 8.5h4M18.5 6.5v4"/></svg>
           <p>没有符合条件的客户</p>

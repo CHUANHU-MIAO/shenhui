@@ -1,6 +1,6 @@
 """客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
                    request, send_file, session, url_for)
@@ -371,13 +371,41 @@ def _save_files_for(customer):
 
 
 
+def _parse_iso_date(raw):
+    """解析 ``YYYY-MM-DD``；空值或非法值返回 ``None``（列表按"忽略"处理）。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _positive_int(raw):
+    """只接受正整数（``0`` / 负数 / 小数 / 非数字一律视为非法）。"""
+    raw = (raw or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return None
+
+
 def _apply_customer_filters(query, args, *, include_stage=True):
-    """客户列表/导出的统一筛选口径（q/type/stage/dept_id/region_code，AND）。
+    """客户列表/导出的统一筛选口径（q/type/stage/dept_id/region_code/...，AND）。
 
     只作为**收窄条件**叠加在调用方已构造的可见范围查询之后，不改变数据范围；
     非法值一律忽略，不报 500。
+
+    新增（F1-2/F1-5）：
+      * ``owner_id``：主负责人精确匹配（下拉只列当前可见范围内的负责人）；
+      * ``updated_after``：``Customer.updated_at`` >= 该日 00:00；
+      * ``stale_min``：停滞天数 >= N，按 ``last_followup_at``，从未跟进按创建时间。
+
+    ``stale_min`` 与列表展示的停滞天数同源（``last_followup_at`` 由
+    ``refresh_last_followup_times`` 按有效进展最大时间维护），导出复用本函数
+    也会安全地按同一口径收窄。
     """
-    from sqlalchemy import or_
+    from sqlalchemy import func, or_
     from models import Customer
 
     q = (args.get("q") or "").strip()
@@ -396,12 +424,109 @@ def _apply_customer_filters(query, args, *, include_stage=True):
         query = query.filter(Customer.region_code == region_code)
     if dept_raw.isdigit():
         query = query.filter(Customer.dept_id == int(dept_raw))
+
+    owner_id = _positive_int(args.get("owner_id"))
+    if owner_id is not None:
+        query = query.filter(Customer.owner_id == owner_id)
+
+    updated_after = _parse_iso_date(args.get("updated_after"))
+    if updated_after is not None:
+        query = query.filter(
+            Customer.updated_at >= datetime.combine(updated_after, datetime.min.time())
+        )
+
+    stale_min = _positive_int(args.get("stale_min"))
+    if stale_min is not None:
+        # 从未跟进按创建时间；两者都为空的行不参与比较（SQL 三值逻辑自动排除）。
+        threshold = datetime.now() - timedelta(days=stale_min)
+        query = query.filter(
+            func.coalesce(Customer.last_followup_at, Customer.created_at) <= threshold
+        )
     return query
+
+
+def _latest_followup_map(customer_ids):
+    """批量取每个客户**最近一条有效进展**（一条 SQL，禁止 N+1）。
+
+    口径与 ``domain.customer.sort_followups`` 一致：按 ``follow_date`` 倒序，
+    同日再用 ``created_at`` / ``id`` 倒序；``status`` 为 NULL 视为有效。
+    用窗口函数 ``row_number()`` 按客户分区取首行（PostgreSQL 15，可移植）。
+    """
+    from sqlalchemy import func, or_
+    from models import CustomerFollowup
+
+    ids = list(customer_ids or [])
+    if not ids:
+        return {}
+    ranked = (
+        db.session.query(
+            CustomerFollowup.id.label("followup_id"),
+            func.row_number().over(
+                partition_by=CustomerFollowup.customer_id,
+                order_by=(
+                    CustomerFollowup.follow_date.desc(),
+                    CustomerFollowup.created_at.desc().nulls_last(),
+                    CustomerFollowup.id.desc(),
+                ),
+            ).label("rn"),
+        )
+        .filter(
+            CustomerFollowup.customer_id.in_(ids),
+            or_(CustomerFollowup.status == rules.FOLLOWUP_ACTIVE,
+                CustomerFollowup.status.is_(None)),
+        )
+        .subquery()
+    )
+    rows = (
+        CustomerFollowup.query
+        .join(ranked, CustomerFollowup.id == ranked.c.followup_id)
+        .filter(ranked.c.rn == 1)
+        .all()
+    )
+    return {row.customer_id: row for row in rows}
+
+
+def _coowner_names_map(customer_ids):
+    """批量取每个客户当前 active 协办人姓名（一条 SQL，禁止 N+1）。
+
+    返回 ``{customer_id: [姓名, ...]}``，按加入时间升序；姓名缺失时回落
+    ``username``，再回落 ``#用户ID``，保证列表不会出现空名。
+    """
+    from models import CustomerCoOwner, User
+
+    ids = list(customer_ids or [])
+    if not ids:
+        return {}
+    rows = (
+        db.session.query(
+            CustomerCoOwner.customer_id,
+            CustomerCoOwner.user_id,
+            User.real_name,
+            User.username,
+        )
+        .join(User, User.id == CustomerCoOwner.user_id)
+        .filter(
+            CustomerCoOwner.customer_id.in_(ids),
+            CustomerCoOwner.status == "active",
+        )
+        .order_by(
+            CustomerCoOwner.customer_id.asc(),
+            CustomerCoOwner.added_at.asc(),
+            CustomerCoOwner.id.asc(),
+        )
+        .all()
+    )
+    result = {}
+    for customer_id, user_id, real_name, username in rows:
+        result.setdefault(customer_id, []).append(
+            real_name or username or f"#{user_id}")
+    return result
 
 
 SAVED_VIEW_LIMIT = 20
 SAVED_VIEW_FILTER_KEYS = (
     "scope", "q", "type", "stage", "dept_id", "region", "region_code",
+    "owner_id", "updated_after", "stale_min",
 )
 SCOPE_LABELS = {
     "my": "我主负责",
@@ -472,6 +597,9 @@ def _clean_customer_filters(args, *, scope):
     dept_id = (args.get("dept_id") or "").strip()
     region = (args.get("region") or "").strip()
     region_code = (args.get("region_code") or "").strip()
+    owner_id = _positive_int(args.get("owner_id"))
+    updated_after = _parse_iso_date(args.get("updated_after"))
+    stale_min = _positive_int(args.get("stale_min"))
     return {
         "scope": scope,
         "q": q,
@@ -480,6 +608,9 @@ def _clean_customer_filters(args, *, scope):
         "dept_id": dept_id if dept_id.isdigit() else "",
         "region": region,
         "region_code": region_code,
+        "owner_id": str(owner_id) if owner_id is not None else "",
+        "updated_after": updated_after.isoformat() if updated_after else "",
+        "stale_min": str(stale_min) if stale_min is not None else "",
     }
 
 
@@ -636,7 +767,7 @@ def list_customers():
     from sqlalchemy import func
     from sqlalchemy.orm import selectinload
 
-    from models import Customer, Dept
+    from models import Customer, Dept, User
     role = role_of(current_user)
     scope = _resolve_customer_scope(request.args.get("scope"), role)
     filters = _clean_customer_filters(request.args, scope=scope)
@@ -652,6 +783,16 @@ def list_customers():
     filter_depts = (
         Dept.query.filter(Dept.id.in_(visible_dept_ids)).order_by(Dept.sort).all()
         if visible_dept_ids else []
+    )
+    # 主负责人下拉：同样只列当前可见客户中出现过的负责人（不暴露范围外的人）。
+    visible_owner_ids = [
+        row[0] for row in visible_query.with_entities(Customer.owner_id)
+        .filter(Customer.owner_id.isnot(None)).distinct().all()
+    ]
+    filter_owners = (
+        User.query.filter(User.id.in_(visible_owner_ids))
+        .order_by(User.real_name, User.id).all()
+        if visible_owner_ids else []
     )
     query = _apply_customer_scope(visible_query, scope)
     # 与导出共用同一筛选口径（q/type/stage/dept_id/region_code，AND）。
@@ -715,6 +856,9 @@ def list_customers():
     base_args = {k: v for k, v in filters.items() if v not in (None, "")}
     from models import CustomerCoOwner, PartyLink
     ids = [c.id for c in customers]
+    # F1-2/F1-5：最新进展 + 完整协办人各一条批量查询（禁止逐行查库）。
+    latest_followups = _latest_followup_map(ids)
+    coowner_names = _coowner_names_map(ids)
     linked_supplier_ids = {
         link.customer_id for link in PartyLink.query.filter(
             PartyLink.customer_id.in_(ids)).all()
@@ -738,6 +882,7 @@ def list_customers():
         types=CUSTOMER_TYPES,
         stages=svc.CUSTOMER_STAGES,
         filter_depts=filter_depts,
+        filter_owners=filter_owners,
         total=total,
         page_num=page_num,
         pages=pages,
@@ -745,6 +890,7 @@ def list_customers():
         filters=filters,
         has_filter=any(filters.get(key) for key in (
             "q", "type", "stage", "dept_id", "region", "region_code",
+            "owner_id", "updated_after", "stale_min",
         )) or scope != _default_customer_scope(role),
         scope=scope,
         scope_tabs=scope_tabs,
@@ -754,6 +900,8 @@ def list_customers():
         saved_view_filter_keys=SAVED_VIEW_FILTER_KEYS,
         linked_supplier_ids=linked_supplier_ids,
         coowner_ids=coowner_ids,
+        coowner_names=coowner_names,
+        latest_followups=latest_followups,
         stale_days=stale_days,
         cf_cols=cf_cols,
         cf_map=cf_map,
@@ -1697,6 +1845,9 @@ def export_customers():
             "stage": (request.args.get("stage") or "").strip(),
             "dept_id": (request.args.get("dept_id") or "").strip(),
             "region_code": (request.args.get("region_code") or "").strip(),
+            "owner_id": (request.args.get("owner_id") or "").strip(),
+            "updated_after": (request.args.get("updated_after") or "").strip(),
+            "stale_min": (request.args.get("stale_min") or "").strip(),
             "ids": selected_ids if has_selected_ids else [],
             "export_scope": export_scope_label(ctx),
             "role": ctx.role, "dept_id": ctx.dept_id,
