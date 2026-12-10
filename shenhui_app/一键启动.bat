@@ -13,7 +13,13 @@ echo ==============================================================
 echo.
 
 rem ---- 1. 定位 Python ----
+rem 优先用项目自带 .venv（依赖装在这里）；没有 venv 才回落到 PATH 里的 python。
 set "PYEXE="
+if exist "%~dp0..\.venv\Scripts\python.exe" (
+  rem 归一成绝对路径，避免 Python 对含 .. 的 exec_prefix 发出警告
+  for %%I in ("%~dp0..\.venv\Scripts\python.exe") do set "PYEXE=%%~fI"
+  goto :gotpython
+)
 for /f "tokens=*" %%P in ('where python 2^>nul') do (
   set "PYEXE=%%P"
   goto :gotpython
@@ -26,7 +32,7 @@ if "%PYEXE%"=="" (
 echo [1/5] Python: %PYEXE%
 
 rem ---- 2. 依赖检查；缺失则自动安装，代理失效时自动清代理重试 ----
-"%PYEXE%" -c "import flask, flask_login, flask_sqlalchemy, flask_wtf, openpyxl, waitress, psycopg" >nul 2>nul
+"%PYEXE%" -c "import flask, flask_login, flask_sqlalchemy, flask_wtf, openpyxl, waitress, psycopg, argon2" >nul 2>nul
 if errorlevel 1 (
   echo [2/5] 依赖不完整，正在安装（首次可能需要几分钟）...
   "%PYEXE%" -m pip install -r requirements.txt
