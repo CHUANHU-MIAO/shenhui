@@ -192,6 +192,8 @@ class PoolClaimsUiTest(unittest.TestCase):
             db.session.get(Customer, customer.id),
             db.session.get(User, claimant.id),
             actor=db.session.get(User, claimant.id),
+            reason="客户与公司业务匹配，计划持续跟进",
+            followup_plan="本周电话确认需求，下周安排拜访",
         )
         return row
 
@@ -475,14 +477,36 @@ class PoolClaimsUiTest(unittest.TestCase):
             self.assertEqual(no_token.status_code, 400)
             with_token = client.post(
                 f"/crm/public/{customer.id}/claim",
-                data={"csrf_token": match.group(1)},
+                data={
+                    "csrf_token": match.group(1),
+                    "reason": "客户与公司业务高度匹配",
+                    "followup_plan": "本周联系并确认采购时间",
+                },
             )
             self.assertEqual(
                 with_token.status_code,
                 302,
                 with_token.get_data(as_text=True)[:500],
             )
+            db.session.expire_all()
+            stored_claim = CustomerClaim.query.filter_by(
+                customer_id=customer.id
+            ).one()
+            self.assertEqual(stored_claim.reason, "客户与公司业务高度匹配")
+            self.assertEqual(stored_claim.followup_plan, "本周联系并确认采购时间")
             db.session.remove()
+
+    def test_claim_form_collects_reason_and_followup_plan(self):
+        customer = self._customer("FORM", "D7认领说明客户")
+        body = self._login(self.staff_a).get(
+            "/crm/public?tab=claimable"
+        ).get_data(as_text=True)
+        self.assertIn('name="reason"', body)
+        self.assertIn('name="followup_plan"', body)
+        self.assertIn("认领理由", body)
+        self.assertIn("预计跟进计划", body)
+        self.assertIn('<details class="reject-pop claim-pop">', body)
+        self.assertIn('<summary class="btn sm">认领</summary>', body)
 
 
 if __name__ == "__main__":

@@ -71,6 +71,8 @@ SECTION_KEYS = {
         "crm_stats_period_days",
         # V1.3 §5.5：认领审批 SLA（小时，默认 48，正整数）
         "crm_claim_sla_hours",
+        # V1.3 R2-10：释放后原主负责人认领同一客户的冷却期（默认 30 天，0=关闭）
+        "crm_claim_release_cooldown_days",
         # V1.3 表 2-2 / F1-6 / Q-export：导出字段白名单（默认 12 列，
         # 默认排除联系人手机与税号；可配置，不硬编码在页面里）
         "crm_export_fields",
@@ -104,6 +106,11 @@ CRM_POSITIVE_INT_KEYS = {
     "crm_stats_period_days": "看板「本期」窗口",
     "crm_followup_recent_days": "跟进统计窗口",
     "crm_claim_sla_hours": "认领审批 SLA（小时）",
+}
+
+# 允许 0 表示关闭的 CRM 非负整数配置。
+CRM_NON_NEGATIVE_INT_KEYS = {
+    "crm_claim_release_cooldown_days": "释放后认领冷却期（天）",
 }
 
 
@@ -238,6 +245,16 @@ def _crm_claim_sla_values():
     }
 
 
+def _crm_claim_release_cooldown_values():
+    """R2-10 释放后认领冷却期当前值与基线默认。"""
+    from services import customer_transfer_service as flow
+
+    return {
+        "default": flow.CLAIM_RELEASE_COOLDOWN_DEFAULT_DAYS,
+        "days": flow.claim_release_cooldown_days(),
+    }
+
+
 def _crm_export_values():
     """导出字段白名单的当前生效值（V1.3 表 2-2 / F1-6 / Q-export）。
 
@@ -326,6 +343,7 @@ def _render_settings(tab):
         extra["export_fields"] = _crm_export_values()
         extra["board_stats"] = _crm_stats_values()
         extra["claim_sla"] = _crm_claim_sla_values()
+        extra["claim_release_cooldown"] = _crm_claim_release_cooldown_values()
         extra["segments"] = _crm_segment_values()
     return render_template(
         f"settings_{tab}.html",
@@ -456,6 +474,17 @@ def save_settings():
             if raw and not (raw.isdigit() and int(raw) > 0):
                 flash(f"{CRM_POSITIVE_INT_KEYS[key]}必须为正整数（留空表示用默认值），"
                       "本次未保存该项。", "error")
+                continue
+            set_setting(key, raw)
+            continue
+        if section == "crm" and key in CRM_NON_NEGATIVE_INT_KEYS:
+            raw = value.strip()
+            if raw and not (raw.isdigit() and int(raw) >= 0):
+                flash(
+                    f"{CRM_NON_NEGATIVE_INT_KEYS[key]}必须为非负整数"
+                    "（留空表示用默认值，0 表示不设冷却），本次未保存该项。",
+                    "error",
+                )
                 continue
             set_setting(key, raw)
             continue

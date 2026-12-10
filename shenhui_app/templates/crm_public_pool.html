@@ -72,6 +72,24 @@
       {% endfor %}
     </select>
   </div>
+  <div class="fb-i">
+    <select name="stage" aria-label="原阶段">
+      <option value="">全部原阶段</option>
+      {% for stage in stages %}
+      <option value="{{ stage }}" {% if filters.get('stage') == stage %}selected{% endif %}>{{ stage }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
+    <select name="reason" aria-label="释放原因">
+      <option value="">全部释放原因</option>
+      {% for item in release_reason_items %}
+      <option value="{{ item.code }}" {% if filters.get('reason') == item.code %}selected{% endif %}>
+        {{ item.name }}（{{ item.code }}）
+      </option>
+      {% endfor %}
+    </select>
+  </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('crm.public_pool', tab=tab) }}">重置</a>
 </form>
@@ -88,6 +106,9 @@
           <th class="no-col">客户编号</th>
           <th class="name-col">企业名称</th>
           <th class="region-col">所在地区</th>
+          <th class="stage-col">原阶段</th>
+          <th class="reason-col">释放原因</th>
+          <th class="time-col">释放时间</th>
           <th class="zone-col">分区</th>
           <th class="state-col">认领状态</th>
           <th class="right action-col">操作</th>
@@ -105,6 +126,9 @@
               {% if c.invalid %}<span class="badge">无效</span>{% endif %}
             </td>
             <td>{{ c.region or '—' }}</td>
+            <td>{{ c.stage or '—' }}</td>
+            <td>{{ c.reason_name or '—' }}</td>
+            <td class="nowrap">{{ c.released_at.strftime('%Y-%m-%d %H:%M') if c.released_at else '—' }}</td>
             <td>{{ c.zone }}</td>
             <td>
               {% if c.pending_own %}
@@ -130,11 +154,20 @@
               {% elif c.pending_other %}
               <button class="btn ghost sm" type="button" disabled>已有同事申请中</button>
               {% elif c.claimable %}
-              <form method="post" action="{{ url_for('crm.claim', cid=c.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn sm" type="submit"
-                        onclick="return confirm('确认认领该客户？提交后需审批。')">认领</button>
-              </form>
+              <details class="reject-pop claim-pop">
+                <summary class="btn sm">认领</summary>
+                <form method="post" action="{{ url_for('crm.claim', cid=c.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <label>认领理由 <span class="req">*</span></label>
+                  <textarea name="reason" minlength="5" maxlength="2000" required
+                            placeholder="请说明为什么认领该客户（至少 5 个字符）"></textarea>
+                  <label>预计跟进计划 <span class="req">*</span></label>
+                  <textarea name="followup_plan" minlength="5" maxlength="4000" required
+                            placeholder="请填写预计的跟进方式、节奏与目标（至少 5 个字符）"></textarea>
+                  <button class="btn sm" type="submit"
+                          onclick="return confirm('确认提交认领申请？提交后需审批。')">提交认领</button>
+                </form>
+              </details>
               {% else %}
               <span class="muted small">归档客户不参与认领</span>
               {% endif %}
@@ -155,7 +188,7 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="{{ 7 if can_segment else 6 }}" class="empty">
+          <tr><td colspan="{{ 10 if can_segment else 9 }}" class="empty">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg>
             <p>公共池暂无可认领客户</p>
           </td></tr>

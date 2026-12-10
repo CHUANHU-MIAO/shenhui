@@ -204,6 +204,13 @@
       </div>
     </dl>
     <div class="risk-block">
+      <h3>申请人说明</h3>
+      <dl class="snapshot-grid">
+        <div><dt>认领理由</dt><dd style="white-space:pre-wrap">{{ snapshot.claim_reason or '—' }}</dd></div>
+        <div><dt>预计跟进计划</dt><dd style="white-space:pre-wrap">{{ snapshot.followup_plan or '—' }}</dd></div>
+      </dl>
+    </div>
+    <div class="risk-block">
       <h3>风险提示</h3>
       <div class="risk-grid">
         {% for risk in snapshot.risk_items %}
@@ -254,6 +261,7 @@
         <th>审批人</th>
         <th>审批时间</th>
         <th>结论</th>
+        <th>认领理由 / 预计跟进计划</th>
         <th>原因</th>
       </tr></thead>
       <tbody>
@@ -279,10 +287,14 @@
               {{ history_labels.get(c.status, c.status) }}
             </span>
           </td>
+          <td>
+            <div style="white-space:pre-wrap">{{ c.reason or '—' }}</div>
+            <div class="muted small" style="white-space:pre-wrap">{{ c.followup_plan or '—' }}</div>
+          </td>
           <td>{{ c.opinion or '—' }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="7" class="empty"><p>暂无已处理认领记录</p></td></tr>
+        <tr><td colspan="8" class="empty"><p>暂无已处理认领记录</p></td></tr>
       {% endfor %}
       </tbody>
     </table>

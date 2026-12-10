@@ -60,7 +60,8 @@ HEALTH_DIMENSIONS_REVISION = "0017_health_dimensions"
 CUSTOMER_FOLLOWUP_PLAN_REVISION = "0018_customer_followup_plans"
 CUSTOMER_TRANSFER_REQUEST_REVISION = "0019_customer_transfer_requests"
 CUSTOMER_SAVED_VIEWS_REVISION = "0020_customer_saved_views"
-HEAD_REVISION = CUSTOMER_SAVED_VIEWS_REVISION
+CLAIM_REASON_RELEASE_TIME_REVISION = "0021_claim_reason_release_time"
+HEAD_REVISION = CLAIM_REASON_RELEASE_TIME_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -100,7 +101,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     HEALTH_DIMENSIONS_REVISION,       # 0017_health_dimensions
     CUSTOMER_FOLLOWUP_PLAN_REVISION,  # 0018_customer_followup_plans
     CUSTOMER_TRANSFER_REQUEST_REVISION,  # 0019_customer_transfer_requests
-    CUSTOMER_SAVED_VIEWS_REVISION,  # 0020_customer_saved_views（当前 head）
+    CUSTOMER_SAVED_VIEWS_REVISION,  # 0020_customer_saved_views
+    CLAIM_REASON_RELEASE_TIME_REVISION,  # 0021_claim_reason_release_time（当前 head）
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -436,7 +438,14 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0019，执行 0020 的客户常用筛选持久化表 "
                     "customer_saved_views、用户内同名唯一约束与 "
-                    "user_id/updated_at 索引",
+                    "user_id/updated_at 索引，以及 0021 的认领理由/"
+                    "预计跟进计划与公共池释放时间列",
+                )
+            if probe.revision == CUSTOMER_SAVED_VIEWS_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0020，执行 0021 的认领理由、预计跟进计划与"
+                    "公共池释放时间列（历史行保持 NULL）",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

@@ -32,12 +32,12 @@
   </div>
 
   <div class="card">
-    <h2>认领审批 SLA（V1.3 §5.5）</h2>
+    <h2>认领审批与释放冷却（V1.3 §5.5 / R2-10）</h2>
     <p class="muted small" style="margin:-6px 0 14px">
       认领申请超过该时长仍未审批时：审批页对应认领单<b>标红「已超时 X 小时」</b>，
       部门经理可填写原因「退回超时申请」（pending → cancelled，不计入驳回冷却期）；
       计划任务 <code>jobs/claim_timeout_job.py</code> 也可批量标记为 expired。
-      留空或填非法值回落到默认 <b>{{ claim_sla.default }}</b> 小时。
+      留空或填非法值回落到各字段默认值。
     </p>
     <div class="form-grid cols-3">
       <div class="field"><label>认领审批 SLA（小时）</label>
@@ -46,6 +46,15 @@
                placeholder="{{ claim_sla.default }}">
         <div class="muted small" style="margin-top:4px">
           当前生效 <b>{{ claim_sla.hours }}</b> 小时；必须是正整数。
+        </div>
+      </div>
+      <div class="field"><label>释放后认领冷却期（天）</label>
+        <input name="crm_claim_release_cooldown_days" type="number" min="0" max="3650"
+               value="{{ s.crm_claim_release_cooldown_days if s.crm_claim_release_cooldown_days != '' else claim_release_cooldown.default }}"
+               placeholder="{{ claim_release_cooldown.default }}">
+        <div class="muted small" style="margin-top:4px">
+          当前生效 <b>{{ claim_release_cooldown.days }}</b> 天；原主负责人自释放起
+          在冷却期内不可认领同一客户，<b>0</b> 表示不设冷却。
         </div>
       </div>
     </div>

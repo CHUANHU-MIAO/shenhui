@@ -172,7 +172,9 @@ def _pool_row(customer):
     row["zone"] = pool_rules.release_zone(customer.release_reason)
     row["invalid"] = pool_rules.is_invalid_reason(customer.release_reason)
     row["claimable"] = pool_rules.is_claimable_reason(customer.release_reason)
+    row["stage"] = customer.stage
     row["reason_name"] = pool_rules.release_reason_label(customer.release_reason)
+    row["released_at"] = customer.released_at
     # 右侧预览只从当前行显式取公开字段，不序列化 ORM 对象。联系人、税号、地址、
     # 备注等敏感字段不进入预览字典，从结构上避免 F12/JSON 绕过脱敏白名单。
     row["industry"] = getattr(customer, "industry", None)
@@ -259,6 +261,12 @@ def public_pool():
     q = (request.args.get("q") or "").strip()
     region = (request.args.get("region") or "").strip()
     zone = (request.args.get("zone") or "").strip()
+    raw_stage = (request.args.get("stage") or "").strip()
+    raw_reason = (request.args.get("reason") or "").strip()
+    stage_filter = raw_stage if raw_stage in customer_rules.CUSTOMER_STAGES else ""
+    reason_filter = (
+        raw_reason if raw_reason in pool_rules.RELEASE_REASON_CODES else ""
+    )
     can_lock = can_lock_customer(current_user)
     can_recycle = recycle.can_review_list(ctx)
     tab = (request.args.get("tab") or "claimable").strip()
@@ -269,7 +277,16 @@ def public_pool():
     if tab == "recycle" and not can_recycle:
         abort(403)
 
-    query = _zone_query(public_query(q, region, ctx=ctx), zone)
+    query = public_query(q, region, ctx=ctx)
+    if reason_filter:
+        # 显式原因筛选优先于“默认排除归档”：选择 CLOSED 时必须有结果。
+        query = query.filter(Customer.release_reason == reason_filter)
+        if zone:
+            query = _zone_query(query, zone)
+    else:
+        query = _zone_query(query, zone)
+    if stage_filter:
+        query = query.filter(Customer.stage == stage_filter)
     claimable_total = query.count()
 
     locked_query = Customer.query.filter(
@@ -329,9 +346,13 @@ def public_pool():
 
     filter_args = {
         key: request.args.get(key)
-        for key in ("q", "region", "zone")
+        for key in ("q", "region", "zone", "stage", "reason")
         if request.args.get(key)
     }
+    if not stage_filter:
+        filter_args.pop("stage", None)
+    if not reason_filter:
+        filter_args.pop("reason", None)
     preview_rows = customers if tab == "claimable" else locked_customers
     return render_template(
         "crm_public_pool.html",
@@ -357,6 +378,8 @@ def public_pool():
         zones=(pool_rules.ZONE_CLAIMABLE, pool_rules.ZONE_INVALID,
                pool_rules.ZONE_ARCHIVED),
         reason_items=pool_rules.lock_reason_items(),
+        release_reason_items=pool_rules.reason_display_items(),
+        stages=customer_rules.CUSTOMER_STAGES,
     )
 
 
@@ -447,8 +470,15 @@ def claim(cid):
     customer = _customer(cid)
     if not in_scope(customer, current_user):
         abort(403)
+    reason = (request.form.get("reason") or "").strip()
+    followup_plan = (request.form.get("followup_plan") or "").strip()
     try:
-        row = flow.claim(customer, current_user)
+        row = flow.claim(
+            customer,
+            current_user,
+            reason=reason,
+            followup_plan=followup_plan,
+        )
     except flow.TransferError as exc:
         flash(str(exc), "error")
     else:
@@ -618,6 +648,8 @@ def _claim_snapshot(row, ctx):
             pool_rules.release_reason_label(customer.release_reason)
             if customer is not None else None
         ),
+        "claim_reason": row.reason,
+        "followup_plan": row.followup_plan,
         "can_decide": bool(
             row.status == "pending" and can_approve_claim(ctx, claimant)
         ),

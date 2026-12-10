@@ -564,7 +564,11 @@ class TestClaimRules(PoolBase):
         u = self.users()
         c = self.customer("C001", "重复认领客户", owner=None,
                           status=pool_rules.PUBLIC)
-        row = flow.claim(c, u["staff_a"], actor=u["staff_a"])
+        row = flow.claim(
+            c, u["staff_a"], actor=u["staff_a"],
+            reason="客户业务需求与本人负责范围匹配",
+            followup_plan="本周电话联系并安排下次拜访",
+        )
         self.assertEqual(row.status, "pending")
         fresh = db.session.get(Customer, c.id)
         self.assertEqual(fresh.claim_status, PENDING_LABEL)
@@ -572,7 +576,9 @@ class TestClaimRules(PoolBase):
                          "待审批期间客户仍在公共池")
         with self.assertRaises(flow.TransferError):
             flow.claim(db.session.get(Customer, c.id), u["staff_b"],
-                       actor=u["staff_b"])
+                       actor=u["staff_b"],
+                       reason="客户业务需求与本人负责范围匹配",
+                       followup_plan="本周电话联系并安排下次拜访")
         self.assertEqual(pending_claims(c.id), 1)
 
     def test_partial_unique_index_blocks_second_pending(self):
@@ -610,7 +616,11 @@ class TestClaimRules(PoolBase):
                     barrier.wait(timeout=10)
                     user = db.session.get(User, uid)
                     target = db.session.get(Customer, cid)
-                    flow.claim(target, user, actor=user)
+                    flow.claim(
+                        target, user, actor=user,
+                        reason="客户业务需求与本人负责范围匹配",
+                        followup_plan="本周电话联系并安排下次拜访",
+                    )
                     with lock:
                         results.append((tag, "ok"))
                 except flow.TransferError:
@@ -638,7 +648,11 @@ class TestClaimRules(PoolBase):
         u = self.users()
         c = self.customer("C004", "认领转私有客户", owner=None,
                           status=pool_rules.PUBLIC, reason="NO_DEMAND")
-        row = flow.claim(c, u["staff_b"], actor=u["staff_b"])
+        row = flow.claim(
+            c, u["staff_b"], actor=u["staff_b"],
+            reason="客户已有明确采购意向",
+            followup_plan="本周确认预算，下周安排产品演示",
+        )
         flow.approve_claim(row, True, actor=u["manager"], opinion="同意")
         fresh = db.session.get(Customer, c.id)
         self.assertEqual(fresh.pool_status, pool_rules.PRIVATE)
@@ -652,7 +666,11 @@ class TestClaimRules(PoolBase):
         u = self.users()
         c = self.customer("C005", "审批复查客户", owner=None,
                           status=pool_rules.PUBLIC)
-        row = flow.claim(c, u["staff_b"], actor=u["staff_b"])
+        row = flow.claim(
+            c, u["staff_b"], actor=u["staff_b"],
+            reason="客户需求与产品能力匹配",
+            followup_plan="本周电话确认需求并记录进展",
+        )
         # 审批期间：客户被移交给别人（private + owner）
         hijacked = db.session.get(Customer, c.id)
         hijacked.pool_status = pool_rules.PRIVATE
@@ -681,7 +699,11 @@ class TestClaimRules(PoolBase):
         u = self.users()
         c = self.customer("C006", "重复审批客户", owner=None,
                           status=pool_rules.PUBLIC)
-        row = flow.claim(c, u["staff_b"], actor=u["staff_b"])
+        row = flow.claim(
+            c, u["staff_b"], actor=u["staff_b"],
+            reason="客户需求与产品能力匹配",
+            followup_plan="本周电话确认需求并记录进展",
+        )
         flow.approve_claim(row, True, actor=u["manager"])
         self.assertEqual(pending_claims(c.id), 0)
         flows_before = CustomerTransfer.query.filter_by(customer_id=c.id).count()
@@ -696,7 +718,11 @@ class TestClaimRules(PoolBase):
         u = self.users()
         c = self.customer("C007", "驳回回池客户", owner=None,
                           status=pool_rules.PUBLIC)
-        row = flow.claim(c, u["staff_b"], actor=u["staff_b"])
+        row = flow.claim(
+            c, u["staff_b"], actor=u["staff_b"],
+            reason="客户需求与产品能力匹配",
+            followup_plan="本周电话确认需求并记录进展",
+        )
         flow.approve_claim(row, False, actor=u["manager"])
         fresh = db.session.get(Customer, c.id)
         self.assertEqual(fresh.pool_status, pool_rules.PUBLIC)
@@ -711,7 +737,11 @@ class TestClaimRules(PoolBase):
         c = self.customer("C008", "归档不可认领客户", owner=None,
                           status=pool_rules.PUBLIC, reason="CLOSED")
         with self.assertRaises(flow.TransferError):
-            flow.claim(c, u["staff_a"], actor=u["staff_a"])
+            flow.claim(
+                c, u["staff_a"], actor=u["staff_a"],
+                reason="客户需求与产品能力匹配",
+                followup_plan="本周电话确认需求并记录进展",
+            )
 
 
 class TestTransferRules(PoolBase):

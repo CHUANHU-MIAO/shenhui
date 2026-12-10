@@ -27,6 +27,7 @@
 状态机合法性与语义正确。
 """
 from datetime import datetime, timedelta
+from math import ceil
 
 from dataclasses import dataclass, field
 
@@ -69,6 +70,10 @@ EVENT_CUSTOMER_UNLOCKED = "customer.unlocked"
 CLAIM_COOLDOWN_SETTING = "crm_claim_cooldown_days"
 CLAIM_COOLDOWN_DEFAULT_DAYS = 7
 
+# R2-10 释放后冷却期：原主负责人自释放起不可认领同一客户。
+CLAIM_RELEASE_COOLDOWN_SETTING = "crm_claim_release_cooldown_days"
+CLAIM_RELEASE_COOLDOWN_DEFAULT_DAYS = 30
+
 # 认领审批 SLA：系统设置键 + 基线默认值（V1.3 §5.5；默认 48 小时，必须是正整数）。
 # 超过 SLA 的 pending 认领单：审批页标红，经理可「退回超时申请」；
 # 也可由 jobs/claim_timeout_job.py 批量标记为 expired（见 expire_overdue_claims）。
@@ -87,6 +92,22 @@ def claim_cooldown_days() -> int:
     except (TypeError, ValueError):
         return CLAIM_COOLDOWN_DEFAULT_DAYS
     return days if days >= 0 else CLAIM_COOLDOWN_DEFAULT_DAYS
+
+
+def claim_release_cooldown_days() -> int:
+    """R2-10 释放后冷却天数（``crm_claim_release_cooldown_days``）。
+
+    默认 30 天；``0`` 表示不设冷却；非法值回退默认值。
+    """
+    raw = get_setting(
+        CLAIM_RELEASE_COOLDOWN_SETTING,
+        str(CLAIM_RELEASE_COOLDOWN_DEFAULT_DAYS),
+    )
+    try:
+        days = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return CLAIM_RELEASE_COOLDOWN_DEFAULT_DAYS
+    return days if days >= 0 else CLAIM_RELEASE_COOLDOWN_DEFAULT_DAYS
 
 
 def claim_sla_hours() -> int:
@@ -393,6 +414,22 @@ def _last_rejected_decision_at(customer_id, claimant_id):
     )
 
 
+def _latest_release(customer_id):
+    """该客户最近一次释放流水；冷却判定以其中的原负责人为准。"""
+    return (
+        db.session.query(CustomerTransfer)
+        .filter(
+            CustomerTransfer.customer_id == customer_id,
+            CustomerTransfer.action == ACTION_RELEASE,
+        )
+        .order_by(
+            CustomerTransfer.created_at.desc().nullslast(),
+            CustomerTransfer.id.desc(),
+        )
+        .first()
+    )
+
+
 def _cancel_pending_transfer_requests(customer, actor, replaced_from=None):
     """作废该客户当前 pending 的移交申请（直接移交成功后、同一事务内调用）。
 
@@ -525,6 +562,7 @@ def release(customer, actor=None, reason="", note="", source="manual"):
     _set_status(customer, pool_rules.PUBLIC)
     customer.claim_status = pool_rules.CLAIM_STATUS_NONE
     customer.release_reason = reason_code
+    customer.released_at = datetime.now()
     cleared = _clear_coowners(customer, actor)
     old_manager = _dept_manager(old_dept_id)
     _log(customer, ACTION_RELEASE, from_user, None, actor, reason_code, source,
@@ -610,13 +648,20 @@ def unlock(customer, actor=None, reason=""):
     return customer
 
 
-def claim(customer, claimant, actor=None):
+def claim(customer, claimant, actor=None, reason="", followup_plan=""):
     """员工认领公共客户：生成待审批认领单，客户仍是公共池（认领态待审批）。
 
     R2-2：同一客户同一时间只允许一个有效认领申请——服务层先查 pending 并给出
     「已有同事申请中」，数据库部分唯一索引兜底并发窗口。
     """
     actor = actor or current_user
+    reason_text = (reason or "").strip()
+    plan_text = (followup_plan or "").strip()
+    if len(reason_text) < 5:
+        raise TransferError("认领理由必填，且不少于 5 个字符")
+    if len(plan_text) < 5:
+        raise TransferError("预计跟进计划必填，且不少于 5 个字符")
+
     customer = _locked_customer(customer.id)
     if customer is None:
         return _fail("客户不存在")
@@ -649,6 +694,28 @@ def claim(customer, claimant, actor=None):
     if pending:
         return _fail("已有同事申请中，不能重复认领")
 
+    # R2-10：原主负责人释放后默认 30 天内不可认领同一客户；历史释放时间
+    # 保持 NULL，不做猜测性回填，因此历史池客户不受追溯性冷却影响。
+    release_cooldown = claim_release_cooldown_days()
+    if release_cooldown and customer.released_at is not None:
+        latest_release = _latest_release(customer.id)
+        if (
+            latest_release is not None
+            and latest_release.from_user_id == claimant.id
+        ):
+            now = datetime.now()
+            deadline = customer.released_at + timedelta(days=release_cooldown)
+            if deadline > now:
+                remaining = max(
+                    1, ceil((deadline - now).total_seconds() / 86400.0)
+                )
+                return _fail(
+                    f"该客户释放后原主负责人冷却期内不可认领"
+                    f"（剩余 {remaining} 天，可认领日期：{deadline:%Y-%m-%d}；"
+                    f"冷却天数见系统设置 {CLAIM_RELEASE_COOLDOWN_SETTING}，"
+                    f"当前 {release_cooldown}）"
+                )
+
     # R2-5：驳回后同一申请人在冷却期内不可重复认领同一客户（天数可配置，0 = 不设冷却）。
     # 只按 (客户, 申请人) 判定，因此**别人**在该客户上不受此人冷却期影响。
     cooldown = claim_cooldown_days()
@@ -674,6 +741,8 @@ def claim(customer, claimant, actor=None):
         approver_id=getattr(approver, "id", None),
         approver_name=approver.real_name if approver else None,
         status="pending",
+        reason=reason_text,
+        followup_plan=plan_text,
     )
     db.session.add(claim_row)
     _log(customer, ACTION_CLAIM, None, claimant, actor, "",
@@ -1025,6 +1094,7 @@ def batch_release_detailed(from_user, actor=None, reason="", note="",
                 customer.dept_id = None
                 customer.claim_status = pool_rules.CLAIM_STATUS_NONE
                 customer.release_reason = reason_code
+                customer.released_at = datetime.now()
                 customer.pool_status = pool_rules.PUBLIC
                 cleared = _clear_coowners(customer, actor)
                 _log(customer, ACTION_RELEASE, from_user_obj, None, actor, reason_code,

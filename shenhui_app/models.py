@@ -507,6 +507,9 @@ class Customer(db.Model):
     # 释放原因：表 5-4 的字典编码（domain.customer_pool.RELEASE_REASONS），
     # 不允许自由文本；分区由该编码归类映射，不落物理表（§5.6）。
     release_reason = db.Column(db.String(32))
+    # 最近一次释放进入公共池的时间。历史行不回填；锁定/解锁不清，
+    # 认领通过转私有后也保留，供历史查询与 R2-10 冷却期判定。
+    released_at = db.Column(db.DateTime)
     last_followup_date = db.Column(db.Date)
     last_followup_at = db.Column(db.DateTime)
     last_deal_date = db.Column(db.Date)
@@ -1581,6 +1584,9 @@ class CustomerClaim(db.Model):
     approver_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     approver_name = db.Column(db.String(64))
     status = db.Column(db.String(16), default="pending", index=True)  # pending / approved / rejected
+    # 申请人说明：服务层强制不少于 5 字；历史认领单保持 NULL。
+    reason = db.Column(db.Text)
+    followup_plan = db.Column(db.Text)
     opinion = db.Column(db.Text)
     submitted_at = db.Column(db.DateTime, default=datetime.now)
     approved_at = db.Column(db.DateTime)
