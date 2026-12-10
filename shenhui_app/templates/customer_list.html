@@ -2,7 +2,7 @@
 {% block title %}客户维护{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><b>客户档案</b>{% endblock %}
 {% block content %}
-{% set has_filter = filters.get('q') or filters.get('type') or filters.get('stage') or filters.get('dept_id') or filters.get('region_code') %}
+<link rel="stylesheet" href="{{ asset_url('css/customer_list.css') }}">
 
 <div class="page-head">
   <div>
@@ -25,7 +25,35 @@
   </div>
 </div>
 
-<form method="get" class="fbar" role="search" aria-label="客户筛选">
+<nav class="cl-scope-tabs" aria-label="客户范围">
+  {% for tab in scope_tabs %}
+  <a href="{{ tab.url }}"
+     class="cl-scope-tab{{ ' is-active' if tab.active else '' }}"
+     data-scope="{{ tab.value }}"
+     {% if tab.active %}aria-current="page"{% endif %}>
+    <span>{{ tab.label }}</span>
+    <b data-scope-count="{{ tab.value }}">{{ tab.count }}</b>
+  </a>
+  {% endfor %}
+</nav>
+
+<div class="cl-stage-strip" aria-label="按客户阶段筛选">
+  <span class="cl-stage-title">阶段快捷筛选</span>
+  <div class="cl-stage-links">
+    {% for tab in stage_tabs %}
+    <a href="{{ tab.url }}"
+       class="cl-stage-link{{ ' is-active' if tab.active else '' }}"
+       data-stage="{{ tab.value or 'all' }}"
+       {% if tab.active %}aria-current="page"{% endif %}>
+      <span>{{ tab.label }}</span>
+      <b data-stage-count="{{ tab.value or 'all' }}">{{ tab.count }}</b>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+
+<form method="get" class="fbar cl-filter-bar" role="search" aria-label="客户筛选">
+  <input type="hidden" name="scope" value="{{ scope }}">
   <div class="fb-i grow">
     <input name="q" value="{{ filters.get('q','') }}" placeholder="客户名称 / 编号 / 信用代码 / 联系人" aria-label="关键词">
   </div>
@@ -47,17 +75,83 @@
       {% for d in filter_depts %}<option value="{{ d.id }}" {{ 'selected' if filters.get('dept_id','') == (d.id|string) }}>{{ d.name }}</option>{% endfor %}
     </select>
   </div>
-  <div class="fb-i">
-    <input name="region_code" value="{{ filters.get('region_code','') }}" placeholder="地区编码" aria-label="地区编码">
+  <div class="fb-i cl-region-picker-wrap">
+    <input name="region"
+           value="{{ filters.get('region','') }}"
+           data-region-picker
+           autocomplete="off"
+           placeholder="地区名称，如：肥乡"
+           aria-label="地区名称">
+  </div>
+  <div class="fb-i cl-region-code-wrap">
+    <input name="region_code"
+           value="{{ filters.get('region_code','') }}"
+           class="mono"
+           placeholder="地区编码（精确）"
+           aria-label="地区编码，精确筛选">
   </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('customers.list_customers') }}">重置</a>
 </form>
 
+<section class="cl-saved-views" aria-label="常用筛选">
+  <div class="cl-saved-head">
+    <div>
+      <b>常用筛选</b>
+      <span>每人最多保存 10 个，同名覆盖</span>
+    </div>
+    <form method="post"
+          action="{{ url_for('customers.save_customer_saved_view') }}"
+          class="cl-save-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% for key in saved_view_filter_keys %}
+      <input type="hidden" name="{{ key }}" value="{{ filters.get(key, '') }}">
+      {% endfor %}
+      <input name="name" maxlength="60" required placeholder="给当前筛选命名" aria-label="筛选视图名称">
+      <button class="btn ghost sm" type="submit">保存当前筛选</button>
+    </form>
+  </div>
+  {% if saved_views %}
+  <div class="cl-saved-list">
+    {% for view in saved_views %}
+    <div class="cl-saved-chip">
+      <a href="{{ url_for('customers.list_customers', **view.filters) }}" title="应用筛选视图">{{ view.name }}</a>
+      <form method="post" action="{{ url_for('customers.delete_customer_saved_view') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% for key in saved_view_filter_keys %}
+        <input type="hidden" name="{{ key }}" value="{{ filters.get(key, '') }}">
+        {% endfor %}
+        <input type="hidden" name="name" value="{{ view.name }}">
+        <button type="submit" aria-label="删除筛选视图 {{ view.name }}" title="删除">×</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="cl-saved-empty">还没有保存的筛选。调整范围、阶段或条件后，在上方命名保存。</div>
+  {% endif %}
+</section>
+
+<div class="cl-bulk-bar" data-bulk-bar hidden role="status" aria-live="polite">
+  <span>已选 <b data-bulk-count>0</b> 家客户</span>
+  <button class="btn ghost sm" type="button" data-bulk-toggle>全选 / 反选</button>
+  <div class="grow"></div>
+  {% if can_export %}
+  <a class="btn sm" href="/customers/export" data-bulk-export>导出选中</a>
+  {% endif %}
+  <a class="btn ghost sm"
+     href="/crm/transfer/batch"
+     data-bulk-transfer
+     data-batch-transfer-url="/crm/transfer/batch">批量移交</a>
+</div>
+
 <div class="card flush">
   <div class="tbl-wrap tbl-scroll">
-  <table class="has-act">
+  <table class="has-act cl-table" data-customer-list>
     <thead><tr>
+      <th class="cl-check">
+        <input type="checkbox" data-select-page aria-label="全选本页客户">
+      </th>
       <th style="width:104px">客户编号</th>
       <th style="min-width:240px">客户名称 / 信用代码</th>
       <th style="width:120px">类型 / 行业</th>
@@ -73,7 +167,10 @@
     </tr></thead>
     <tbody>
       {% for c in customers %}
-      <tr>
+      <tr data-customer-id="{{ c.id }}">
+        <td class="cl-check">
+          <input type="checkbox" value="{{ c.id }}" data-customer-select aria-label="选择客户 {{ c.name }}">
+        </td>
         <td class="mono nowrap">{{ c.customer_no }}</td>
         <td>
           <b><a href="{{ url_for('customers.customer_detail', cid=c.id) }}">{{ c.name }}</a></b>
@@ -102,11 +199,11 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="{{ 11 + cf_cols|length }}">
+      <tr><td colspan="{{ 13 + cf_cols|length }}">
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16.5 8.5h4M18.5 6.5v4"/></svg>
           <p>没有符合条件的客户</p>
-          <span>{% if has_filter %}换个关键词，或清除筛选看全部 {{ total }} 家{% else %}登记合同时填写对方单位会自动建档，也可以在这里手动新建{% endif %}</span>
+          <span>{% if has_filter %}换个关键词、范围或阶段，也可以清除筛选{% else %}登记合同时填写对方单位会自动建档，也可以在这里手动新建{% endif %}</span>
           {% if has_filter %}<a class="btn sm ghost" href="{{ url_for('customers.list_customers') }}">清除筛选</a>{% endif %}
         </div>
       </td></tr>
@@ -122,4 +219,6 @@
     {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('customers.list_customers', page=page_num+1, **base_args) }}">下一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">下一页</span>{% endif %}
   </div>
 </div>
+
+<script src="{{ asset_url('js/customer_list.js') }}" defer></script>
 {% endblock %}

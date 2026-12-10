@@ -369,7 +369,7 @@ def _save_files_for(customer):
 
 
 
-def _apply_customer_filters(query, args):
+def _apply_customer_filters(query, args, *, include_stage=True):
     """客户列表/导出的统一筛选口径（q/type/stage/dept_id/region_code，AND）。
 
     只作为**收窄条件**叠加在调用方已构造的可见范围查询之后，不改变数据范围；
@@ -388,7 +388,7 @@ def _apply_customer_filters(query, args):
             Customer.name.ilike(f"%{q}%"), Customer.customer_no.ilike(f"%{q}%")))
     if ctype:
         query = query.filter(Customer.type == ctype)
-    if stage in svc.CUSTOMER_STAGES:
+    if include_stage and stage in svc.CUSTOMER_STAGES:
         query = query.filter(Customer.stage == stage)
     if region_code:
         query = query.filter(Customer.region_code == region_code)
@@ -397,28 +397,274 @@ def _apply_customer_filters(query, args):
     return query
 
 
+SAVED_VIEWS_SESSION_KEY = "customer_saved_views"
+SAVED_VIEW_LIMIT = 10
+SAVED_VIEW_FILTER_KEYS = (
+    "scope", "q", "type", "stage", "dept_id", "region", "region_code",
+)
+SCOPE_LABELS = {
+    "my": "我主负责",
+    "coowner": "我协办",
+    "dept": "本部门",
+    "all": "当前可见全部",
+}
+
+
+def _default_customer_scope(role):
+    if role in (GM, SUPER):
+        return "all"
+    if role == MANAGER:
+        return "dept"
+    return "my"
+
+
+def _resolve_customer_scope(raw_scope, role):
+    """Resolve an allowed scope without ever widening the visible query.
+
+    Missing ``scope`` keeps the legacy role default (staff=my, manager=dept,
+    GM/super=all). An explicitly unsupported value falls back to ``my``.
+    Manager's ``all`` is deliberately normalized to ``dept``.
+    """
+    if raw_scope is None or str(raw_scope).strip() == "":
+        return _default_customer_scope(role)
+
+    value = str(raw_scope).strip().lower()
+    if value == "my":
+        return "my"
+    if value == "coowner":
+        return "coowner"
+    if value == "dept" and role in (MANAGER, GM, SUPER):
+        return "dept"
+    if value == "all":
+        if role in (GM, SUPER):
+            return "all"
+        if role == MANAGER:
+            return "dept"
+    return "my"
+
+
+def _apply_customer_scope(query, scope):
+    """Narrow a query that has already gone through visible_customer_query."""
+    from models import Customer, CustomerCoOwner
+
+    if scope == "my":
+        return query.filter(Customer.owner_id == current_user.id)
+    if scope == "coowner":
+        coowned_ids = db.session.query(CustomerCoOwner.customer_id).filter(
+            CustomerCoOwner.user_id == current_user.id,
+            CustomerCoOwner.status == "active",
+        )
+        return query.filter(Customer.id.in_(coowned_ids))
+    if scope == "dept":
+        if current_user.dept_id is None:
+            from sqlalchemy import false
+            return query.filter(false())
+        return query.filter(Customer.dept_id == current_user.dept_id)
+    return query
+
+
+def _clean_customer_filters(args, *, scope):
+    """Return canonical filter state used by links, saved views and the form."""
+    q = (args.get("q") or "").strip()
+    ctype = (args.get("type") or "").strip()
+    stage = (args.get("stage") or "").strip()
+    dept_id = (args.get("dept_id") or "").strip()
+    region = (args.get("region") or "").strip()
+    region_code = (args.get("region_code") or "").strip()
+    return {
+        "scope": scope,
+        "q": q,
+        "type": ctype if ctype in CUSTOMER_TYPES else "",
+        "stage": stage if stage in svc.CUSTOMER_STAGES else "",
+        "dept_id": dept_id if dept_id.isdigit() else "",
+        "region": region,
+        "region_code": region_code,
+    }
+
+
+def _list_url(filters):
+    values = {k: v for k, v in (filters or {}).items()
+              if k in SAVED_VIEW_FILTER_KEYS and v not in (None, "")}
+    return url_for("customers.list_customers", **values)
+
+
+def _saved_view_bucket():
+    """Return the current user's bucket inside the single session key.
+
+    The outer value is keyed by user id so a reused browser session cannot leak
+    one account's saved filters into another account's list page.
+    """
+    raw = session.get(SAVED_VIEWS_SESSION_KEY)
+    store = raw if isinstance(raw, dict) else {}
+    user_key = str(current_user.id)
+    rows = store.get(user_key, [])
+    if not isinstance(rows, list):
+        rows = []
+    clean = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()[:60]
+        filters = row.get("filters")
+        if not name or not isinstance(filters, dict):
+            continue
+        clean.append({
+            "name": name,
+            "filters": {
+                key: str(filters.get(key) or "")[:200]
+                for key in SAVED_VIEW_FILTER_KEYS
+            },
+        })
+    return store, user_key, clean[:SAVED_VIEW_LIMIT]
+
+
+def _store_saved_view_rows(store, user_key, rows):
+    store = dict(store)
+    store[user_key] = rows[:SAVED_VIEW_LIMIT]
+    session[SAVED_VIEWS_SESSION_KEY] = store
+
+
+def _parse_customer_ids(args):
+    """Parse repeated or comma-separated ids, retaining positive integers only."""
+    values = args.getlist("ids") if hasattr(args, "getlist") else [args.get("ids")]
+    result = []
+    seen = set()
+    for raw in values:
+        for part in str(raw or "").split(","):
+            part = part.strip()
+            if not part.isdigit():
+                continue
+            value = int(part)
+            if value > 0 and value not in seen:
+                seen.add(value)
+                result.append(value)
+    return result
+
+
+@bp.route("/customers/saved-views", methods=["POST"])
+@login_required
+@module_permission("customer", "view")
+def save_customer_saved_view():
+    """Save or overwrite one named filter view in the signed session."""
+    role = role_of(current_user)
+    scope = _resolve_customer_scope(request.form.get("scope"), role)
+    filters = _clean_customer_filters(request.form, scope=scope)
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        flash("请输入筛选视图名称", "error")
+        return redirect(_list_url(filters))
+    name = name[:60]
+
+    store, user_key, rows = _saved_view_bucket()
+    new_row = {"name": name, "filters": filters}
+    replaced = False
+    for index, row in enumerate(rows):
+        if row.get("name") == name:
+            rows[index] = new_row
+            replaced = True
+            break
+    if not replaced:
+        if len(rows) >= SAVED_VIEW_LIMIT:
+            flash(f"每人最多保存 {SAVED_VIEW_LIMIT} 个筛选视图，请先删除不用的视图", "error")
+            return redirect(_list_url(filters))
+        rows.append(new_row)
+    _store_saved_view_rows(store, user_key, rows)
+    flash(f"筛选视图「{name}」已保存", "success")
+    return redirect(_list_url(filters))
+
+
+@bp.route("/customers/saved-views/delete", methods=["POST"])
+@login_required
+@module_permission("customer", "view")
+def delete_customer_saved_view():
+    """Delete one named filter view for the current user only."""
+    role = role_of(current_user)
+    scope = _resolve_customer_scope(request.form.get("scope"), role)
+    filters = _clean_customer_filters(request.form, scope=scope)
+    name = (request.form.get("name") or "").strip()
+    store, user_key, rows = _saved_view_bucket()
+    remaining = [row for row in rows if row.get("name") != name]
+    if len(remaining) == len(rows):
+        flash("筛选视图不存在或已被删除", "error")
+    else:
+        _store_saved_view_rows(store, user_key, remaining)
+        flash(f"筛选视图「{name}」已删除", "success")
+    return redirect(_list_url(filters))
+
+
 @bp.route("/customers")
 @login_required
 @module_permission("customer", "view")
 def list_customers():
+    from sqlalchemy import func
     from sqlalchemy.orm import selectinload
 
     from models import Customer, Dept
-    # 统一可见范围：CRM 模式四级分层，非 CRM 模式沿用旧部门∪本人。
+    role = role_of(current_user)
+    scope = _resolve_customer_scope(request.args.get("scope"), role)
+    filters = _clean_customer_filters(request.args, scope=scope)
+    # 统一可见范围必须先于任何 scope/filter 条件；范围页签只能继续收窄。
     # 私有客户列表不混入公共池（公共池走 /crm/public），默认 include_public=False。
-    query = visible_customer_query(current_user, include_public=False)
+    visible_query = visible_customer_query(current_user, include_public=False)
     # 部门下拉选项：只列当前用户可见范围内实际出现的部门，避免暴露无权部门。
     # 在叠加任何筛选之前取，避免用户一筛选选项列表就跟着缩水。
     visible_dept_ids = [
-        row[0] for row in query.with_entities(Customer.dept_id)
+        row[0] for row in visible_query.with_entities(Customer.dept_id)
         .filter(Customer.dept_id.isnot(None)).distinct().all()
     ]
     filter_depts = (
         Dept.query.filter(Dept.id.in_(visible_dept_ids)).order_by(Dept.sort).all()
         if visible_dept_ids else []
     )
+    query = _apply_customer_scope(visible_query, scope)
     # 与导出共用同一筛选口径（q/type/stage/dept_id/region_code，AND）。
     query = _apply_customer_filters(query, request.args)
+
+    # 范围页签：数量按“当前其它筛选”计算；点击只改 scope。
+    scope_values = ["my", "coowner"]
+    if role in (MANAGER, GM, SUPER):
+        scope_values.append("dept")
+    if role in (GM, SUPER):
+        scope_values.append("all")
+    scope_tabs = []
+    for value in scope_values:
+        count_query = _apply_customer_filters(
+            _apply_customer_scope(visible_query, value), request.args)
+        scope_tabs.append({
+            "value": value,
+            "label": SCOPE_LABELS[value],
+            "count": count_query.count(),
+            "active": scope == value,
+            "url": _list_url({**filters, "scope": value}),
+        })
+
+    # 阶段快捷条：当前范围 + 当前其它筛选，排除 stage 本身。
+    stage_args = dict(request.args)
+    stage_args.pop("stage", None)
+    stage_base = _apply_customer_filters(
+        _apply_customer_scope(visible_query, scope), stage_args, include_stage=False)
+    stage_count_map = {
+        stage: count for stage, count in (
+            stage_base.with_entities(Customer.stage, func.count(Customer.id))
+            .group_by(Customer.stage).all()
+        )
+    }
+    stage_tabs = [{
+        "value": "",
+        "label": "全部阶段",
+        "count": stage_base.count(),
+        "active": filters["stage"] == "",
+        "url": _list_url({**filters, "stage": ""}),
+    }]
+    for stage in svc.CUSTOMER_STAGES:
+        stage_tabs.append({
+            "value": stage,
+            "label": stage,
+            "count": int(stage_count_map.get(stage, 0)),
+            "active": filters["stage"] == stage,
+            "url": _list_url({**filters, "stage": stage}),
+        })
+
     # 分页下推到 SQL：原来把全部客户读进内存再切片，客户上千后每页都要全表
     total = query.count()
     per_page = 20
@@ -429,7 +675,7 @@ def list_customers():
         .order_by(Customer.created_at.desc())
         .offset((page_num - 1) * per_page).limit(per_page).all()
     )
-    base_args = {k: v for k, v in request.args.items() if k != "page"}
+    base_args = {k: v for k, v in filters.items() if v not in (None, "")}
     from models import CustomerCoOwner, PartyLink
     ids = [c.id for c in customers]
     linked_supplier_ids = {
@@ -448,6 +694,7 @@ def list_customers():
     from services import custom_field_service
     cf_cols = custom_field_service.list_fields()
     cf_map = custom_field_service.values_map("customer", ids) if cf_cols else {}
+    _store, _user_key, saved_views = _saved_view_bucket()
     return render_template(
         "customer_list.html",
         customers=customers,
@@ -458,7 +705,15 @@ def list_customers():
         page_num=page_num,
         pages=pages,
         base_args=base_args,
-        filters=request.args.to_dict(),
+        filters=filters,
+        has_filter=any(filters.get(key) for key in (
+            "q", "type", "stage", "dept_id", "region", "region_code",
+        )) or scope != _default_customer_scope(role),
+        scope=scope,
+        scope_tabs=scope_tabs,
+        stage_tabs=stage_tabs,
+        saved_views=saved_views,
+        saved_view_filter_keys=SAVED_VIEW_FILTER_KEYS,
         linked_supplier_ids=linked_supplier_ids,
         coowner_ids=coowner_ids,
         stale_days=stale_days,
@@ -962,6 +1217,8 @@ def export_followups(cid):
          公共池客户只有总经理/超管可导）。
     并按 F1-6 / 表 14-1 写 `ExportLog`（filter_snapshot / field_scope / row_count）。
     """
+    from sqlalchemy import false
+
     from models import Customer, ExportLog
     from datetime import datetime
     from flask import send_file
@@ -1050,6 +1307,13 @@ def export_customers():
     # 筛选条件与列表共用 _apply_customer_filters，避免“列表筛了、导出更大”。
     rows = customer_export_query(ctx, include_public=False)
     rows = _apply_customer_filters(rows, request.args)
+    # 「导出选中」仍从完整导出范围起算，ids 只能继续收窄。非法/空 ids 不回落成
+    # 「导出全部」，避免批量操作误导出当前权限内的整批客户。
+    has_selected_ids = "ids" in request.args
+    selected_ids = _parse_customer_ids(request.args) if has_selected_ids else []
+    if has_selected_ids:
+        rows = (rows.filter(Customer.id.in_(selected_ids))
+                if selected_ids else rows.filter(false()))
     rows = rows.order_by(Customer.customer_no).all()
     # 逐条再判一次导出授权：与范围查询同一判定函数（双保险，防范围函数未来放宽）
     rows = [c for c in rows if can_export_customer(c, ctx)]
@@ -1069,6 +1333,7 @@ def export_customers():
             "stage": (request.args.get("stage") or "").strip(),
             "dept_id": (request.args.get("dept_id") or "").strip(),
             "region_code": (request.args.get("region_code") or "").strip(),
+            "ids": selected_ids if has_selected_ids else [],
             "export_scope": export_scope_label(ctx),
             "role": ctx.role, "dept_id": ctx.dept_id,
             "include_public": False,
