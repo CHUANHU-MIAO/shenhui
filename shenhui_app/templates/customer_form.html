@@ -12,10 +12,22 @@
 </div>
 
 <form method="post" class="card form-sec" enctype="multipart/form-data"
+      id="customerForm"
+      data-dup-url="{{ url_for('dupcheck.dup_check') }}"
+      data-dup-exclude="{{ customer.id if customer else '' }}"
       action="{{ url_for('customers.edit_customer', cid=customer.id) if customer else url_for('customers.new_customer') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
   {% if coowner_mode %}<input type="hidden" name="coowner_edit" value="1">{% endif %}
+
+  {# 表单顶部查重提示位：由 static/js/customer-dup-check.js 在输入停止 400ms 后填充。
+     服务端查重（下方 duplicate_candidates / duplicate_warnings 面板）保持不变，
+     这里只是把同一结论提前到输入阶段展示；真正的拦截仍在保存时服务端强制。 #}
+  <div class="fsec" id="dupCheckBox" hidden>
+    <div class="fsh"><span class="n">!</span><span id="dupCheckTitle">查重结果</span>
+      <span class="hint" id="dupCheckHint"></span></div>
+    <ul class="muted small" id="dupCheckList" hidden></ul>
+  </div>
 
   {# A3：协办人编辑态 —— 只白名单业务字段可编辑，其余控件 disabled（服务端仍
      用 filter_coowner_update 独立强制：任何非白名单字段的变更整次拒绝）。 #}
@@ -32,9 +44,9 @@
     <div class="fsh"><span class="n">1</span>基本资料<span class="hint">编号留空时保存自动生成</span></div>
     <div class="form-grid cols-3">
       <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}" {{ ro }} title="{{ ro_title }}"></div>
-      <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" {{ ro }} title="{{ ro_title }}"{% if not coowner_mode %} required{% endif %}></div>
+      <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" data-dup-check="name" {{ ro }} title="{{ ro_title }}"{% if not coowner_mode %} required{% endif %}></div>
       <div class="field"><label>统一社会信用代码</label><input name="credit_code" value="{{ get('credit_code') }}" class="mono" placeholder="18 位，选填" {{ ro }} title="{{ ro_title }}"></div>
-      <div class="field"><label>纳税人识别号（税号）</label><input name="tax_no" value="{{ get('tax_no') }}" class="mono" placeholder="留空时按信用代码派生" {{ ro }} title="{{ ro_title }}"></div>
+      <div class="field"><label>纳税人识别号（税号）</label><input name="tax_no" value="{{ get('tax_no') }}" class="mono" data-dup-check="tax_no" placeholder="留空时按信用代码派生" {{ ro }} title="{{ ro_title }}"></div>
       <div class="field"><label>客户类型</label><select name="type"><option value="">请选择</option>
         {% set opts = dict_options('customer_type') %}
         {% for v,l in opts %}<option value="{{ v }}" {{ 'selected' if get('type')==v }}>{{ l }}</option>{% endfor %}
@@ -450,4 +462,8 @@
 })();
 </script>
 {% endif %}
+
+{# 输入即时查重：防抖 + 请求竞态收口 + 阻断时禁用提交；保存时服务端仍强制查重。
+   接口契约见 blueprints/dupcheck.py。 #}
+<script src="{{ asset_url('js/customer-dup-check.js') }}" defer></script>
 {% endblock %}

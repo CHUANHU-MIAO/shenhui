@@ -98,6 +98,9 @@ def create_app(config_class=Config):
     from blueprints.samples import bp as samples_bp
     # 授权点下发（客户 2026-12-08 裁定 A1：由超管给其他参与人员授权）
     from blueprints.grants import bp as grants_bp
+    # 客户表单即时查重（POST /api/customers/dup-check）：复用 utils.customer_duplicate，
+    # 权限挂 customer.view，见 blueprints/dupcheck.py
+    from blueprints.dupcheck import bp as dupcheck_bp
     # 通用附件端点（下载/预览/作废）：不随任何业务模块的交付开关关闭，见 D90
     from blueprints.attachments import bp as attachments_bp
     # 站内待办：只读当前登录人的 notification_logs，不挂模块权限/交付开关
@@ -110,7 +113,7 @@ def create_app(config_class=Config):
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
         custom_fields_bp, crm_bp, crm_export_bp, samples_bp, grants_bp,
-        attachments_bp, notifications_bp, workbench_bp,
+        attachments_bp, notifications_bp, workbench_bp, dupcheck_bp,
     ):
         app.register_blueprint(bp)
 
