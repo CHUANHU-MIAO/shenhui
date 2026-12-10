@@ -68,6 +68,16 @@
       {% if can_stage_scope %}
       <button class="btn sm" type="button" data-dialog-open="stageDialog">推进阶段</button>
       {% endif %}
+      {% if can_withdraw_transfer_request %}
+      <form method="post" action="{{ url_for('crm.withdraw_transfer_request', rid=pending_transfer_request.id) }}"
+            style="display:inline-flex;margin:0"
+            onsubmit="return confirm('确认撤回移交申请？客户归属将保持不变。')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn sm ghost" type="submit">撤回移交申请</button>
+      </form>
+      {% elif can_apply_transfer_request %}
+      <button class="btn sm" type="button" data-dialog-open="transferRequestDialog">申请移交</button>
+      {% endif %}
       {% if can_transfer_scope %}
       <a class="btn sm" href="{{ url_for('crm.transfer', cid=customer.id) }}">移交</a>
       {% endif %}
@@ -85,6 +95,9 @@
         <div class="c360-menu">
           {% if can_export_scope %}
           <a href="{{ url_for('customers.export_followups', cid=customer.id) }}">导出跟进记录</a>
+          {% endif %}
+          {% if can_transfer_scope %}
+          <a href="{{ url_for('crm.transfer_request_list') }}">移交审批中心</a>
           {% endif %}
           <a href="#customer-timeline">查看审计</a>
           {% if direct_release_allowed %}
@@ -806,6 +819,57 @@
         <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
       </div>
     </form>
+    {% endif %}
+  </div>
+</dialog>
+{% endif %}
+
+{% if can_apply_transfer_request %}
+<dialog class="c360-dialog" id="transferRequestDialog">
+  <div class="c360-dialog-head">
+    <h2>申请移交客户</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    <p class="c360-dialog-note">
+      申请提交后由本部门经理确认；审批完成前客户归属、协办关系与跟进记录均保持不变。
+      员工申请只能选择本部门内的启用员工。
+    </p>
+    {% if transfer_request_candidates %}
+    <form method="post" action="{{ url_for('customers.transfer_request', cid=customer.id) }}"
+          onsubmit="return confirm('确认提交移交申请？审批通过前客户归属不会改变。')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field">
+          <label>接收人 *</label>
+          <select name="to_user_id" required>
+            <option value="">请选择本部门接收人</option>
+            {% for user in transfer_request_candidates %}
+            <option value="{{ user.id }}">{{ user.real_name }}{% if user.role %}（{{ user.role.name }}）{% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label>移交原因 *</label>
+          <select name="reason" required>
+            <option value="">请选择移交原因</option>
+            {% for item in transfer_reason_items %}
+            <option value="{{ item.code }}">{{ item.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field full">
+          <label>备注</label>
+          <textarea name="note" rows="3" maxlength="500" placeholder="补充移交背景、客户当前状态或交接事项"></textarea>
+        </div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn sm c360-primary" type="submit">提交移交申请</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="c360-empty">本部门暂无可接收该客户的启用员工，请先联系部门经理处理账号或归属。</div>
     {% endif %}
   </div>
 </dialog>

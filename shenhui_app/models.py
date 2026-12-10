@@ -1353,6 +1353,73 @@ class CustomerTransfer(db.Model):
     to_dept = db.relationship("Dept", foreign_keys=[to_dept_id])
 
 
+class CustomerTransferRequest(db.Model):
+    """员工发起的客户移交申请：pending -> approved / rejected / cancelled。
+
+    申请只记录拟移交关系，审批通过前不改客户归属、不写 ``customer_transfers``。
+    同一客户只允许一条 pending 申请；数据库部分唯一索引负责并发兜底，服务层
+    负责给出可读的业务提示。审批通过后由
+    ``customer_transfer_service.transfer`` 在既有归属变更链路中完成客户更新和流水。
+    """
+
+    __tablename__ = "customer_transfer_requests"
+    __table_args__ = (
+        db.Index(
+            "ix_customer_transfer_requests_customer_status",
+            "customer_id",
+            "status",
+        ),
+        db.Index(
+            "ix_customer_transfer_requests_status_created",
+            "status",
+            "created_at",
+        ),
+        db.Index(
+            "ux_customer_transfer_requests_pending",
+            "customer_id",
+            unique=True,
+            postgresql_where=db.text("status = 'pending'"),
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False
+    )
+    applicant_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    from_user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    to_user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    reason = db.Column(db.String(32), nullable=False)
+    note = db.Column(db.Text)
+    status = db.Column(
+        db.String(16), nullable=False, default="pending",
+        server_default=db.text("'pending'"),
+    )
+    decided_by_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    decided_at = db.Column(db.DateTime)
+    decision_note = db.Column(db.Text)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        server_default=db.func.now(),
+    )
+    updated_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        onupdate=datetime.now, server_default=db.func.now(),
+    )
+
+    customer = db.relationship("Customer")
+    applicant = db.relationship("User", foreign_keys=[applicant_id])
+    from_user = db.relationship("User", foreign_keys=[from_user_id])
+    to_user = db.relationship("User", foreign_keys=[to_user_id])
+    decided_by = db.relationship("User", foreign_keys=[decided_by_id])
+
+
 class HandoverBatch(db.Model):
     """离职交接批次快照（R6-7 / D74）。
 

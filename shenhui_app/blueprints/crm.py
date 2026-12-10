@@ -21,12 +21,14 @@ from domain import customer_pool as pool_rules
 from domain.context import GM, MANAGER, SUPER
 from extensions import db
 from models import (SEGMENT_VALUES, Customer, CustomerClaim, CustomerCoOwner,
-                    CustomerReleaseRequest, User, normalize_segment)
+                    CustomerReleaseRequest, CustomerTransferRequest, User,
+                    normalize_segment)
 from repositories import customer_repo as repo
 from services import customer_coowner_service as coowners
 from services import customer_health_service as health
 from services import customer_release_service as release_service
 from services import customer_transfer_service as flow
+from services import customer_transfer_request_service as transfer_requests
 from services import crm_stats_service as crm_stats
 from services import customer_map_service as map_svc
 from services import notification_service
@@ -1247,6 +1249,91 @@ def transfer(cid):
     else:
         flash(f"客户已移交给 {target.real_name}，原持有人不再可见", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/crm/transfer-requests")
+@login_required
+@module_permission("customer", "view")
+def transfer_request_list():
+    """经理审批列表：本部门待审批移交申请。"""
+    _guard()
+    ctx = build_permission_context(current_user)
+    if ctx.role not in (MANAGER, GM, SUPER):
+        abort(403)
+    rows = (
+        transfer_requests.pending_for(current_user)
+        .order_by(CustomerTransferRequest.created_at.asc(),
+                  CustomerTransferRequest.id.asc())
+        .all()
+    )
+    return render_template(
+        "crm_transfer_requests.html",
+        rows=rows,
+        can_approve_ids={
+            row.id for row in rows
+            if transfer_requests.can_decide(row.customer, current_user)
+        },
+        reason_names=pool_rules.TRANSFER_REASONS,
+    )
+
+
+@bp.route("/crm/transfer-requests/<int:rid>/withdraw", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def withdraw_transfer_request(rid):
+    """申请人撤回自己的 pending 移交申请。"""
+    _guard()
+    row = db.session.get(CustomerTransferRequest, rid)
+    if row is None:
+        abort(404)
+    cid = row.customer_id
+    try:
+        transfer_requests.withdraw(row, current_user)
+    except transfer_requests.TransferRequestError as exc:
+        if exc.permission:
+            abort(403)
+        flash(str(exc), "error")
+    else:
+        flash("移交申请已撤回，客户归属保持不变", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/crm/transfer-requests/<int:rid>/decide", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def decide_transfer_request(rid):
+    """部门经理/GM/超管确认或驳回客户移交申请。"""
+    _guard()
+    decision = (
+        request.form.get("decision")
+        or request.form.get("action")
+        or ""
+    ).strip().lower()
+    if decision not in ("approve", "reject"):
+        abort(400)
+    row = db.session.get(CustomerTransferRequest, rid)
+    if row is None:
+        abort(404)
+    try:
+        transfer_requests.decide(
+            row,
+            approved=decision == "approve",
+            actor=current_user,
+            note=(
+                request.form.get("decision_note")
+                or request.form.get("note")
+                or ""
+            ).strip(),
+        )
+    except transfer_requests.TransferRequestError as exc:
+        if exc.permission:
+            abort(403)
+        flash(str(exc), "error")
+    else:
+        flash("移交申请已通过，客户归属已更新"
+              if decision == "approve" else "移交申请已驳回，客户归属保持不变",
+              "success")
+    return redirect(url_for("crm.transfer_request_list"))
 
 
 @bp.route("/crm/customers/<int:cid>/release", methods=["POST"])

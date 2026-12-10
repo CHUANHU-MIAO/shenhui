@@ -17,6 +17,7 @@ from services import customer_delete_service as delete_svc
 from services import customer_import_service as import_svc
 from services import customer_relation_service as relation_svc
 from services import customer_followup_plan_service as followup_plan_svc
+from services import customer_transfer_request_service as transfer_request_svc
 from services import custom_field_service
 from services import customer_timeline_service as timeline_svc
 from utils import customer_excel
@@ -765,6 +766,35 @@ def customer_detail(cid):
     return render_detail(customer)
 
 
+@bp.route("/customers/<int:cid>/transfer-request", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def transfer_request(cid):
+    """主负责人发起部门内移交申请；审批前不改客户归属。"""
+    from models import User
+
+    customer = customer_visible_or_404(cid)
+    if not can_view_full_archive(customer, build_permission_context(current_user)):
+        abort(403)
+    to_user_id = request.form.get("to_user_id", type=int)
+    target = db.session.get(User, to_user_id) if to_user_id else None
+    try:
+        transfer_request_svc.apply(
+            customer,
+            target,
+            (request.form.get("reason") or "").strip(),
+            (request.form.get("note") or "").strip(),
+            current_user,
+        )
+    except transfer_request_svc.TransferRequestError as exc:
+        if exc.permission:
+            abort(403)
+        flash(str(exc), "error")
+    else:
+        flash("移交申请已提交，等待部门经理审批；审批前客户归属不变", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
 @bp.route("/customers/<int:cid>/delete", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
@@ -795,7 +825,8 @@ def render_detail(customer, **extra):
 
     ``extra`` 优先级高于默认上下文（例如 ``upgrade_prompt``）。
     """
-    from models import Attachment, CustomerClaim, CustomerReleaseRequest
+    from models import (Attachment, CustomerClaim, CustomerReleaseRequest,
+                        CustomerTransferRequest)
     from domain import customer_pool as pool_rules, masterdata
     from services import customer_stage_service as stage_svc
     from services import customer_health_service as health_svc
@@ -855,6 +886,32 @@ def render_detail(customer, **extra):
             "title": "释放申请待审批",
             "detail": "审批完成前客户归属不变",
         })
+    pending_transfer_request = (
+        CustomerTransferRequest.query
+        .filter_by(customer_id=customer.id, status="pending")
+        .order_by(CustomerTransferRequest.created_at.desc(),
+                  CustomerTransferRequest.id.desc())
+        .first()
+    )
+    if pending_transfer_request is not None:
+        receiver_name = (
+            pending_transfer_request.to_user.real_name
+            if pending_transfer_request.to_user
+            else f"员工 #{pending_transfer_request.to_user_id}"
+        )
+        applicant_name = (
+            pending_transfer_request.applicant.real_name
+            if pending_transfer_request.applicant
+            else f"员工 #{pending_transfer_request.applicant_id}"
+        )
+        open_items.append({
+            "kind": "approval",
+            "title": "移交申请待审批",
+            "detail": (
+                f"{applicant_name} 申请移交给 {receiver_name}；"
+                "审批完成前客户归属不变"
+            ),
+        })
 
     overdue_due = None
     if followups:
@@ -902,6 +959,17 @@ def render_detail(customer, **extra):
         and not actor_is_coowner
         and _scope_allowed(customer, can_transfer)
     )
+    can_apply_transfer_request = (
+        pending_transfer_request is None
+        and transfer_request_svc.can_apply(customer, current_user)
+    )
+    transfer_request_candidates = []
+    if can_apply_transfer_request:
+        transfer_request_candidates = [
+            user for user in repo.active_users()
+            if user.dept_id == customer.dept_id
+            and user.id != customer.owner_id
+        ]
     context = dict(
         customer=customer,
         contracts=customer.contracts,
@@ -923,6 +991,14 @@ def render_detail(customer, **extra):
         can_delete=can_delete_customer(ctx),
         can_export_scope=can_export_customer(customer, ctx),
         can_transfer_scope=can_transfer_scope,
+        can_apply_transfer_request=can_apply_transfer_request,
+        can_withdraw_transfer_request=(
+            pending_transfer_request is not None
+            and pending_transfer_request.applicant_id == ctx.user_id
+        ),
+        pending_transfer_request=pending_transfer_request,
+        transfer_request_candidates=transfer_request_candidates,
+        transfer_reason_items=pool_rules.transfer_reason_items(),
         direct_release_allowed=can_direct_release(customer, ctx),
         apply_release_allowed=can_apply_release(customer, ctx),
         attachments=attachments_for("customer", customer.id),

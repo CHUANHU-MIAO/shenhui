@@ -266,6 +266,46 @@
     </div>
   </div>
 
+  <div class="card flush" id="wb-transfers">
+    <div class="card-titlerow">
+      <h2>移交申请 <span class="muted small">pending {{ transfers|length }} 条</span></h2>
+      <a class="btn ghost sm" href="{{ url_for('crm.transfer_request_list') }}">全部移交申请</a>
+    </div>
+    <div class="tbl-wrap tbl-scroll">
+      <table>
+        <thead><tr>
+          <th style="min-width:220px">客户</th>
+          <th style="width:110px">申请人</th>
+          <th style="width:110px">接收人</th>
+          <th style="width:130px">移交原因</th>
+          <th style="width:130px">申请时间</th>
+          <th class="right" style="width:100px">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for item in transfers %}
+          <tr>
+            <td>
+              <b>{{ item.customer.name if item.customer else '—' }}</b>
+              <div class="sub2 mono">{{ item.customer.customer_no if item.customer else '' }}</div>
+            </td>
+            <td>{{ item.applicant.real_name if item.applicant else '—' }}</td>
+            <td>{{ item.to_user.real_name if item.to_user else '—' }}</td>
+            <td>{{ item.row.reason or '—' }}
+              {% if item.row.note %}<div class="sub2 wb-clip">{{ item.row.note }}</div>{% endif %}
+            </td>
+            <td class="nowrap">{{ item.row.created_at.strftime('%Y-%m-%d %H:%M') if item.row.created_at else '—' }}</td>
+            <td class="right">
+              <a class="btn ghost sm" href="{{ item.approval_url }}">去审批</a>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="empty"><p>暂无待审批的移交申请</p></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   {% if role in ('manager', 'gm', 'super') %}
   <div class="card flush" id="wb-recycle">
     <div class="card-titlerow">

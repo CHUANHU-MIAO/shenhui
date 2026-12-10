@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}移交审批{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>移交审批</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>移交审批</h1>
+    <div class="sub">
+      主负责人发起的部门内客户移交申请在此确认；通过后客户归属立即更新并写归属流水，
+      驳回后客户归属保持不变。当前待审批 <b>{{ rows|length }}</b> 条。
+    </div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
+    <a class="btn ghost" href="{{ url_for('crm.release_requests') }}">释放审批</a>
+    <a class="btn" href="{{ url_for('customers.list_customers') }}">私有客户</a>
+  </div>
+</div>
+
+<div class="card flush">
+  <div class="tbl-wrap tbl-scroll">
+    <table class="has-act">
+      <thead>
+        <tr>
+          <th style="width:120px">客户编号</th>
+          <th style="min-width:210px">客户</th>
+          <th style="width:120px">申请人 / 原负责人</th>
+          <th style="width:120px">接收人</th>
+          <th style="width:150px">移交原因</th>
+          <th style="min-width:170px">备注</th>
+          <th style="width:140px">申请时间</th>
+          <th class="right" style="min-width:340px">审批</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr id="transfer-request-{{ row.id }}">
+          <td class="mono">{{ row.customer.customer_no if row.customer else '—' }}</td>
+          <td>
+            {% if row.customer %}
+            <b><a href="{{ url_for('customers.customer_detail', cid=row.customer.id) }}">{{ row.customer.name }}</a></b>
+            <div class="muted small">
+              {{ row.customer.region or '—' }}
+              {% if row.customer.dept %}· {{ row.customer.dept.name }}{% endif %}
+            </div>
+            {% else %}<span class="muted">客户已不存在</span>{% endif %}
+          </td>
+          <td>
+            {{ row.applicant.real_name if row.applicant else ('员工 #' ~ row.applicant_id) }}
+            <div class="muted small">原：{{ row.from_user.real_name if row.from_user else ('员工 #' ~ row.from_user_id) }}</div>
+          </td>
+          <td><b>{{ row.to_user.real_name if row.to_user else ('员工 #' ~ row.to_user_id) }}</b></td>
+          <td>
+            <b>{{ reason_names.get(row.reason, row.reason) }}</b>
+            <div class="muted small mono">{{ row.reason }}</div>
+          </td>
+          <td>{{ row.note or '—' }}</td>
+          <td class="muted small nowrap">{{ row.created_at.strftime('%Y-%m-%d %H:%M') if row.created_at else '—' }}</td>
+          <td class="right">
+            {% if current_user.id == row.applicant_id %}
+            <form method="post" action="{{ url_for('crm.withdraw_transfer_request', rid=row.id) }}"
+                  style="display:inline-flex;margin-right:6px">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn ghost sm" type="submit"
+                      onclick="return confirm('确认撤回该移交申请？客户归属将保持不变。')">撤回</button>
+            </form>
+            {% endif %}
+            {% if row.id in can_approve_ids %}
+            <form method="post" action="{{ url_for('crm.decide_transfer_request', rid=row.id) }}"
+                  style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input name="decision_note" maxlength="500" placeholder="审批意见（驳回必填）"
+                     aria-label="审批意见" style="width:160px">
+              <button class="btn sm" type="submit" name="decision" value="approve"
+                      onclick="return confirm('确认通过该移交申请？客户归属将立即变更。')">
+                同意
+              </button>
+              <button class="btn ghost sm" type="submit" name="decision" value="reject"
+                      onclick="if(!this.form.decision_note.value.trim()){alert('驳回必须填写原因');return false;}return confirm('确认驳回该移交申请？')">
+                驳回
+              </button>
+            </form>
+            {% else %}
+            <span class="muted small">当前账号无权处理</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="8" class="empty">
+            <p>暂无待审批的移交申请</p>
+            <span>主负责人从客户 360 发起申请后会显示在这里。</span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>审批说明</h2>
+  <ul class="muted small" style="line-height:1.9">
+    <li>员工只能申请移交给客户所属部门内的启用员工；申请阶段不改变归属、不写归属流水。</li>
+    <li>部门经理仅处理本部门客户；总经理和超管可处理全部部门。协办人不能发起或确认移交。</li>
+    <li>同意时沿用现有移交服务更新主负责人、归属部门并写流水；驳回必须填写原因。</li>
+    <li>申请、撤回、同意与驳回均记录操作日志；pending 状态由数据库部分唯一索引兜底。</li>
+  </ul>
+</div>
+{% endblock %}

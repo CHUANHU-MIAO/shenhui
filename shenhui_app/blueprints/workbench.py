@@ -16,7 +16,7 @@
   其 ``next_at`` 已到期/超期（旧库回退 ``next_date <= 今天``）即进入列表。
   不新建“跟进计划表”：``CustomerFollowup.next_at`` 就是下次跟进时间。
   若客户没有任何跟进计划，则归入「提醒」的停滞/缺字段清单，见页面口径说明。
-* **待审批**：pending 认领单、pending 释放申请、pending 回收候选。
+* **待审批**：pending 认领单、释放申请、移交申请与回收候选。
   员工只看自己的申请（只读，不出现审批按钮）；部门经理看本部门；总经理/超管看全部。
 * **待处理**：当前登录人未读站内通知（``channel='inapp' AND read_at IS NULL``），
   深链到客户或审批页；标记已读复用同一份“只能操作本人站内行”口径。
@@ -34,10 +34,11 @@ from domain.context import GM, MANAGER, STAFF, SUPER
 from extensions import db
 from models import (Customer, CustomerClaim, CustomerFollowup,
                     CustomerRecycleCandidate, CustomerReleaseRequest,
-                    NotificationLog, User)
+                    CustomerTransferRequest, NotificationLog, User)
 from services import customer_followup_plan_service as followup_plan_service
 from services import customer_release_service as release_service
 from services import customer_transfer_service as flow
+from services import customer_transfer_request_service as transfer_requests
 from services import recycle_service as recycle
 from services.notification_service import EVENT_LABELS
 from utils.context_factory import build_permission_context
@@ -236,6 +237,38 @@ def _pending_releases(ctx):
     ]
 
 
+def _transfers_query(ctx):
+    """pending 移交申请查询（列表与计数共用，服务层负责数据范围）。"""
+    return transfer_requests.pending_for(current_user)
+
+
+def _pending_transfers(ctx):
+    """待审批移交申请：员工本人 / 经理本部门 / GM/SUPER 全部。"""
+    rows = (
+        _transfers_query(ctx)
+        .order_by(CustomerTransferRequest.created_at.asc(),
+                  CustomerTransferRequest.id.asc())
+        .limit(ROW_LIMIT)
+        .all()
+    )
+    return [
+        {
+            "row": row,
+            "customer": row.customer,
+            "applicant": row.applicant,
+            "to_user": row.to_user,
+            "can_approve": transfer_requests.can_decide(
+                row.customer, current_user
+            ),
+            "approval_url": url_for(
+                "crm.transfer_request_list",
+                _anchor=f"transfer-request-{row.id}",
+            ),
+        }
+        for row in rows
+    ]
+
+
 def _recycle_query(ctx):
     """pending 回收候选查询（列表与计数共用；员工恒空）。"""
     if ctx.role not in (MANAGER, GM, SUPER):
@@ -394,6 +427,7 @@ def build_workbench_data(ctx):
     )
     claims = _pending_claims(ctx)
     releases = _pending_releases(ctx)
+    transfers = _pending_transfers(ctx)
     candidates = _pending_recycle(ctx)
     unread = _unread_notifications()
     stale_rows, stale_total, stale_days = _stale_customers(ctx)
@@ -402,6 +436,7 @@ def build_workbench_data(ctx):
         "followups": followups,
         "claims": claims,
         "releases": releases,
+        "transfers": transfers,
         "recycle_candidates": candidates,
         "unread_notifications": unread,
         "stale_customers": stale_rows,
@@ -411,6 +446,7 @@ def build_workbench_data(ctx):
         "approval_count": (
             _claims_query(ctx).count()
             + _releases_query(ctx).count()
+            + _transfers_query(ctx).count()
             + _recycle_query(ctx).count()
         ),
         "unread_count": _unread_query().count(),
