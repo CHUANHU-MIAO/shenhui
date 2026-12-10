@@ -349,6 +349,9 @@ document.addEventListener('change', function (e) {
   });
 })();
 </script>
+{# defer 脚本按文档顺序执行：守卫先注册 capture，再让 async-ui 接管冒泡导航；
+   取消离开时可直接停掉事件，async-ui 不会发出请求。 #}
+<script src="{{ asset_url('js/unsaved-guard.js') }}" defer></script>
 {# 异步交互层：站内链接与表单走 fetch + 局部替换，避免整页白屏刷新。
    必须在命令面板之前加载（面板的跳转调用它暴露的 shNavigate）。 #}
 <script src="{{ asset_url('js/async-ui.js') }}" defer></script>
