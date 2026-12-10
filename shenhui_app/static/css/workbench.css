@@ -1,0 +1,97 @@
+/* 今日工作台 / 审批中心专用样式。
+   只承载本页新增的页签、行内表单与结果清单；基础卡片/按钮/表格继续用 theme.css。 */
+
+.wb-stats { margin-bottom: 12px; }
+.wb-stats .stat { text-decoration: none; color: inherit; }
+
+.wb-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 4px;
+  background: var(--canvas-2, #f3f0e9);
+  border: 1px solid var(--line, #e4ded2);
+  border-radius: 10px;
+}
+.wb-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 7px;
+  color: var(--ink-3, #6b6459);
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 13.5px;
+}
+.wb-tab:hover { color: var(--ink, #2c2822); background: rgba(255, 255, 255, .55); }
+.wb-tab.on {
+  background: #fff;
+  color: var(--ink, #2c2822);
+  font-weight: 600;
+  box-shadow: var(--sh-1, 0 1px 2px rgba(0, 0, 0, .08));
+}
+.wb-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--canvas-2, #f3f0e9);
+  color: var(--ink-3, #6b6459);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: center;
+}
+.wb-tab.on .wb-count { background: var(--accent-bg, #eef2f8); color: var(--accent-2, #1c3358); }
+
+.wb-panel { display: flex; flex-direction: column; gap: 14px; }
+.wb-panel-head { margin-bottom: 0; }
+.wb-note {
+  background: var(--canvas-2, #faf8f3);
+  border-left: 3px solid var(--accent, #2f4a75);
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--ink-2, #4b463d);
+}
+.wb-note code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, .05);
+  font-size: 12px;
+}
+
+.wb-inline { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; }
+.wb-reason {
+  width: 150px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line, #e4ded2);
+  border-radius: 6px;
+  font-size: 12.5px;
+  background: #fff;
+}
+.wb-clip {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-batch-result { margin-bottom: 14px; }
+.wb-batch-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.wb-batch-cols h3 { margin: 0 0 8px; font-size: 13.5px; }
+.wb-ok-title { color: var(--ok, #2e6b46); }
+.wb-fail-title { color: var(--danger, #a33a32); }
+.wb-result-list { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.8; }
+.wb-result-list.ok li::marker { color: var(--ok, #2e6b46); }
+.wb-result-list.fail li::marker { color: var(--danger, #a33a32); }
+
+@media (max-width: 720px) {
+  .wb-batch-cols { grid-template-columns: 1fr; }
+  .wb-inline { display: flex; flex-wrap: wrap; margin: 4px 0 0; }
+  .wb-reason { width: 100%; }
+}
