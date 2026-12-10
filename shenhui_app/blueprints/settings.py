@@ -51,6 +51,8 @@ SECTION_KEYS = {
     ],
     "crm": [
         "crm_sales_depts", "crm_stale_days",
+        # 跟进统计窗口：阶段超期/回收候选与健康度默认窗口共用（默认 90 天）
+        "crm_followup_recent_days",
         # V1.3 表 4-3：阶段默认停留期限（线索 90 / 意向 180 / 成交复购 180，可配置）
         "crm_stage_lead_days", "crm_stage_intent_days", "crm_stage_deal_days",
         # V1.3 §5.4：复核「延长跟进」单次最长天数（默认 180）
@@ -98,6 +100,7 @@ SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key", "dingtalk_app_se
 # 留空 = 回落基线默认 30 天。「认领后成交窗口」已是看板筛选，不在此列。
 CRM_STATS_INT_KEYS = {
     "crm_stats_period_days": "看板「本期」窗口",
+    "crm_followup_recent_days": "跟进统计窗口",
 }
 
 
