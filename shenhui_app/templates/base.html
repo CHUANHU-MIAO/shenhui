@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {# 页面内直接 fetch 的 POST 从这里取 CSRF 令牌；异步换页不刷新 head，同一会话内令牌保持有效 #}
   <meta name="csrf-token" content="{{ csrf_token() }}">
-  <title>{% block title %}工作台{% endblock %} · 申辉精化综合业务管理平台</title>
+  <title>{% block title %}工作台{% endblock %} · {{ unit_name }}{{ system_name }}</title>
   <link rel="stylesheet" href="{{ asset_url('css/theme.css') }}">
   <script src="{{ asset_url('js/searchable-select.js') }}" defer></script>
   <script>
@@ -30,7 +30,7 @@
 <div class="layout">
   <input type="checkbox" id="navtoggle" class="navtoggle" aria-hidden="true" tabindex="-1">
   <aside class="sidebar">
-    <div class="brand">申辉精化<span>综合业务管理平台</span></div>
+    <div class="brand">{{ unit_name }}<span>{{ system_name }}</span></div>
     <nav>
       <div class="group">业务模块</div>
       <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}">
@@ -143,7 +143,7 @@
         <span class="tx">部门与权限</span>
       </a>
       {% endif %}
-      {% if _nav_super or _nav_gm %}
+      {% if _nav_gm %}
       <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15.5 20v-1.5a3.5 3.5 0 00-3.5-3.5H7a3.5 3.5 0 00-3.5 3.5V20"/><circle cx="9.5" cy="8" r="3.5"/><path d="M17 11.5l1.6 1.6L22 9.7"/></svg></span>
         <span class="tx">部门负责人</span>

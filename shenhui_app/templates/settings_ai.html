@@ -7,6 +7,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="section" value="ai">
 
+  {% if module_enabled('contract') or module_enabled('expiry') %}
   <div class="card">
     <h2>OCR 接口（取文字）</h2>
     <p class="muted small" style="margin:-6px 0 14px">
@@ -30,6 +31,7 @@
     </div>
     <p class="muted small" style="margin:12px 0 0">建议 OCR 单独用一把 DeepSeek Key，和下面的对话 Key 分开：换对话模型时识别不会跟着失效。老库未填专用 Key 时会临时回退到对话 Key。</p>
   </div>
+  {% endif %}
 
   <div class="card">
     <h2>对话 API（归纳字段 / AI 助手）</h2>

@@ -50,8 +50,26 @@ def asset_url(filename):
     return url_for("static", filename=filename)
 
 
+def _brand_names():
+    """单位/系统名称：每个请求只查一次；读不到时回落默认文案。"""
+    from flask import g
+
+    if not hasattr(g, "_brand_names"):
+        try:
+            from models import get_setting
+            g._brand_names = (
+                (get_setting("unit_name", "") or "").strip() or "申辉精化",
+                (get_setting("system_name", "") or "").strip() or "综合业务管理平台",
+            )
+        except Exception:
+            g._brand_names = ("申辉精化", "综合业务管理平台")
+    return g._brand_names
+
+
 def inject_common():
     from flask import current_app
+
+    unit_name, system_name = _brand_names()
 
     def contract_status_options(current):
         # 唯一真相在领域层状态机（阶段 3），表现层只做选项映射
@@ -78,6 +96,8 @@ def inject_common():
         "previewable": previewable,
         "dict_options": dict_options,
         "asset_url": asset_url,
+        "unit_name": unit_name,
+        "system_name": system_name,
         # 模板里用它隐藏交付时关掉的入口（含不在权限矩阵里的 file_library / assistant）
         "module_enabled": module_enabled,
         "crm_enabled": crm_enabled,

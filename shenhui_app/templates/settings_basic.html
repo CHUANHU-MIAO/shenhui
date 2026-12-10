@@ -14,8 +14,12 @@
       <div class="field"><label>系统名称</label><input name="system_name" value="{{ s.system_name }}"></div>
       <div class="field"><label>附件上限（MB）</label><input name="attachment_max_mb" type="number" value="{{ s.attachment_max_mb }}"></div>
       <div class="field"><label>每日备份时间（HH:MM）</label><input name="backup_at" value="{{ s.backup_at }}" placeholder="02:00" class="mono"></div>
+      {% if module_enabled('expiry') %}
       <div class="field full"><label>时效文件类别（用 | 分隔）</label><input name="expiry_categories" value="{{ s.expiry_categories }}"></div>
-      <div class="field full"><label>第三处备份介质路径</label><input name="backup_mirror" value="{{ s.backup_mirror }}" placeholder="异地 / 移动硬盘挂载点，选填"></div>
+      {% endif %}
+      <div class="field full"><label>第三处备份介质路径（选填）</label><input name="backup_mirror" value="{{ s.backup_mirror }}" placeholder="异地 / 移动硬盘挂载点，如 D:\shenhui-backup 或 /mnt/usb/shenhui">
+        <div class="muted small" style="margin-top:4px">每日备份除主备份目录外，再复制一份到这里；留空表示不做第三处副本。</div>
+      </div>
     </div>
     <p class="muted small" style="margin:12px 0 0">备份时间同步到 Windows 计划任务「申辉精化平台-每日备份」，需以管理员权限运行一次一键启动。</p>
   </div>
