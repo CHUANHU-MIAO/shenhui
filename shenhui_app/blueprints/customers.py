@@ -1116,7 +1116,85 @@ def edit_customer(cid):
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
-@bp.route("/customers/<int:cid>/merge", methods=["POST"])
+def _merge_candidate_data(primary, query_text):
+    """合并预览候选与影响计数；查询只服务于管理员预览，不承载合并规则。"""
+    from sqlalchemy import func, or_
+
+    from models import Contract, Customer, CustomerFollowup, CustomerRelation
+
+    query = Customer.query.filter(
+        Customer.id != primary.id,
+        Customer.is_deleted.is_(False),
+    )
+    query_text = (query_text or "").strip()
+    if query_text:
+        like = f"%{query_text}%"
+        query = query.filter(or_(
+            Customer.name.ilike(like),
+            Customer.customer_no.ilike(like),
+        ))
+    candidates = (
+        query.order_by(Customer.updated_at.desc().nullslast(), Customer.id.desc())
+        .limit(50)
+        .all()
+    )
+    ids = [row.id for row in candidates]
+    if not ids:
+        return query_text, candidates
+
+    contract_counts = dict(
+        db.session.query(Contract.customer_id, func.count(Contract.id))
+        .filter(Contract.customer_id.in_(ids))
+        .group_by(Contract.customer_id)
+        .all()
+    )
+    followup_counts = dict(
+        db.session.query(CustomerFollowup.customer_id, func.count(CustomerFollowup.id))
+        .filter(CustomerFollowup.customer_id.in_(ids))
+        .group_by(CustomerFollowup.customer_id)
+        .all()
+    )
+    relation_counts = {cid: 0 for cid in ids}
+    relations = (
+        db.session.query(CustomerRelation.customer_a_id, CustomerRelation.customer_b_id)
+        .filter(
+            CustomerRelation.status == "active",
+            or_(
+                CustomerRelation.customer_a_id.in_(ids),
+                CustomerRelation.customer_b_id.in_(ids),
+            ),
+        )
+        .all()
+    )
+    for customer_a_id, customer_b_id in relations:
+        if customer_a_id in relation_counts:
+            relation_counts[customer_a_id] += 1
+        if customer_b_id in relation_counts:
+            relation_counts[customer_b_id] += 1
+
+    for candidate in candidates:
+        candidate.preview_contract_count = contract_counts.get(candidate.id, 0)
+        candidate.preview_followup_count = followup_counts.get(candidate.id, 0)
+        candidate.preview_relation_count = relation_counts.get(candidate.id, 0)
+    return query_text, candidates
+
+
+def _render_merge_customer(primary, *, query_text="", selected_id=None,
+                           reason="", form_error=""):
+    """渲染合并预览页；GET/POST 都复用同一份候选与主记录上下文。"""
+    query_text, candidates = _merge_candidate_data(primary, query_text)
+    return render_template(
+        "customer_merge.html",
+        primary=primary,
+        candidates=candidates,
+        query_text=query_text,
+        selected_id=selected_id,
+        merge_reason=reason,
+        form_error=form_error,
+    )
+
+
+@bp.route("/customers/<int:cid>/merge", methods=["GET", "POST"])
 @login_required
 @module_permission("customer", "edit")
 def merge_customer(cid):
@@ -1125,24 +1203,76 @@ def merge_customer(cid):
     保留主记录（cid），从记录的进展/阶段流水/协办关系并入主记录并标注来源，
     从记录逻辑删除。非管理员一律 403，连进入服务层的资格都没有。
     """
-    from extensions import db
-    from models import Customer
-
     if not is_super_admin():
         abort(403, description="客户合并仅系统管理员可执行（V1.3 R4-4）")
     primary = customer_visible_or_404(cid)
+    if request.method == "GET":
+        return _render_merge_customer(
+            primary,
+            query_text=request.args.get("q", ""),
+        )
+
     secondary_id = request.form.get("secondary_id", type=int)
+    reason = (request.form.get("reason") or "").strip()
+    query_text = request.form.get("q", "")
     if not secondary_id:
-        flash("请选择要并入的客户", "error")
-        return redirect(url_for("customers.customer_detail", cid=cid))
+        return _render_merge_customer(
+            primary,
+            query_text=query_text,
+            reason=reason,
+            form_error="请选择要并入的客户",
+        ), 400
     secondary = customer_visible_or_404(secondary_id)
+    if not reason:
+        return _render_merge_customer(
+            primary,
+            query_text=query_text,
+            selected_id=secondary_id,
+            form_error="请填写合并原因",
+        ), 400
+    if len(reason) > 500:
+        return _render_merge_customer(
+            primary,
+            query_text=query_text,
+            selected_id=secondary_id,
+            reason=reason,
+            form_error="合并原因不能超过 500 字",
+        ), 400
+    confirmed_by_no = (
+        request.form.get("confirm_secondary_no") or ""
+    ).strip() == secondary.customer_no
+    confirmed_by_checkbox = request.form.get("confirm") == "1"
+    if not confirmed_by_no and not confirmed_by_checkbox:
+        return _render_merge_customer(
+            primary,
+            query_text=query_text,
+            selected_id=secondary_id,
+            reason=reason,
+            form_error="请勾选不可撤销确认，或输入次客户编号完成二次确认",
+        ), 400
+    from utils.audit import write_log
+
+    write_log(
+        "客户合并确认",
+        "客户",
+        primary.customer_no,
+        f"保留 {primary.customer_no}（{primary.name}），"
+        f"并入 {secondary.customer_no}（{secondary.name}）；原因：{reason}",
+    )
     try:
         svc.merge_customers(primary, secondary, current_user)
     except svc.ValidationError as e:
-        flash(e.message, "error")
-        return redirect(url_for("customers.customer_detail", cid=cid))
+        db.session.rollback()
+        return _render_merge_customer(
+            primary,
+            query_text=query_text,
+            selected_id=secondary_id,
+            reason=reason,
+            form_error=e.message,
+        ), 400
     flash(f"已把 {secondary.customer_no} 并入 {primary.customer_no}"
-          "（进展/阶段流水/协办关系已迁移并标注来源，从记录已逻辑删除）", "success")
+          "（进展/阶段流水/协办关系已迁移并标注来源，从记录已逻辑删除；"
+          f"合并原因：{reason}）", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 

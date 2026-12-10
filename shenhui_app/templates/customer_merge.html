@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}合并客户 · {{ primary.name }}{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><a href="{{ url_for('customers.customer_detail', cid=primary.id) }}">{{ primary.name }}</a><i>/</i><b>合并客户</b>{% endblock %}
+{% block content %}
+<style>
+  .merge-page { display: grid; gap: 16px; max-width: 1120px; }
+  .merge-hero { padding: 22px 24px; border: 1px solid var(--line); border-radius: var(--r-l); background: linear-gradient(135deg, #fff 0%, var(--danger-bg) 150%); }
+  .merge-hero h1 { margin: 0 0 5px; font-size: 24px; }
+  .merge-hero p { margin: 0; color: var(--ink-2); line-height: 1.75; }
+  .merge-current { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+  .merge-current-main { flex: 1; min-width: 260px; padding: 14px 16px; border: 1px solid #EBC7C2; border-radius: 10px; background: #fff; }
+  .merge-current-main span { display: block; color: var(--muted); font-size: 12px; }
+  .merge-current-main b { display: block; margin-top: 3px; font-size: 17px; }
+  .merge-arrow { color: var(--danger); font-size: 22px; font-weight: 700; }
+  .merge-danger { border-color: #EBC7C2; background: var(--danger-bg); color: var(--danger); line-height: 1.75; }
+  .merge-danger b { color: var(--danger); }
+  .merge-search { display: flex; gap: 9px; align-items: end; flex-wrap: wrap; }
+  .merge-search .field { flex: 1; min-width: 240px; margin: 0; }
+  .merge-results { margin-top: 14px; }
+  .merge-candidate.is-selected { background: var(--accent-bg); }
+  .merge-candidate input[type="radio"] { width: 17px; height: 17px; }
+  .merge-candidate .customer-name { display: block; font-weight: 700; color: var(--ink); }
+  .merge-candidate .customer-no { display: block; margin-top: 2px; color: var(--ink-3); font-size: 12px; }
+  .impact-cell { display: flex; gap: 10px; flex-wrap: wrap; }
+  .impact-cell span { min-width: 58px; padding: 4px 7px; border: 1px solid var(--line-2); border-radius: 6px; background: #fff; color: var(--ink-2); font-size: 12px; text-align: center; }
+  .impact-cell b { color: var(--ink); }
+  .merge-form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, .8fr); gap: 18px; }
+  .merge-confirm-box { padding: 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2, #f8fafb); }
+  .merge-confirm-box .or { margin: 12px 0; color: var(--muted); font-size: 12px; text-align: center; }
+  .merge-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 18px; }
+  .merge-empty { padding: 28px; color: var(--muted); text-align: center; }
+  .merge-error { padding: 11px 13px; border: 1px solid #EBC7C2; border-radius: 8px; background: var(--danger-bg); color: var(--danger); font-weight: 600; }
+  @media (max-width: 760px) {
+    .merge-form-grid { grid-template-columns: 1fr; }
+    .merge-arrow { display: none; }
+    .merge-actions { justify-content: stretch; }
+    .merge-actions .btn { flex: 1; }
+  }
+</style>
+
+<div class="merge-page">
+  <section class="merge-hero">
+    <h1>合并客户</h1>
+    <p>合并不可撤销：保留当前客户为主记录，另一客户作为重复档案被删除/归档，历史单据迁到主记录。</p>
+    <div class="merge-current">
+      <div class="merge-current-main">
+        <span>保留的主记录</span>
+        <b>{{ primary.name }} <small class="mono muted">{{ primary.customer_no }}</small></b>
+      </div>
+      <span class="merge-arrow" aria-hidden="true">←</span>
+      <div class="merge-current-main">
+        <span>从记录将归档</span>
+        <b>从下方搜索结果选择</b>
+      </div>
+    </div>
+  </section>
+
+  <div class="card merge-danger">
+    <b>危险操作：仅超级管理员可执行。</b>
+    合并后，次客户编号将从客户详情与业务列表消失；进展、阶段流水、协办关系由现有合并服务迁移并标注来源。
+    合同、联系人、客户关联的当前挂接关系不会由现有合并服务自动改挂，请先核对候选影响计数，必要时另行走业务调整。
+  </div>
+
+  {% if form_error %}
+  <div class="merge-error" role="alert">{{ form_error }}</div>
+  {% endif %}
+
+  <section class="card">
+    <h2>查找重复档案</h2>
+    <form method="get" action="{{ url_for('customers.merge_customer', cid=primary.id) }}" class="merge-search">
+      <div class="field">
+        <label for="mergeSearch">客户名称或客户编号</label>
+        <input id="mergeSearch" name="q" value="{{ query_text }}" maxlength="80"
+               placeholder="例如：申辉科技 或 KH-2026-0001">
+      </div>
+      <button class="btn" type="submit">搜索候选</button>
+      {% if query_text %}
+      <a class="btn ghost" href="{{ url_for('customers.merge_customer', cid=primary.id) }}">清除</a>
+      {% endif %}
+    </form>
+
+    <div class="merge-results" id="mergeCandidates">
+      {% if candidates %}
+      <form method="post" action="{{ url_for('customers.merge_customer', cid=primary.id) }}" id="mergeConfirmForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="q" value="{{ query_text }}">
+        <div class="tbl-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:44px">选择</th>
+                <th>候选客户</th>
+                <th>负责人</th>
+                <th>阶段</th>
+                <th>合并影响</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for candidate in candidates %}
+              <tr class="merge-candidate {{ 'is-selected' if selected_id == candidate.id }}"
+                  data-customer-no="{{ candidate.customer_no }}">
+                <td>
+                  <input type="radio" name="secondary_id" value="{{ candidate.id }}"
+                         aria-label="选择并入 {{ candidate.name }}"
+                         {{ 'checked' if selected_id == candidate.id }} required>
+                </td>
+                <td>
+                  <span class="customer-name">{{ candidate.name }}</span>
+                  <span class="customer-no mono">{{ candidate.customer_no }}</span>
+                </td>
+                <td>{{ candidate.owner_name or (candidate.owner.real_name if candidate.owner else '未分配') }}</td>
+                <td><span class="badge">{{ candidate.stage or '线索' }}</span></td>
+                <td>
+                  <div class="impact-cell">
+                    <span>合同 <b data-impact="contracts">{{ candidate.preview_contract_count }}</b></span>
+                    <span>跟进 <b data-impact="followups">{{ candidate.preview_followup_count }}</b></span>
+                    <span>关联 <b data-impact="relations">{{ candidate.preview_relation_count }}</b></span>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="merge-form-grid mt16">
+          <div class="field">
+            <label for="mergeReason">合并原因 *</label>
+            <textarea id="mergeReason" name="reason" rows="5" maxlength="500" required
+                      placeholder="说明重复判断依据，例如：同一统一社会信用代码，历史建档重复">{{ merge_reason }}</textarea>
+            <div class="muted small">最多 500 字；原因缺失时服务端拒绝执行。</div>
+          </div>
+          <div class="merge-confirm-box">
+            <b>二次确认 *</b>
+            <label class="check-line mt8">
+              <input type="checkbox" name="confirm" value="1">
+              我确认执行不可撤销的客户合并
+            </label>
+            <div class="or">或输入将归档的客户编号</div>
+            <div class="field">
+              <label for="confirmSecondaryNo">次客户编号</label>
+              <input id="confirmSecondaryNo" name="confirm_secondary_no" class="mono"
+                     autocomplete="off" placeholder="准确输入所选客户编号">
+            </div>
+          </div>
+        </div>
+        <div class="merge-actions">
+          <a class="btn ghost" href="{{ url_for('customers.customer_detail', cid=primary.id) }}">取消</a>
+          <button class="btn danger" type="submit">确认合并并归档次记录</button>
+        </div>
+      </form>
+      {% elif query_text %}
+      <div class="merge-empty">未找到可合并的客户。请调整名称或编号后重试；当前主记录不会出现在候选中。</div>
+      {% else %}
+      <div class="merge-empty">输入客户名称或编号开始搜索。当前主记录会自动排除，最多展示 50 条候选。</div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

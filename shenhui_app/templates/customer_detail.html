@@ -100,6 +100,12 @@
           <a href="{{ url_for('crm.transfer_request_list') }}">移交审批中心</a>
           {% endif %}
           <a href="#customer-timeline">查看审计</a>
+          {% if current_user.role and current_user.role.name == '超级管理员' %}
+          <a class="danger" href="{{ url_for('customers.merge_customer', cid=customer.id) }}">
+            <span>合并客户</span>
+            <span class="badge danger" style="margin-left:auto">⚠ 危险 · 不可撤销</span>
+          </a>
+          {% endif %}
           {% if direct_release_allowed %}
           <a href="{{ url_for('crm.release_requests') }}">释放审批中心</a>
           <button class="danger" type="button" data-dialog-open="releaseDialog">释放到公共池</button>
