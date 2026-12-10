@@ -2,6 +2,12 @@
 chcp 936 >nul
 cd /d "%~dp0.."
 echo === 申辉精化综合业务管理平台 · 安装 ===
+rem 优先用项目自带 .venv（依赖装在这里）；没有 venv 才回落到 PATH 里的 python。
+set "PYEXE="
+if exist "%~dp0..\..\.venv\Scripts\python.exe" (
+  for %%I in ("%~dp0..\..\.venv\Scripts\python.exe") do set "PYEXE=%%~fI"
+  goto :gotpython
+)
 where python >nul 2>nul
 if errorlevel 1 (
   echo 未找到 python，请先安装 Python 3.10 及以上版本并加入 PATH。
@@ -13,8 +19,8 @@ for /f "tokens=*" %%P in ('where python') do (
   goto :gotpython
 )
 :gotpython
-python -m pip install -r requirements.txt
-python app.py init-db
+"%PYEXE%" -m pip install -r requirements.txt
+"%PYEXE%" app.py init-db
 echo === 注册计划任务 ===
 schtasks /create /tn "申辉精化平台-每日备份" /tr "\"%PYEXE%\" \"%~dp0..\jobs\backup_job.py\"" /sc daily /st 02:00 /f
 schtasks /create /tn "申辉精化平台-认领超时" /tr "\"%PYEXE%\" \"%~dp0..\jobs\claim_timeout_job.py\"" /sc daily /st 08:30 /f
