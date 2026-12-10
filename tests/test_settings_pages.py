@@ -218,7 +218,6 @@ class SettingsPagesTest(unittest.TestCase):
             "health_stale_full_days", "health_stale_half_days",
             "health_stale_zero_days", "health_level_healthy",
             "health_level_attention", "health_level_warning",
-            "crm_followup_recent_days",
         ):
             self.assertNotIn(f'name="{name}"', html)
 

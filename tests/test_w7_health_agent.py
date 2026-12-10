@@ -447,7 +447,7 @@ class TestHealthConfigurationLocation(W7Base):
         self.assertNotIn("健康度模型", html)
         self.assertNotIn('name="health_weight_stale_days"', html)
         self.assertNotIn('name="health_followup_target"', html)
-        self.assertNotIn('name="crm_followup_recent_days"', html)
+        # crm_followup_recent_days 是阶段超期/回收候选的通用窗口，不是健康度控件
 
     def test_health_controls_on_board_for_super(self):
         client = self.app.test_client()
