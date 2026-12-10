@@ -32,6 +32,26 @@
   </div>
 
   <div class="card">
+    <h2>认领审批 SLA（V1.3 §5.5）</h2>
+    <p class="muted small" style="margin:-6px 0 14px">
+      认领申请超过该时长仍未审批时：审批页对应认领单<b>标红「已超时 X 小时」</b>，
+      部门经理可填写原因「退回超时申请」（pending → cancelled，不计入驳回冷却期）；
+      计划任务 <code>jobs/claim_timeout_job.py</code> 也可批量标记为 expired。
+      留空或填非法值回落到默认 <b>{{ claim_sla.default }}</b> 小时。
+    </p>
+    <div class="form-grid cols-3">
+      <div class="field"><label>认领审批 SLA（小时）</label>
+        <input name="crm_claim_sla_hours" type="number" min="1" max="8760"
+               value="{{ s.crm_claim_sla_hours or claim_sla.default }}"
+               placeholder="{{ claim_sla.default }}">
+        <div class="muted small" style="margin-top:4px">
+          当前生效 <b>{{ claim_sla.hours }}</b> 小时；必须是正整数。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>阶段期限与回收候选（V1.3 表 4-3 / §5.4）</h2>
     <p class="muted small" style="margin:-6px 0 14px">
       「阶段默认停留期限」决定<b>回收候选</b>由定时任务算出与「阶段超期」提示：

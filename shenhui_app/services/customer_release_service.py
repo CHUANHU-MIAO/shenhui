@@ -241,6 +241,38 @@ def decide(request, approved, actor, opinion=""):
     return row
 
 
+def withdraw(request, actor):
+    """申请人撤回自己待审批的释放申请：``pending → cancelled``。
+
+    不改变客户归属与池状态，也不产生审批通知；只有申请人本人可以撤回，
+    经理/GM/超管不能代撤回（服务端强制）。状态写入现有字符串列，无迁移。
+    """
+    if request is None:
+        raise ReleaseError("释放申请不存在")
+    row = _locked_request(request.id)
+    if row is None:
+        raise ReleaseError("释放申请不存在")
+    if row.applicant_id != getattr(actor, "id", None):
+        _raise_permission("只有申请人本人可以撤回释放申请")
+    if row.status != "pending":
+        raise ReleaseError("该释放申请已处理，不能撤回")
+
+    customer = db.session.get(Customer, row.customer_id)
+    row.status = "cancelled"
+    row.opinion = "申请人撤回"
+    row.decided_at = datetime.now()
+    write_log(
+        "撤回释放申请",
+        "客户",
+        customer.customer_no if customer is not None else str(row.customer_id),
+        f"释放申请 #{row.id} 由申请人撤回",
+        operator=getattr(actor, "real_name", None)
+        or getattr(actor, "username", None),
+    )
+    db.session.commit()
+    return row
+
+
 def direct_release(customer, actor, reason_code, note=""):
     """经理本部门 / GM / SUPER 直接释放，复用既有归属流水与通知。"""
     if customer is None:

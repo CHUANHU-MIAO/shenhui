@@ -246,7 +246,7 @@ class TestPublicPool(CrmBase):
         with self.app.app_context():
             u = self.users()
             c = self.customer("CRM-P004", "锁定客户", None, pool="public")
-            flow.lock(c, actor=u["gm"])
+            flow.lock(c, actor=u["gm"], reason="RISK")
             visible = [x.id for x in scope.public_query().all()]
             self.assertNotIn(c.id, visible)
 

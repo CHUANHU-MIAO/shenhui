@@ -13,6 +13,38 @@
   <div class="act"><a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a></div>
 </div>
 
+{% if my_release_rows %}
+<section class="card" aria-label="我的待审批释放申请">
+  <h2>我的待审批释放申请</h2>
+  <p class="muted small" style="margin:-6px 0 12px">
+    释放申请提交后、经理审批前可随时撤回；撤回后客户归属保持不变。
+  </p>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>客户</th><th>释放原因</th><th>申请时间</th><th class="right">操作</th></tr></thead>
+      <tbody>
+      {% for row in my_release_rows %}
+        <tr>
+          <td><b>{{ row.customer.name if row.customer else '客户已不存在' }}</b>
+            <div class="muted small">{{ row.customer.customer_no if row.customer else '—' }}</div>
+          </td>
+          <td>{{ release_reason_name(row.reason_code) or row.reason_code }}</td>
+          <td class="muted small nowrap">{{ row.created_at.strftime('%Y-%m-%d %H:%M') if row.created_at else '—' }}</td>
+          <td class="right">
+            <form method="post" action="{{ url_for('crm.withdraw_release', rid=row.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn ghost sm" type="submit"
+                      onclick="return confirm('确认撤回该释放申请？客户归属将保持不变。')">撤回申请</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
 <nav class="pool-tabs" aria-label="认领审批分类">
   <a class="pool-tab {{ 'active' if tab == 'pending' }}"
      href="{{ url_for('crm.claims', tab='pending') }}">
@@ -90,6 +122,10 @@
               </td>
               <td class="nowrap">
                 {{ c.submitted_at.strftime('%Y-%m-%d %H:%M') if c.submitted_at else '—' }}
+                {% set sla = sla_states.get(c.id) %}
+                {% if sla and sla.overdue %}
+                <div class="claim-state rejected">已超时 {{ sla.overdue_hours }} 小时</div>
+                {% endif %}
               </td>
               <td class="right claim-row-actions">
                 {% if c.id in decidable_ids %}
@@ -111,6 +147,19 @@
                     <button class="btn danger sm" type="submit">确认驳回</button>
                   </form>
                 </details>
+                {% if sla and sla.overdue %}
+                <details class="reject-pop">
+                  <summary class="btn ghost sm">退回超时申请</summary>
+                  <form method="post"
+                        action="{{ url_for('crm.return_overdue_claim', cid=c.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label>退回原因 <span class="req">*</span></label>
+                    <textarea name="reason" maxlength="500" required
+                              placeholder="请说明退回原因"></textarea>
+                    <button class="btn danger sm" type="submit">确认退回</button>
+                  </form>
+                </details>
+                {% endif %}
                 {% else %}
                 <span class="claim-state pending">待审批</span>
                 {% endif %}
@@ -136,6 +185,12 @@
       </div>
       <span class="claim-state pending">待审批</span>
     </div>
+    {% if snapshot.sla and snapshot.sla.overdue %}
+    <div class="pool-banner danger">
+      <b>该认领申请已超时 {{ snapshot.sla.overdue_hours }} 小时</b>
+      （SLA {{ snapshot.sla.sla_hours }} 小时）；可由经理填写原因后退回超时申请。
+    </div>
+    {% endif %}
     <dl class="snapshot-grid">
       <div><dt>客户编号</dt><dd>{{ snapshot.customer.customer_no if snapshot.customer else '—' }}</dd></div>
       <div><dt>所在地区</dt><dd>{{ (snapshot.customer.region or '—') if snapshot.customer else '—' }}</dd></div>
@@ -169,6 +224,19 @@
       </form>
       <span class="muted small">驳回原因在左侧行内填写，便于逐条说明。</span>
     </div>
+    {% if snapshot.sla and snapshot.sla.overdue %}
+    <details class="reject-pop" open>
+      <summary class="btn ghost sm">退回超时申请</summary>
+      <form method="post"
+            action="{{ url_for('crm.return_overdue_claim', cid=snapshot.row.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>退回原因 <span class="req">*</span></label>
+        <textarea name="reason" maxlength="500" required
+                  placeholder="请说明退回原因"></textarea>
+        <button class="btn danger sm" type="submit">确认退回</button>
+      </form>
+    </details>
+    {% endif %}
     {% endif %}
     {% else %}
     <div class="empty snapshot-empty"><p>选择左侧申请查看客户快照</p></div>
@@ -201,8 +269,14 @@
           <td>{{ c.approver_name or (c.approver.real_name if c.approver else '—') }}</td>
           <td class="nowrap">{{ c.approved_at.strftime('%Y-%m-%d %H:%M') if c.approved_at else '—' }}</td>
           <td>
+            {% set history_labels = {
+              'approved': '已通过',
+              'rejected': '已驳回',
+              'cancelled': '已撤回/退回',
+              'expired': '已超时失效',
+            } %}
             <span class="claim-state {{ 'approved' if c.status == 'approved' else 'rejected' }}">
-              {{ '已通过' if c.status == 'approved' else '已驳回' }}
+              {{ history_labels.get(c.status, c.status) }}
             </span>
           </td>
           <td>{{ c.opinion or '—' }}</td>

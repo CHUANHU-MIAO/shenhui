@@ -62,6 +62,14 @@
             {% endif %}
           </td>
           <td class="right">
+            {% if current_user.is_authenticated and current_user.id == row.applicant_id %}
+            <form method="post" action="{{ url_for('crm.withdraw_release', rid=row.id) }}"
+                  style="display:inline-flex;margin-right:6px">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn ghost sm" type="submit"
+                      onclick="return confirm('确认撤回该释放申请？客户归属将保持不变。')">撤回申请</button>
+            </form>
+            {% endif %}
             {% if row.id in can_approve_ids %}
             <form method="post" action="{{ url_for('crm.release_decide', rid=row.id) }}"
                   style="display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap">
@@ -104,6 +112,7 @@
     <li>部门经理只能处理本部门客户的待审批申请；总经理与超管可处理全部部门。</li>
     <li>批准与驳回均调用现有释放审批服务，审批意见、申请人、原因和决定时间会留痕。</li>
     <li>批准前会再次校验客户仍在审批人的权限范围内；越权请求由服务端返回 403。</li>
+    <li>申请人可在审批前撤回释放申请（pending → cancelled）；已撤回的申请不再出现在本审批队列，但申请行与操作日志保留可追溯。</li>
   </ul>
 </div>
 {% endblock %}

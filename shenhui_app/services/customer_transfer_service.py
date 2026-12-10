@@ -64,6 +64,12 @@ EVENT_CUSTOMER_UNLOCKED = "customer.unlocked"
 CLAIM_COOLDOWN_SETTING = "crm_claim_cooldown_days"
 CLAIM_COOLDOWN_DEFAULT_DAYS = 7
 
+# 认领审批 SLA：系统设置键 + 基线默认值（V1.3 §5.5；默认 48 小时，必须是正整数）。
+# 超过 SLA 的 pending 认领单：审批页标红，经理可「退回超时申请」；
+# 也可由 jobs/claim_timeout_job.py 批量标记为 expired（见 expire_overdue_claims）。
+CLAIM_SLA_SETTING = "crm_claim_sla_hours"
+CLAIM_SLA_DEFAULT_HOURS = 48
+
 
 def claim_cooldown_days() -> int:
     """R2-5 驳回后重复认领的冷却天数（系统设置 ``crm_claim_cooldown_days``）。
@@ -76,6 +82,44 @@ def claim_cooldown_days() -> int:
     except (TypeError, ValueError):
         return CLAIM_COOLDOWN_DEFAULT_DAYS
     return days if days >= 0 else CLAIM_COOLDOWN_DEFAULT_DAYS
+
+
+def claim_sla_hours() -> int:
+    """认领审批 SLA 小时数（系统设置 ``crm_claim_sla_hours``，默认 48）。
+
+    只接受正整数；留空、0、负数、非数字一律回退默认值（fail-safe 偏保守）。
+    """
+    raw = get_setting(CLAIM_SLA_SETTING, str(CLAIM_SLA_DEFAULT_HOURS))
+    try:
+        hours = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return CLAIM_SLA_DEFAULT_HOURS
+    return hours if hours > 0 else CLAIM_SLA_DEFAULT_HOURS
+
+
+def claim_sla_state(claim_row, now=None) -> dict:
+    """计算单个认领单的 SLA 状态，供审批页标红与退回校验共用。
+
+    返回 ``{sla_hours, age_hours, overdue, overdue_hours}``：
+    * ``overdue`` 只对 ``pending`` 生效（已处理单一律不算超时）；
+    * ``overdue_hours`` 取超时小时数向下取整且至少 1，用于页面展示「已超时 X 小时」。
+    """
+    now = now or datetime.now()
+    submitted = getattr(claim_row, "submitted_at", None)
+    age_hours = 0.0
+    if submitted is not None:
+        age_hours = max(0.0, (now - submitted).total_seconds() / 3600.0)
+    sla_hours = claim_sla_hours()
+    overdue = (
+        getattr(claim_row, "status", None) == "pending"
+        and age_hours > sla_hours
+    )
+    return {
+        "sla_hours": sla_hours,
+        "age_hours": age_hours,
+        "overdue": overdue,
+        "overdue_hours": max(1, int(age_hours - sla_hours)) if overdue else 0,
+    }
 
 
 class TransferError(Exception):
@@ -198,6 +242,28 @@ def _locked_claim(claim_id):
         .with_for_update()
         .one_or_none()
     )
+
+
+def _clear_claim_mirror(customer, claim_id):
+    """清除客户 ``claim_status`` 待审批镜像（仅当没有其它 pending 认领单时）。
+
+    ``claim_status`` 只是「当前有无待审批认领」的镜像，权威状态在
+    ``customer_claims.status``；撤回/退回/超时失效都必须同步清掉镜像，否则
+    客户会一直显示「已有同事申请中」且服务端 ``claim`` 也会拒绝新申请。
+    """
+    if customer is None:
+        return
+    other_pending = (
+        db.session.query(CustomerClaim.id)
+        .filter(
+            CustomerClaim.customer_id == customer.id,
+            CustomerClaim.id != claim_id,
+            CustomerClaim.status == "pending",
+        )
+        .first()
+    )
+    if other_pending is None:
+        customer.claim_status = pool_rules.CLAIM_STATUS_NONE
 
 
 def _log(customer, action, from_user, to_user, operator, reason="", source="manual",
@@ -424,9 +490,21 @@ def lock(customer, actor=None, reason=""):
     """总经理锁定公共客户：从公共池列表消失，员工完全看不到。
 
     池状态走 ``pool_status='locked'``（D5）；``claim_status`` 不再承载锁定。
+
+    **锁定原因在服务层强制**：必须是 ``domain.customer_pool.LOCK_REASONS`` 的
+    字典编码且不能为空。路由层的表单校验只影响页面观感，脚本/服务直接调用同样
+    会被拒绝（AGENTS §2.3：权限与关键必填必须服务端强制）。
     """
     actor = actor or current_user
-    reason_code = _require_dictionary_reason(reason, pool_rules.LOCK_REASONS, "锁定")
+    reason_code = pool_rules.normalize_optional_reason(
+        reason, pool_rules.LOCK_REASONS
+    )
+    if reason_code is None:
+        raise TransferError(
+            f"锁定原因「{reason}」不在字典范围（{', '.join(pool_rules.LOCK_REASONS)}）"
+        )
+    if not reason_code:
+        raise TransferError("锁定必须选择原因（锁定原因字典编码），未做任何变更")
     customer = _locked_customer(customer.id)
     if customer is None:
         return _fail("客户不存在")
@@ -635,6 +713,141 @@ def approve_claim(claim_row, approved, actor=None, opinion=""):
     _notify_customer(customer, claimant, event, title, body)
     db.session.commit()
     return row
+
+
+def withdraw_claim(claim_row, actor=None):
+    """申请人撤回自己的待审批认领：``pending → cancelled``。
+
+    只有申请人本人可以撤回（他人/经理/GM 都不能代撤回）；撤回后客户
+    ``claim_status`` 回到空值，重新进入可认领状态。已处理单再次调用会被
+    幂等拦截，不重复写日志。
+    """
+    actor = actor or current_user
+    row = _locked_claim(claim_row.id)
+    if row is None:
+        return _fail("认领单不存在")
+    if row.claimant_id != _actor_id(actor):
+        raise TransferError("只能撤回本人的认领申请")
+    if row.status != "pending":
+        raise TransferError("该认领申请已处理，不能撤回")
+
+    customer = _locked_customer(row.customer_id)
+    _clear_claim_mirror(customer, row.id)
+    row.status = "cancelled"
+    row.opinion = "申请人撤回"
+    row.approved_at = datetime.now()
+    customer_no = (
+        customer.customer_no if customer is not None else str(row.customer_id)
+    )
+    write_log(
+        "撤回认领",
+        "客户",
+        customer_no,
+        f"{row.claimant_name or user_name(_actor_id(actor))} 撤回待审批认领",
+        operator=user_name(_actor_id(actor)),
+    )
+    db.session.commit()
+    return row
+
+
+def return_overdue_claim(claim_row, actor=None, reason=""):
+    """经理退回**已超过 SLA** 的待审批认领：``pending → cancelled``。
+
+    与「驳回」不同：退回不计入 R2-5 驳回冷却期，状态记为 ``cancelled``，
+    仅用于处理长期无人审批的队列积压。原因必填；服务端再次校验确实已超时，
+    防止绕过页面把正常申请退回。
+    """
+    actor = actor or current_user
+    reason_text = (reason or "").strip()
+    if not reason_text:
+        raise TransferError("退回超时申请必须填写原因")
+
+    row = _locked_claim(claim_row.id)
+    if row is None:
+        return _fail("认领单不存在")
+    if row.status != "pending":
+        raise TransferError("该认领申请已处理，不能退回")
+    state = claim_sla_state(row)
+    if not state["overdue"]:
+        raise TransferError(
+            f"该认领申请未超过 SLA（{state['sla_hours']} 小时），无需退回"
+        )
+
+    customer = _locked_customer(row.customer_id)
+    _clear_claim_mirror(customer, row.id)
+    row.status = "cancelled"
+    row.opinion = f"退回超时申请：{reason_text}"
+    row.approver_id = row.approver_id or _actor_id(actor)
+    row.approver_name = row.approver_name or user_name(_actor_id(actor))
+    row.approved_at = datetime.now()
+    customer_no = (
+        customer.customer_no if customer is not None else str(row.customer_id)
+    )
+    write_log(
+        "退回超时认领",
+        "客户",
+        customer_no,
+        f"认领单 #{row.id} 超过 SLA {state['sla_hours']} 小时，"
+        f"已超时 {state['overdue_hours']} 小时；退回原因：{reason_text}",
+        operator=user_name(_actor_id(actor)),
+    )
+    db.session.commit()
+    return row
+
+
+def expire_overdue_claims(now=None):
+    """批量把超过 SLA 的 pending 认领标记为 ``expired``（超时任务入口）。
+
+    状态选择 ``expired`` 而不是 ``cancelled``：让「系统自动超时失效」与
+    「申请人主动撤回 / 经理手工退回」在审计上可区分；两者都不计入驳回冷却期。
+    客户 ``claim_status`` 同步清空，重新进入可认领状态。
+
+    幂等：只处理 ``status='pending'`` 且 ``submitted_at < now - SLA`` 的单，
+    重复执行不会重复处理同一单。返回统计字典，供计划任务/手工执行打印。
+    """
+    now = now or datetime.now()
+    sla_hours = claim_sla_hours()
+    cutoff = now - timedelta(hours=sla_hours)
+    candidates = (
+        db.session.query(CustomerClaim)
+        .filter(
+            CustomerClaim.status == "pending",
+            CustomerClaim.submitted_at.isnot(None),
+            CustomerClaim.submitted_at < cutoff,
+        )
+        .order_by(CustomerClaim.id)
+        .all()
+    )
+    expired = 0
+    for candidate in candidates:
+        row = _locked_claim(candidate.id)
+        if row is None or row.status != "pending":
+            continue
+        if row.submitted_at is None or row.submitted_at >= cutoff:
+            continue
+        customer = _locked_customer(row.customer_id)
+        _clear_claim_mirror(customer, row.id)
+        row.status = "expired"
+        row.opinion = f"审批超时（SLA {sla_hours} 小时）自动失效"
+        row.approved_at = now
+        customer_no = (
+            customer.customer_no if customer is not None else str(row.customer_id)
+        )
+        write_log(
+            "认领超时失效",
+            "客户",
+            customer_no,
+            f"认领单 #{row.id} 超过 SLA {sla_hours} 小时未审批，自动标记 expired",
+            operator="系统",
+        )
+        expired += 1
+    db.session.commit()
+    return {
+        "sla_hours": sla_hours,
+        "cutoff": cutoff,
+        "scanned": len(candidates),
+        "expired": expired,
+    }
 
 
 def batch_release(from_user, actor=None, reason="", note="", customer_ids=None):

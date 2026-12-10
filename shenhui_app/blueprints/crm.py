@@ -8,6 +8,7 @@
 2026-12-10 起 ``crm_enabled`` 开关已移除，CRM 能力始终开启。
 """
 from collections import Counter
+from datetime import datetime
 
 from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
                    request, session, url_for)
@@ -458,57 +459,23 @@ def claim(cid):
 @login_required
 @module_permission("customer", "edit")
 def withdraw_claim(claim_id):
-    """申请人撤回自己的待审批认领。
+    """申请人撤回自己的待审批认领（服务层 ``flow.withdraw_claim``）。
 
-    当前服务层没有撤回用例；按任务约束在此实现最小状态机：
     ``pending → cancelled``，清除客户 pending 镜像并写操作日志。只有申请人本人
     可以撤回，他人（含经理/GM）不能代撤回；越权 POST 一律 403。
     """
     _guard()
-    row = (
-        db.session.query(CustomerClaim)
-        .filter(CustomerClaim.id == claim_id)
-        .with_for_update()
-        .one_or_none()
-    )
+    row = db.session.get(CustomerClaim, claim_id)
     if row is None:
         abort(404)
     if row.claimant_id != getattr(current_user, "id", None):
         abort(403)
-    if row.status != "pending":
-        flash("该认领申请已处理，不能撤回", "error")
-        return redirect(url_for("crm.public_pool", tab="claimable"))
-
-    customer = (
-        db.session.query(Customer)
-        .filter(Customer.id == row.customer_id)
-        .with_for_update()
-        .one_or_none()
-    )
-    if customer is not None:
-        other_pending = (
-            CustomerClaim.query
-            .filter(
-                CustomerClaim.customer_id == row.customer_id,
-                CustomerClaim.id != row.id,
-                CustomerClaim.status == "pending",
-            )
-            .first()
-        )
-        if other_pending is None:
-            customer.claim_status = pool_rules.CLAIM_STATUS_NONE
-
-    row.status = "cancelled"
-    row.opinion = "申请人撤回"
-    write_log(
-        "撤回认领",
-        "客户",
-        customer.customer_no if customer is not None else str(row.customer_id),
-        f"{row.claimant_name or current_user.real_name} 撤回待审批认领",
-        operator=current_user.real_name,
-    )
-    db.session.commit()
-    flash("认领申请已撤回，客户已恢复为可认领状态", "success")
+    try:
+        flow.withdraw_claim(row, actor=current_user)
+    except flow.TransferError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("认领申请已撤回，客户已恢复为可认领状态", "success")
     return redirect(url_for("crm.public_pool", tab="claimable"))
 
 
@@ -564,7 +531,8 @@ def unlock_public(cid):
 
 # -------------------------------------------------------------- 认领审批
 
-CLAIM_HISTORY_STATUSES = ("approved", "rejected")
+# 历史记录包含正常审批结论，以及撤回/超时失效的可追溯记录。
+CLAIM_HISTORY_STATUSES = ("approved", "rejected", "cancelled", "expired")
 
 
 def _claim_scope_query(ctx):
@@ -651,6 +619,7 @@ def _claim_snapshot(row, ctx):
         "can_decide": bool(
             row.status == "pending" and can_approve_claim(ctx, claimant)
         ),
+        "sla": flow.claim_sla_state(row),
         "risk_items": risk_items,
     }
 
@@ -707,6 +676,22 @@ def claims():
         active_rows[0] if active_rows else None,
     )
     batch_results = session.pop("claim_batch_results", None)
+    now = datetime.now()
+    sla_states = {
+        row.id: flow.claim_sla_state(row, now=now) for row in pending_rows
+    }
+    # 申请人撤回释放申请的入口：释放审批页仅经理/GM 可进，员工看不到自己的申请，
+    # 因此在认领工作台集中展示「我的待审批释放申请」并给出撤回按钮。
+    my_release_rows = (
+        CustomerReleaseRequest.query
+        .filter(
+            CustomerReleaseRequest.applicant_id == ctx.user_id,
+            CustomerReleaseRequest.status == "pending",
+        )
+        .order_by(CustomerReleaseRequest.created_at.desc(),
+                  CustomerReleaseRequest.id.desc())
+        .all()
+    )
     return render_template(
         "crm_claims.html",
         role=ctx.role,
@@ -717,6 +702,8 @@ def claims():
             row.id for row in pending_rows
             if can_approve_claim(ctx, row.claimant)
         },
+        sla_states=sla_states,
+        my_release_rows=my_release_rows,
         selected_id=selected_row.id if selected_row is not None else None,
         snapshot=_claim_snapshot(selected_row, ctx) if selected_row else None,
         batch_results=batch_results,
@@ -830,6 +817,32 @@ def decide_claim(cid, action):
         flash(str(exc), "error")
     else:
         flash("认领已通过" if action == "approve" else "已驳回，客户退回公共池", "success")
+    return redirect(url_for("crm.claims", tab="pending"))
+
+
+@bp.route("/crm/claims/return-overdue/<int:cid>", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def return_overdue_claim(cid):
+    """经理退回超过 SLA 的待审批认领：pending→cancelled，原因必填。
+
+    权限与「审批认领」同一口径（本部门申请人 / GM / 超管）；是否确实超时、
+    原因必填与客户 ``claim_status`` 清理都由服务层强制。
+    """
+    _guard()
+    row = db.session.get(CustomerClaim, cid)
+    if row is None:
+        abort(404)
+    claimant = db.session.get(User, row.claimant_id)
+    if not can_approve_claim(current_user, claimant):
+        abort(403)
+    reason = (request.form.get("reason") or "").strip()
+    try:
+        flow.return_overdue_claim(row, actor=current_user, reason=reason)
+    except flow.TransferError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("超时认领申请已退回，客户恢复为可认领状态", "success")
     return redirect(url_for("crm.claims", tab="pending"))
 
 
@@ -1338,6 +1351,32 @@ def release_requests():
             if can_approve_release(row.customer, ctx)
         },
     )
+
+
+@bp.route("/crm/release-requests/<int:rid>/withdraw", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def withdraw_release(rid):
+    """申请人撤回自己待审批的释放申请：pending→cancelled。
+
+    只有申请人本人可以撤回；经理审批页只查 pending，撤回后不再出现在队列里，
+    但操作日志与申请行本身保留，可追溯。
+    """
+    _guard()
+    row = db.session.get(CustomerReleaseRequest, rid)
+    if row is None:
+        abort(404)
+    if row.applicant_id != getattr(current_user, "id", None):
+        abort(403)
+    try:
+        release_service.withdraw(row, actor=current_user)
+    except release_service.ReleaseError as exc:
+        if exc.permission:
+            abort(403)
+        flash(str(exc), "error")
+    else:
+        flash("释放申请已撤回，客户归属保持不变", "success")
+    return redirect(url_for("customers.customer_detail", cid=row.customer_id))
 
 
 @bp.route("/crm/release-requests/<int:rid>/decide", methods=["POST"])

@@ -69,6 +69,8 @@ SECTION_KEYS = {
         # 「认领后成交窗口」已迁到看板页作为筛选（query 参数 claim_window），
         # 不再进系统设置：它是"这次怎么看"，不是"系统怎么算"。
         "crm_stats_period_days",
+        # V1.3 §5.5：认领审批 SLA（小时，默认 48，正整数）
+        "crm_claim_sla_hours",
         # V1.3 表 2-2 / F1-6 / Q-export：导出字段白名单（默认 12 列，
         # 默认排除联系人手机与税号；可配置，不硬编码在页面里）
         "crm_export_fields",
@@ -96,11 +98,12 @@ _AI_TEST_CACHE = {}
 # 这些密钥类字段留空表示"不修改"，避免误清空
 SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key", "dingtalk_app_secret"}
 
-# 看板统计窗口：只接受**正整数**或留空（V1.3 表 8-2 / C3，AGENTS §2.7）。
-# 留空 = 回落基线默认 30 天。「认领后成交窗口」已是看板筛选，不在此列。
-CRM_STATS_INT_KEYS = {
+# 客户维护中的正整数配置：只接受**正整数**或留空（AGENTS §2.7 配置优先）。
+# 留空 = 各自回落基线默认值。「认领后成交窗口」已是看板筛选，不在此列。
+CRM_POSITIVE_INT_KEYS = {
     "crm_stats_period_days": "看板「本期」窗口",
     "crm_followup_recent_days": "跟进统计窗口",
+    "crm_claim_sla_hours": "认领审批 SLA（小时）",
 }
 
 
@@ -221,6 +224,20 @@ def _crm_stats_values():
     }
 
 
+def _crm_claim_sla_values():
+    """认领审批 SLA 的当前生效值与基线默认（V1.3 §5.5，默认 48 小时）。
+
+    默认值与读取口径统一来自 ``services.customer_transfer_service``，设置页
+    只渲染，不复制数字（AGENTS §2.7）。
+    """
+    from services import customer_transfer_service as flow
+
+    return {
+        "default": flow.CLAIM_SLA_DEFAULT_HOURS,
+        "hours": flow.claim_sla_hours(),
+    }
+
+
 def _crm_export_values():
     """导出字段白名单的当前生效值（V1.3 表 2-2 / F1-6 / Q-export）。
 
@@ -308,6 +325,7 @@ def _render_settings(tab):
         extra["deadline"] = _crm_deadline_values()
         extra["export_fields"] = _crm_export_values()
         extra["board_stats"] = _crm_stats_values()
+        extra["claim_sla"] = _crm_claim_sla_values()
         extra["segments"] = _crm_segment_values()
     return render_template(
         f"settings_{tab}.html",
@@ -431,11 +449,12 @@ def save_settings():
         value = request.form.get(key, "")
         if key in SECRET_KEYS and not value:
             continue
-        # 看板统计窗口：只收正整数，留空按各自语义回落（不写非法值进库）
-        if section == "crm" and key in CRM_STATS_INT_KEYS:
+        # 客户维护正整数配置（看板窗口 / 跟进窗口 / 认领 SLA）：
+        # 只收正整数，留空按各自语义回落（不写非法值进库）。
+        if section == "crm" and key in CRM_POSITIVE_INT_KEYS:
             raw = value.strip()
             if raw and not (raw.isdigit() and int(raw) > 0):
-                flash(f"{CRM_STATS_INT_KEYS[key]}必须为正整数（留空表示用默认值），"
+                flash(f"{CRM_POSITIVE_INT_KEYS[key]}必须为正整数（留空表示用默认值），"
                       "本次未保存该项。", "error")
                 continue
             set_setting(key, raw)

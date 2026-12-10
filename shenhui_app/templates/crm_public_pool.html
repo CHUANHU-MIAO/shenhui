@@ -181,8 +181,9 @@
 {% if can_lock %}
 <section id="tab-locked" class="pool-tab-panel" {% if tab != 'locked' %}hidden{% endif %}>
   <div class="pool-banner danger">
-    <b>锁定后员工不可见。</b>
-    已锁定客户不参与认领与回收；解锁后重新回到可认领区。锁定原因必填。
+    <b>锁定后员工不可见，仅总经理/超管（GM）可解锁。</b>
+    已锁定客户不参与认领与回收；解锁后重新回到可认领区。锁定原因必填
+    （服务层强制校验字典编码，脚本/接口直接调用同样会被拒绝）。
   </div>
   <div class="card flush">
     <div class="panel-title">
