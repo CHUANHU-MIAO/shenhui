@@ -470,7 +470,9 @@ class TestMerge(W3bBase):
             secondary_no = secondary.customer_no
 
         resp = self._client(admin=True).post(
-            f"/customers/{pid}/merge", data={"secondary_id": sid})
+            f"/customers/{pid}/merge",
+            data={"secondary_id": sid, "reason": "重复建档，合并保留主记录",
+                  "confirm": "1"})
         self.assertEqual(resp.status_code, 302)
 
         with self.app.app_context():
