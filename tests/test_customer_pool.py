@@ -22,6 +22,7 @@
 """
 import ast
 import os
+import re
 import sys
 import threading
 import unittest
@@ -171,10 +172,19 @@ class TestPoolDomain(unittest.TestCase):
 # ---------------------------------------------------------------- 迁移口径守卫
 
 def _unique_index_names_from_migrations(versions_dir):
-    """AST 解析 op.create_index(..., unique=True) 的索引名（含模块级常量名）。"""
+    """解析迁移里的唯一索引：op.create_index(unique=True) + 原生 CREATE UNIQUE INDEX。"""
     created = set()
+    from migrations import versioning as _versioning
+    head_file = versions_dir / f"{_versioning.HEAD_REVISION}.py"
+    if head_file.exists():
+        # HEAD 迁移允许用原生幂等 SQL 建唯一索引，AST 解析不到，补一次文本扫描。
+        created.update(re.findall(
+            r"CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][A-Za-z0-9_]*)",
+            head_file.read_text(encoding="utf-8"), re.IGNORECASE,
+        ))
     for path in sorted(versions_dir.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
         consts = {}
         for node in tree.body:
             if (isinstance(node, ast.Assign) and len(node.targets) == 1
