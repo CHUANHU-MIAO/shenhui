@@ -1,0 +1,373 @@
+/* ============================================================================
+   申辉综合业务管理台 · 移动端 / 窄屏适配（≤768px）
+   ----------------------------------------------------------------------------
+   只做适配，不重做视觉：沿用 theme.css 的颜色、圆角、动效令牌。
+   本文件在 base.html 的 <head> 中排在 theme.css 之后、页面级样式（body 内
+   customer_list.css / customer360.css / workbench.css）之前，因此：
+     1) 覆盖 theme.css 的规则用同特异性即可（后加载者生效）；
+     2) 覆盖页面级样式的规则必须提高一级特异性（如 .c360-page .c360-grid），
+        否则会被后加载的页面级 CSS 压回去。
+   不使用 !important（[hidden] 由 theme.css 统一处理）。
+   业务 DOM / 逻辑零改动。
+   ============================================================================ */
+
+@media (max-width: 768px) {
+
+  /* ------------------------------------------------------------ 1. 骨架 */
+  .layout { display: block; }
+  .main { display: block; width: 100%; min-width: 0; }
+  .content {
+    padding: 13px 12px 44px;
+    min-width: 0;
+  }
+  .content.embed-body { padding: 16px 14px 32px; }
+  /* 客户列表的批量条是 fixed 吸底，页面底部留出等量空间，不遮挡分页与末行 */
+  .content:has(.cl-bulk-bar) { padding-bottom: 96px; }
+  .two-col, .two-col.wide, .ai-review { display: block; }
+  .two-col > *, .two-col.wide > *, .ai-review > * { min-width: 0; }
+
+  /* 侧栏：64px 图标栏改为抽屉（本断点覆盖 701~768px 的空档），
+     抽屉内恢复带文字的完整菜单，菜单本身可纵向滚动。 */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 70;
+    width: 254px;
+    flex: none;
+    height: 100vh;
+    max-height: 100vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    transform: translateX(-100%);
+    transition: transform var(--t-3, 240ms) var(--e-out, ease);
+    box-shadow: none;
+  }
+  .navtoggle:checked ~ .sidebar {
+    transform: translateX(0);
+    box-shadow: var(--sh-3, 0 24px 60px -20px rgba(15, 30, 54, .35));
+  }
+  .navmask {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(15, 30, 54, .45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--t-2, 180ms) var(--e-out, ease);
+  }
+  .navtoggle:checked ~ .navmask { opacity: 1; pointer-events: auto; }
+
+  /* 抵消 860px 断点的图标栏折叠：抽屉里恢复文字与分组 */
+  .brand {
+    align-items: flex-start;
+    padding: 20px 18px 15px;
+    font-size: 18px;
+    letter-spacing: 2.5px;
+  }
+  .brand span { display: block; }
+  .sidebar nav { padding: 8px 10px 16px; }
+  .sidebar nav a,
+  .sidebar nav .nav-toggle {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 12px;
+    font-size: 15px;
+  }
+  .sidebar nav a .tx,
+  .sidebar nav .nav-toggle .tx { display: inline; }
+  .sidebar nav .nav-toggle .caret { display: block; }
+  .sidebar nav a .ni,
+  .sidebar nav .nav-toggle .ni { width: 18px; height: 18px; opacity: .7; }
+  .sidebar nav a .ni svg,
+  .sidebar nav .nav-toggle .ni svg { width: 18px; height: 18px; }
+  .sidebar nav .group,
+  .sidebar nav .subnav,
+  .side-foot { display: block; }
+  .sidebar nav a.active::before { left: -10px; }
+
+  /* 桌面端手动折叠过（html.fold）也不能把手机抽屉压成图标条 */
+  html.fold .sidebar { width: 254px; flex-basis: 254px; }
+  html.fold .brand {
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 20px 18px 15px;
+    font-size: 18px;
+    letter-spacing: 2.5px;
+  }
+  html.fold .brand span { display: block; }
+  html.fold .brand::after { content: none; }
+  html.fold .sidebar nav a,
+  html.fold .sidebar nav .nav-toggle {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 12px;
+  }
+  html.fold .sidebar nav a .tx,
+  html.fold .sidebar nav .nav-toggle .tx { display: inline; }
+  html.fold .sidebar nav .nav-toggle .caret { display: block; }
+  html.fold .sidebar nav .group,
+  html.fold .sidebar nav .subnav { display: block; }
+  html.fold .side-foot { padding: 10px 12px 14px; }
+  html.fold .sf-note { display: block; }
+  html.fold .fbtn { justify-content: flex-start; padding: 0 8px; }
+  html.fold .fbtn .tx { display: inline; }
+  html.fold .fbtn .ni svg { transform: none; }
+  html.fold .sidebar nav a.active::before { left: -10px; }
+
+  /* 打开抽屉的汉堡按钮（theme.css 只在 ≤700px 显示） */
+  .burger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    margin-right: 4px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #fff;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .burger svg { width: 19px; height: 19px; }
+  .burger:active { background: var(--canvas-2); }
+
+  /* 顶栏保持粘性，窄屏只留面包屑 / 搜索图标 / 头像 / 退出 */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: 56px;
+    flex: 0 0 56px;
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .crumb {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .crumb i { display: none; }
+  .me { gap: 8px; }
+  .me .who2 { display: none; }
+  .tsearch { min-width: 0; padding: 0 8px; }
+  .tsearch span, .tsearch kbd { display: none; }
+
+  /* 页头 / 详情头：动作按钮换行，不再与标题抢宽度 */
+  .page-head, .dhead { flex-wrap: wrap; gap: 10px; }
+  .page-head h1 { font-size: 20px; }
+  .page-head .act, .dhead .act { margin-left: 0; width: 100%; }
+
+  .card { padding: 14px; border-radius: 10px; }
+  .card.flush { padding: 0; }
+  .card > h2 { font-size: 15px; padding-bottom: 10px; margin-bottom: 12px; }
+  .card-titlerow { gap: 8px; }
+
+  /* -------------------------------------------------- 2. 客户列表 */
+  /* 范围 / 阶段页签：横向滚动，不挤压 */
+  .cl-scope-tabs { gap: 6px; -webkit-overflow-scrolling: touch; }
+  .cl-stage-strip { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; }
+  .cl-stage-title { padding-top: 0; }
+  .cl-stage-links { flex-wrap: wrap; }
+  .content .cl-stage-link { min-height: 32px; }
+
+  /* 筛选栏：关键词独占一行，其余控件两列换行 */
+  .cl-filter-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+  }
+  .cl-filter-bar .fb-i { flex: 1 1 130px; min-width: 0; }
+  .cl-filter-bar .fb-i.grow { flex: 1 1 100%; }
+  .cl-filter-bar .cl-region-picker-wrap,
+  .cl-filter-bar .cl-region-code-wrap { width: 100%; }
+  .cl-filter-bar input,
+  .cl-filter-bar select {
+    width: 100%;
+    min-height: 36px;
+    font-size: 16px; /* iOS 聚焦不自动放大 */
+  }
+  .cl-filter-bar .cl-region-code-wrap input { font-size: 16px; }
+
+  /* 我的筛选：标题与保存表单改为上下排列 */
+  .cl-saved-head { flex-direction: column; align-items: stretch; gap: 8px; }
+  .cl-saved-head > div { min-width: 0; flex-wrap: wrap; }
+  .cl-save-form {
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+  .cl-saved-views .cl-save-form input:not([type="hidden"]) {
+    width: 100%;
+    min-height: 36px;
+    font-size: 16px;
+  }
+  .content .cl-saved-chip button { width: 32px; height: 32px; }
+
+  /* 批量条：吸底（顶部粘性在手机上会与顶栏打架，改为贴视口底部） */
+  .content .cl-bulk-bar {
+    position: fixed;
+    top: auto;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    z-index: 55;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 10px;
+    box-shadow: 0 14px 34px -12px rgba(15, 30, 54, .45);
+  }
+  .content .cl-bulk-bar > span { flex: 0 0 auto; }
+  .content .cl-bulk-bar .btn { flex: 0 0 auto; }
+
+  /* 表格：横向滚动，操作列不换行；表格随页面纵向滚动，避免双层滚动 */
+  .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tbl-scroll { max-height: none; min-height: 0; overflow-x: auto; }
+  .content .cl-table { min-width: 1040px; }
+  .content .cl-table .actions { white-space: nowrap; }
+  .content .cl-table .actions a { white-space: nowrap; }
+
+  /* ---------------------------------------------------- 3. 客户 360 */
+  /* 动作栏：头像与名称同排，其余区块纵向堆叠。
+     窄屏上动作栏变高，取消粘性，滚动时让出视野（否则会盖住大半屏）。 */
+  .c360-page .c360-actionbar {
+    position: static;
+    top: auto;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px 12px;
+    padding: 12px;
+  }
+  .c360-page .c360-identity h1 {
+    overflow: visible;
+    font-size: 17px;
+    white-space: normal;
+  }
+  .c360-page .c360-identity-line { row-gap: 2px; }
+  /* 关键信息条：可横向滑动，不撑破卡片 */
+  .c360-page .c360-meta-strip {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-left: 0;
+    padding-bottom: 2px;
+  }
+  .c360-page .c360-meta-item { flex: 0 0 auto; min-width: 108px; }
+  /* 动作按钮：换行排列，每个按钮保持整行可点；不设横向滚动容器，
+     否则「更多」的绝对定位菜单会被裁切 */
+  .c360-page .c360-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .c360-page .c360-actions > * { flex: 0 0 auto; }
+  .c360-page .c360-actions .btn { min-height: 32px; height: auto; padding-top: 6px; padding-bottom: 6px; }
+  .c360-page .c360-more { margin-left: 0; }
+  .c360-page .c360-menu { min-width: 200px; max-width: calc(100vw - 48px); }
+
+  /* 事实条 / 主栅格：单列 */
+  .c360-page .c360-grid { grid-template-columns: minmax(0, 1fr); }
+  .c360-page .c360-facts { grid-template-columns: minmax(0, 1fr); }
+  .c360-page .c360-fact {
+    border-right: 0;
+    border-bottom: 1px solid var(--c360-line);
+  }
+  .c360-page .c360-fact:last-child { border-bottom: 0; }
+
+  /* 时间线 / 开放事项：长文本折行，不横向溢出 */
+  .c360-page .c360-timeline { padding-left: 22px; }
+  .c360-page .c360-event,
+  .c360-page .c360-open-item { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+  .c360-page .c360-event-head { flex-wrap: wrap; row-gap: 2px; }
+  .c360-page .c360-event-head time { flex: 0 0 auto; }
+  .c360-page .c360-open-item > div { min-width: 0; }
+  .c360-page .c360-open-item form { flex-wrap: wrap; min-width: 0; }
+  .c360-page .c360-dialog { max-height: calc(100vh - 24px); }
+  .c360-page .c360-dialog-actions .btn { flex: 1 1 auto; }
+
+  /* -------------------------------------------------- 4. 今日工作台 */
+  /* 数字卡：窄屏一列，避免 2 列时数字与脚注被挤成两行 */
+  .wb-stats { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .wb-stats .stat { padding: 13px 14px 12px; }
+  .wb-stats .stat .num { font-size: 26px; }
+
+  /* 四页签：横向滚动，不换行堆成两排 */
+  body .wb-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+  body .wb-tabs .wb-tab { flex: 0 0 auto; padding: 8px 13px; }
+
+  .wb-panel { gap: 12px; }
+  .wb-panel .card { margin-bottom: 0; }
+  /* 审批行内表单在平板上也要能换行（workbench.css 只覆盖到 720px） */
+  body .wb-inline { display: flex; flex-wrap: wrap; margin: 4px 0 0; }
+  body .wb-reason { width: 100%; min-height: 36px; font-size: 16px; }
+  body .wb-clip { max-width: 100%; }
+
+  /* ------------------------------------------------------ 5. 设置页 */
+  /* 设置页没有独立包裹层：卡片本身是块级，天然单列；表单栅格强制一列 */
+  .form-grid,
+  .form-grid.cols-3,
+  .form-grid.cols-4,
+  .form-grid.cols-5 { grid-template-columns: minmax(0, 1fr); }
+
+  .settings-tabs { gap: 0; -webkit-overflow-scrolling: touch; }
+  .settings-tabs .stab { padding: 9px 12px; }
+
+  .card-tools { width: 100%; }
+  .card-tools input[type="search"] { width: 100%; min-height: 36px; font-size: 16px; }
+
+  /* 吸底保存条：始终在文档流末尾，不覆盖正文；按钮换行不溢出 */
+  .settings-savebar {
+    flex-wrap: wrap;
+    justify-content: stretch;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding: 10px 12px;
+  }
+  .settings-savebar .btn { flex: 1 1 auto; }
+  .settings-savebar .muted { display: none; }
+
+  /* ------------------------------------------------ 6. 触控目标 */
+  /* 高度不低于 32px，输入控件不缩小；文字 16px 防 iOS 聚焦缩放 */
+  .btn,
+  button.btn { min-height: 32px; }
+  .btn.sm {
+    height: auto;
+    min-height: 32px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .btn.link { min-height: 32px; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea { min-height: 36px; }
+  input:not([type="checkbox"]):not([type="radio"]),
+  select:not([multiple]),
+  textarea { font-size: 16px; }
+  .c360-menu > a,
+  .c360-menu > button { min-height: 38px; }
+  .cl-saved-chip > a { padding-top: 8px; padding-bottom: 8px; }
+
+  /* 表格内操作链接间距收紧，避免占满整列 */
+  td.actions a, td.actions button { margin-right: 8px; }
+}
+
+/* 超窄屏（≤360px）：再退一档，避免按钮文字被压成竖排 */
+@media (max-width: 360px) {
+  .page-head h1 { font-size: 18px; }
+  .content .cl-bulk-bar .btn { flex: 1 1 auto; }
+  .settings-savebar .btn { flex: 1 1 100%; }
+}

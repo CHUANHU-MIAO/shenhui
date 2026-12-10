@@ -7,6 +7,8 @@
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}工作台{% endblock %} · {{ unit_name }}{{ system_name }}</title>
   <link rel="stylesheet" href="{{ asset_url('css/theme.css') }}">
+  {# 移动端 / 窄屏（≤768px）适配：只覆盖布局，不改视觉与业务模板 #}
+  <link rel="stylesheet" href="{{ asset_url('css/responsive.css') }}">
   <script src="{{ asset_url('js/searchable-select.js') }}" defer></script>
   <script>
     /* 折叠状态在首帧前就贴到 <html>，避免侧栏先展开再收起的闪动 */
