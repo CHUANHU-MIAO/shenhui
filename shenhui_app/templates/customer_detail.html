@@ -63,6 +63,7 @@
     <div class="c360-actions">
       {% if can_followup_scope %}
       <button class="btn sm c360-primary" type="button" data-dialog-open="followupDialog">记跟进</button>
+      <button class="btn sm" type="button" data-dialog-open="planFollowupDialog">计划跟进</button>
       {% endif %}
       {% if can_stage_scope %}
       <button class="btn sm" type="button" data-dialog-open="stageDialog">推进阶段</button>
@@ -572,7 +573,50 @@
       </div>
 
       <div class="card">
-        <h2>开放事项 <span class="muted small">{{ open_items|length }} 项</span></h2>
+        <h2>开放事项 <span class="muted small">{{ followup_plans|length + open_items|length }} 项</span></h2>
+        {% if followup_plans %}
+        <div class="c360-open-list">
+          {% for plan in followup_plans %}
+          <div class="c360-open-item" data-kind="plan">
+            <i></i>
+            <div style="flex:1">
+              <b>
+                {{ plan.plan_date.strftime('%Y-%m-%d') }}
+                {% if plan.plan_date.isoformat() < today %}<span class="badge danger">已到期</span>{% endif %}
+              </b>
+              <span>
+                {{ plan.way or '待跟进' }} · 负责人 {{ plan.owner.real_name if plan.owner else '—' }}
+                {% if plan.note %}<br>{{ plan.note }}{% endif %}
+              </span>
+              {% if plan.id in plan_manageable_ids %}
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:7px">
+                <button class="btn sm c360-primary" type="button"
+                        data-dialog-open="planCompleteDialog-{{ plan.id }}">完成</button>
+                <details>
+                  <summary class="btn ghost sm">改期/取消</summary>
+                  <div style="display:grid;gap:7px;margin-top:7px;min-width:220px">
+                    <form method="post"
+                          action="{{ url_for('customers.reschedule_followup_plan', cid=customer.id, pid=plan.id) }}"
+                          style="display:flex;gap:6px;align-items:center;margin:0">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <input type="date" name="plan_date" value="{{ plan.plan_date.isoformat() }}" required style="min-width:130px">
+                      <button class="btn sm" type="submit">改期</button>
+                    </form>
+                    <form method="post"
+                          action="{{ url_for('customers.cancel_followup_plan', cid=customer.id, pid=plan.id) }}"
+                          onsubmit="return confirm('确认取消该跟进计划？')" style="margin:0">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button class="btn link sm" type="submit" style="color:var(--danger)">取消计划</button>
+                    </form>
+                  </div>
+                </details>
+              </div>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
         {% if open_items %}
         <div class="c360-open-list">
           {% for item in open_items %}
@@ -585,7 +629,7 @@
           </div>
           {% endfor %}
         </div>
-        {% else %}
+        {% elif not followup_plans %}
         <div class="c360-empty">暂无待审批、逾期跟进或资料待补全事项。</div>
         {% endif %}
       </div>
@@ -594,6 +638,29 @@
 </div>
 
 {% if can_followup_scope %}
+<dialog class="c360-dialog" id="planFollowupDialog">
+  <div class="c360-dialog-head">
+    <h2>计划跟进</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    <p class="c360-dialog-note">先创建待办计划；完成后填写结果，可选择生成下一次计划，形成连续跟进闭环。</p>
+    <form method="post" action="{{ url_for('customers.create_followup_plan', cid=customer.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="owner_id" value="{{ current_user.id }}">
+      <div class="form-grid cols-2">
+        <div class="field"><label>计划日期 *</label><input type="date" name="plan_date" value="{{ today }}" required></div>
+        <div class="field"><label>跟进方式</label><input name="way" maxlength="32" placeholder="电话 / 走访 / 邮件"></div>
+        <div class="field full"><label>计划说明</label><textarea name="note" rows="4" placeholder="本次准备沟通的事项、目标或准备材料"></textarea></div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn sm c360-primary" type="submit">保存计划</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
 <dialog class="c360-dialog" id="followupDialog">
   <div class="c360-dialog-head">
     <h2>记录客户跟进</h2>
@@ -617,6 +684,35 @@
   </div>
 </dialog>
 {% endif %}
+
+{% for plan in followup_plans %}
+{% if plan.id in plan_manageable_ids %}
+<dialog class="c360-dialog" id="planCompleteDialog-{{ plan.id }}">
+  <div class="c360-dialog-head">
+    <h2>完成跟进计划</h2>
+    <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
+  </div>
+  <div class="c360-dialog-body">
+    <p class="c360-dialog-note">
+      {{ plan.plan_date.strftime('%Y-%m-%d') }} · {{ plan.way or '待跟进' }}
+      {% if plan.note %} · {{ plan.note }}{% endif %}
+    </p>
+    <form method="post" action="{{ url_for('customers.complete_followup_plan', cid=customer.id, pid=plan.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field full"><label>跟进结果 *</label><textarea name="result" rows="4" required placeholder="记录客户反馈、结论和需要沉淀的信息"></textarea></div>
+        <div class="field full"><label>下次行动</label><textarea name="next_action" rows="2" placeholder="例如：周五前发送方案并确认参会人"></textarea></div>
+        <div class="field"><label>下次日期（选填）</label><input type="date" name="next_date"></div>
+      </div>
+      <div class="c360-dialog-actions">
+        <button class="btn sm c360-primary" type="submit">完成并保存结果</button>
+        <button class="btn ghost sm" type="button" data-dialog-close>取消</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endif %}
+{% endfor %}
 
 {% if can_stage_scope %}
 <dialog class="c360-dialog" id="stageDialog">

@@ -35,6 +35,7 @@ from extensions import db
 from models import (Customer, CustomerClaim, CustomerFollowup,
                     CustomerRecycleCandidate, CustomerReleaseRequest,
                     NotificationLog, User)
+from services import customer_followup_plan_service as followup_plan_service
 from services import customer_release_service as release_service
 from services import customer_transfer_service as flow
 from services import recycle_service as recycle
@@ -95,8 +96,8 @@ def _due_followup_query(ctx):
     )
 
 
-def _due_followups(ctx):
-    """最新一条有效跟进计划的 next_at 已到期/超期。"""
+def _legacy_due_followups(ctx):
+    """Existing next_at/next_date follow-ups kept for compatibility."""
     rows = (
         _due_followup_query(ctx)
         .order_by(
@@ -118,8 +119,39 @@ def _due_followups(ctx):
             "overdue_days": (today - due_date).days if due_date else None,
             "way": row.way,
             "content": row.content,
+            "kind": "legacy",
         })
     return result
+
+
+def _due_plan_items(ctx):
+    """Adapt due plan objects to the existing workbench table contract."""
+    today = date.today()
+    result = []
+    for plan in followup_plan_service.due_plans(current_user, ctx):
+        owner_name = plan.owner.real_name if plan.owner else f"#{plan.owner_id}"
+        result.append({
+            "row": plan,
+            "customer": plan.customer,
+            "due_date": plan.plan_date,
+            "overdue_days": (today - plan.plan_date).days,
+            "way": f"计划 · {plan.way or '待跟进'} · 负责人：{owner_name}",
+            "content": plan.note or "待完成跟进计划",
+            "kind": "plan",
+            "owner_name": owner_name,
+        })
+    return result
+
+
+def _due_followups(ctx):
+    """Due plans plus legacy due follow-ups in one bounded list."""
+    result = _due_plan_items(ctx) + _legacy_due_followups(ctx)
+    result.sort(key=lambda item: (
+        item["due_date"] or date.max,
+        0 if item["kind"] == "plan" else 1,
+        getattr(item["row"], "id", 0),
+    ))
+    return result[:ROW_LIMIT]
 
 
 # ---------------------------------------------------------------- 待审批
@@ -357,6 +389,9 @@ def _missing_field_customers(ctx):
 def build_workbench_data(ctx):
     """一次性组装四个页签与数字卡；模板只渲染，不做业务判断。"""
     followups = _due_followups(ctx)
+    due_plan_count = len(
+        followup_plan_service.due_plans(current_user, ctx)
+    )
     claims = _pending_claims(ctx)
     releases = _pending_releases(ctx)
     candidates = _pending_recycle(ctx)
@@ -372,7 +407,7 @@ def build_workbench_data(ctx):
         "stale_customers": stale_rows,
         "missing_field_customers": missing_rows,
         # 卡片用精确计数；上面的列表只取前 ROW_LIMIT 行，避免工作台无限长。
-        "followup_count": _due_followup_query(ctx).count(),
+        "followup_count": _due_followup_query(ctx).count() + due_plan_count,
         "approval_count": (
             _claims_query(ctx).count()
             + _releases_query(ctx).count()

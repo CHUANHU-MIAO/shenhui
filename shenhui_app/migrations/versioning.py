@@ -57,7 +57,8 @@ CUSTOMER_RELEASE_REQUEST_REVISION = "0014_customer_release_requests"
 CUSTOMER_POOL_DEPT_CHECK_REVISION = "0015_customer_pool_dept_check"
 NOTIFICATION_READ_AT_REVISION = "0016_notification_read_at"
 HEALTH_DIMENSIONS_REVISION = "0017_health_dimensions"
-HEAD_REVISION = HEALTH_DIMENSIONS_REVISION
+CUSTOMER_FOLLOWUP_PLAN_REVISION = "0018_customer_followup_plans"
+HEAD_REVISION = CUSTOMER_FOLLOWUP_PLAN_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -94,7 +95,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     CUSTOMER_RELEASE_REQUEST_REVISION,  # 0014_customer_release_requests
     CUSTOMER_POOL_DEPT_CHECK_REVISION,  # 0015_customer_pool_dept_check
     NOTIFICATION_READ_AT_REVISION,    # 0016_notification_read_at
-    HEALTH_DIMENSIONS_REVISION,       # 0017_health_dimensions（当前 head）
+    HEALTH_DIMENSIONS_REVISION,       # 0017_health_dimensions
+    CUSTOMER_FOLLOWUP_PLAN_REVISION,  # 0018_customer_followup_plans（当前 head）
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -407,6 +409,13 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "库停在 0016，执行 0017 健康度可配置维度：为 "
                     "health_rule_config 幂等补 label/metric/params/enabled/sort，"
                     "回填原四维中文名称与 metric=dimension，level 行标记 metric=level",
+                )
+            if probe.revision == HEALTH_DIMENSIONS_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0017，执行 0018 客户跟进计划表 "
+                    "customer_followup_plans、客户/状态索引与负责人/计划日期索引；"
+                    "旧 customer_followups 保持不变",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

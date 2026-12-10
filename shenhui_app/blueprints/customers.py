@@ -16,6 +16,7 @@ from services import customer_coowner_edit as coowner_edit
 from services import customer_delete_service as delete_svc
 from services import customer_import_service as import_svc
 from services import customer_relation_service as relation_svc
+from services import customer_followup_plan_service as followup_plan_svc
 from services import custom_field_service
 from services import customer_timeline_service as timeline_svc
 from utils import customer_excel
@@ -819,6 +820,13 @@ def render_detail(customer, **extra):
         for att in rows:
             followup_atts.setdefault(att.biz_id, []).append(att)
     ctx = authz_context()
+    followup_plans = followup_plan_svc.plans_for_customer(customer)
+    plan_manageable_ids = {
+        plan.id for plan in followup_plans
+        if followup_plan_svc.can_manage_plan(
+            plan, current_user, ctx=ctx
+        )
+    }
     active_coowners = [
         row for row in customer.co_owners if row.status == "active"
     ]
@@ -900,6 +908,8 @@ def render_detail(customer, **extra):
         contacts=customer.contacts,
         active_coowners=active_coowners,
         followups=followups,
+        followup_plans=followup_plans,
+        plan_manageable_ids=plan_manageable_ids,
         followup_map={f.id: f for f in followups},
         followup_atts=followup_atts,
         editable_followup_ids=svc.followup_editable_ids(customer, current_user, followups),
@@ -1105,6 +1115,118 @@ def add_followup(cid):
         flash(e.message, "error")
         return redirect(url_for("customers.customer_detail", cid=cid))
     flash("跟进记录已保存", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+def _followup_plan_or_404(cid, pid):
+    from models import CustomerFollowupPlan
+
+    plan = db.session.get(CustomerFollowupPlan, pid)
+    if plan is None or plan.customer_id != cid:
+        abort(404)
+    return plan
+
+
+@bp.route("/customers/<int:cid>/plans", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def create_followup_plan(cid):
+    """Create a planned follow-up from customer 360."""
+    from models import User
+
+    customer = customer_visible_or_404(cid)
+    owner_id = request.form.get("owner_id", type=int) or current_user.id
+    owner = db.session.get(User, owner_id)
+    try:
+        plan = followup_plan_svc.create_plan(
+            customer,
+            request.form.get("plan_date"),
+            request.form.get("way"),
+            request.form.get("note"),
+            owner,
+            current_user,
+        )
+    except followup_plan_svc.FollowupPlanPermissionError as exc:
+        abort(403, description=str(exc))
+    except followup_plan_svc.FollowupPlanError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"跟进计划已创建：{plan.plan_date}", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route(
+    "/customers/<int:cid>/plans/<int:pid>/complete", methods=["POST"]
+)
+@login_required
+@module_permission("customer", "edit")
+def complete_followup_plan(cid, pid):
+    """Complete a plan and append its result to the customer timeline."""
+    customer_visible_or_404(cid)
+    plan = _followup_plan_or_404(cid, pid)
+    try:
+        result = followup_plan_svc.complete_plan(
+            plan,
+            request.form.get("result"),
+            request.form.get("next_action"),
+            request.form.get("next_date"),
+            current_user,
+        )
+    except followup_plan_svc.FollowupPlanPermissionError as exc:
+        abort(403, description=str(exc))
+    except followup_plan_svc.FollowupPlanError as exc:
+        flash(str(exc), "error")
+    else:
+        message = "跟进计划已完成，结果已写入跟进记录"
+        if result["next_plan"] is not None:
+            message += (
+                f"；已自动生成下次计划 {result['next_plan'].plan_date}"
+            )
+        flash(message, "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route(
+    "/customers/<int:cid>/plans/<int:pid>/reschedule", methods=["POST"]
+)
+@login_required
+@module_permission("customer", "edit")
+def reschedule_followup_plan(cid, pid):
+    """Move a planned follow-up to a new date."""
+    customer_visible_or_404(cid)
+    plan = _followup_plan_or_404(cid, pid)
+    try:
+        followup_plan_svc.reschedule_plan(
+            plan, request.form.get("plan_date"), current_user
+        )
+    except followup_plan_svc.FollowupPlanPermissionError as exc:
+        abort(403, description=str(exc))
+    except followup_plan_svc.FollowupPlanError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("跟进计划已改期", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route(
+    "/customers/<int:cid>/plans/<int:pid>/cancel", methods=["POST"]
+)
+@login_required
+@module_permission("customer", "edit")
+def cancel_followup_plan(cid, pid):
+    """Cancel a planned follow-up without writing a completion record."""
+    customer_visible_or_404(cid)
+    plan = _followup_plan_or_404(cid, pid)
+    try:
+        followup_plan_svc.cancel_plan(
+            plan, current_user, request.form.get("reason") or ""
+        )
+    except followup_plan_svc.FollowupPlanPermissionError as exc:
+        abort(403, description=str(exc))
+    except followup_plan_svc.FollowupPlanError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("跟进计划已取消", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 

@@ -25,7 +25,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
     </div>
     <div class="num">{{ followup_count }}<span class="unit">条</span></div>
-    <div class="sub">最新跟进计划的 next_at 已到期/超期</div>
+    <div class="sub">到期/超期的跟进计划（含旧 next_at 跟进）</div>
   </a>
   <a class="stat v-warn" id="wb-card-approvals" data-count="{{ approval_count }}"
      href="{{ url_for('workbench.index', tab='approvals') }}">
@@ -98,7 +98,7 @@
 <section class="wb-panel" aria-labelledby="wb-tab-followups">
   <div class="card wb-note">
     <b>口径说明：</b>每位客户只取最新一条有效跟进记录（<code>status=active</code>），
-    其 <code>next_at</code> 已到期或超期的进入本页；旧数据回退 <code>next_date</code>。
+    优先显示 <code>planned</code> 的跟进计划；旧数据回退到 <code>next_at/next_date</code> 已到期或超期的记录。
     没有下次跟进计划的客户不在这里重复出现，而是归入「提醒」的停滞与缺字段清单。
   </div>
   <div class="card flush">

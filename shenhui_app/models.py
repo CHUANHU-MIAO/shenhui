@@ -531,6 +531,10 @@ class Customer(db.Model):
     followups = db.relationship(
         "CustomerFollowup", back_populates="customer", cascade="all, delete-orphan"
     )
+    followup_plans = db.relationship(
+        "CustomerFollowupPlan", back_populates="customer",
+        cascade="all, delete-orphan",
+    )
     co_owners = db.relationship(
         "CustomerCoOwner", back_populates="customer", cascade="all, delete-orphan"
     )
@@ -773,6 +777,55 @@ class CustomerFollowup(db.Model):
     # user_id 加入后本表有两个指向 users.id 的外键，必须显式指定，否则 ORM 歧义报错
     owner = db.relationship("User", foreign_keys=[owner_id])
     user = db.relationship("User", foreign_keys=[user_id])
+
+
+class CustomerFollowupPlan(db.Model):
+    """客户跟进计划：计划创建、完成、结果沉淀与下次行动计划。"""
+
+    __tablename__ = "customer_followup_plans"
+    __table_args__ = (
+        db.Index(
+            "ix_customer_followup_plans_customer_status",
+            "customer_id", "status",
+        ),
+        db.Index(
+            "ix_customer_followup_plans_owner_plan_date",
+            "owner_id", "plan_date",
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer, db.ForeignKey("customers.id"), nullable=False
+    )
+    plan_date = db.Column(db.Date, nullable=False)
+    way = db.Column(db.String(32))
+    note = db.Column(db.Text)
+    owner_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    status = db.Column(
+        db.String(16), nullable=False, default="planned",
+        server_default=db.text("'planned'"),
+    )
+    completed_at = db.Column(db.DateTime)
+    result = db.Column(db.Text)
+    next_action = db.Column(db.Text)
+    created_by_id = db.Column(
+        db.Integer, db.ForeignKey("users.id"), nullable=False
+    )
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        server_default=db.func.now(),
+    )
+    updated_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        onupdate=datetime.now, server_default=db.func.now(),
+    )
+
+    customer = db.relationship("Customer", back_populates="followup_plans")
+    owner = db.relationship("User", foreign_keys=[owner_id])
+    creator = db.relationship("User", foreign_keys=[created_by_id])
 
 
 class CustomerCoOwner(db.Model):

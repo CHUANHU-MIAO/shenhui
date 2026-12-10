@@ -19,6 +19,7 @@ from models import (  # noqa: E402
     CustomerClaim,
     CustomerCoOwner,
     CustomerFollowup,
+    CustomerFollowupPlan,
     CustomerReleaseRequest,
     CustomerStageHistory,
     CustomerTransfer,
@@ -149,6 +150,9 @@ class Customer360Base(unittest.TestCase):
             CustomerCoOwner.query.filter(
                 CustomerCoOwner.customer_id.in_(customer_ids)
             ).delete(synchronize_session=False)
+            CustomerFollowupPlan.query.filter(
+                CustomerFollowupPlan.customer_id.in_(customer_ids)
+            ).delete(synchronize_session=False)
             CustomerFollowup.query.filter(
                 CustomerFollowup.customer_id.in_(customer_ids)
             ).delete(synchronize_session=False)
@@ -220,6 +224,7 @@ class TestActionMatrix(Customer360Base):
         cid = self.customer_id
         owner_body = self.body_for(self.u_owner)
         self.assertIn('data-dialog-open="followupDialog"', owner_body)
+        self.assertIn('data-dialog-open="planFollowupDialog"', owner_body)
         self.assertIn('data-dialog-open="stageDialog"', owner_body)
         self.assertIn(f'action="/crm/customers/{cid}/release/apply"', owner_body)
         self.assertIn(f'href="/customers/{cid}/edit"', owner_body)
@@ -228,6 +233,7 @@ class TestActionMatrix(Customer360Base):
 
         coowner_body = self.body_for(self.u_coowner)
         self.assertIn('data-dialog-open="followupDialog"', coowner_body)
+        self.assertIn('data-dialog-open="planFollowupDialog"', coowner_body)
         self.assertIn("编辑业务字段", coowner_body)
         self.assertNotIn('data-dialog-open="stageDialog"', coowner_body)
         self.assertNotIn(f'href="/crm/customers/{cid}/transfer"', coowner_body)
@@ -236,6 +242,7 @@ class TestActionMatrix(Customer360Base):
 
         manager_body = self.body_for(self.u_manager)
         self.assertIn('data-dialog-open="followupDialog"', manager_body)
+        self.assertIn('data-dialog-open="planFollowupDialog"', manager_body)
         self.assertIn('data-dialog-open="stageDialog"', manager_body)
         self.assertIn(f'href="/crm/customers/{cid}/transfer"', manager_body)
         self.assertIn(f'action="/crm/customers/{cid}/release"', manager_body)
@@ -373,6 +380,7 @@ class TestFirstScreenLayout(Customer360Base):
         self.assertIn("归属与协作", body)
         self.assertIn("阶段进度", body)
         self.assertIn("开放事项", body)
+        self.assertIn("计划跟进", body)
 
         release_start = body.index('id="releaseDialog"')
         release_end = body.index("</dialog>", release_start)

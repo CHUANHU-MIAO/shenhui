@@ -21,7 +21,8 @@ from app import create_app, init_db  # noqa: E402
 from config import (DEPT_MANAGER, GENERAL_MANAGER, STAFF, SUPER_ADMIN)  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (Contract, ContractStatusLog, Customer, CustomerClaim,
-                    CustomerFollowup, CustomerRecycleCandidate,
+                    CustomerFollowup, CustomerFollowupPlan,
+                    CustomerRecycleCandidate,
                     CustomerReleaseRequest, CustomerTransfer, Dept,
                     InvoiceContract, NotificationLog, Payment, Permission,
                     Role, User, set_setting)  # noqa: E402
@@ -138,6 +139,7 @@ class WorkbenchTest(unittest.TestCase):
         CustomerClaim.query.delete()
         CustomerReleaseRequest.query.delete()
         CustomerRecycleCandidate.query.delete()
+        CustomerFollowupPlan.query.delete()
         CustomerFollowup.query.delete()
         CustomerTransfer.query.delete()
         NotificationLog.query.delete()
