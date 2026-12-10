@@ -2,20 +2,20 @@
 {% block title %}公共客户池{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><b>公共客户池</b>{% endblock %}
 {% block content %}
-{# D98：公共池导出只对总经理/超管渲染；服务端在 crm_export.public_export 独立 403。 #}
+<link rel="stylesheet" href="{{ asset_url('css/pool_claims.css') }}">
 {% set _pool_exporter = current_user.is_authenticated and current_user.role
    and current_user.role.name in ('总经理', '超级管理员') %}
 
 <div class="page-head">
   <div>
     <h1>公共客户池</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家 · 认领前仅显示企业名称与地区 · 认领后需部门经理审批 ·
-      分区按释放原因归类映射（无效客户仍可认领）<br>
-      板块范围：<b>{{ segment_scope }}</b>（国内／国外由部门标签决定，客户随归属部门同步）</div>
+    <div class="sub">共 <b>{{ total }}</b> 家可认领客户 · 认领前仅开放企业名称与所在地区 ·
+      认领后需审批<br>
+      板块范围：<b>{{ segment_scope }}</b>（国内／国外由部门标签决定）</div>
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
-    {% if can_review_recycle() %}
+    {% if can_recycle %}
     <a class="btn ghost" href="{{ url_for('crm.recycle_list') }}">回收候选复核</a>
     {% endif %}
     {% if _pool_exporter %}
@@ -26,10 +26,29 @@
   </div>
 </div>
 
+<nav class="pool-tabs" aria-label="公共客户池分类">
+  <a class="pool-tab {{ 'active' if tab == 'claimable' }}"
+     href="{{ url_for('crm.public_pool', tab='claimable', **filters) }}">
+    可认领 <span>{{ tab_counts['claimable'] }}</span>
+  </a>
+  {% if can_lock %}
+  <a class="pool-tab {{ 'active' if tab == 'locked' }}"
+     href="{{ url_for('crm.public_pool', tab='locked', **filters) }}">
+    已锁定（GM 可见） <span>{{ tab_counts['locked'] }}</span>
+  </a>
+  {% endif %}
+  {% if can_recycle %}
+  <a class="pool-tab {{ 'active' if tab == 'recycle' }}"
+     href="{{ url_for('crm.public_pool', tab='recycle', **filters) }}">
+    回收候选（有权限可见） <span>{{ tab_counts['recycle'] }}</span>
+  </a>
+  {% endif %}
+</nav>
+
 {% if can_segment %}
-{# 公共池批量打标（C1 追加裁定 2026-12-08）：仅总经理/超管可见（服务端另有 403 强制）。
-   勾选框在表格行内，用 HTML5 的 form 属性关联到本表单，避免与行内认领/锁定表单嵌套。 #}
-<form method="post" action="{{ url_for('crm.public_pool_segment') }}" id="pool-segment-form" class="fbar">
+<form method="post" action="{{ url_for('crm.public_pool_segment') }}"
+      id="pool-segment-form" class="fbar">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="fb-i">
     <select name="segment" aria-label="批量板块取值">
       {% for v in segment_values %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
@@ -37,120 +56,278 @@
   </div>
   <button class="btn sm" type="submit"
           onclick="return confirm('把勾选的公共池客户批量设为该板块？只改板块，不影响认领与池状态。')">批量打标</button>
-  <span class="muted small">勾选下表客户后提交；仅总经理/超管可用，仅对公共池客户生效。</span>
+  <span class="muted small">勾选下表客户后提交；仅总经理/超管可用。</span>
 </form>
 {% endif %}
 
 <form method="get" class="fbar" role="search" aria-label="公共池筛选">
+  <input type="hidden" name="tab" value="{{ tab }}">
   <div class="fb-i grow"><input name="q" value="{{ filters.get('q','') }}" placeholder="企业名称"></div>
   <div class="fb-i"><input name="region" value="{{ filters.get('region','') }}" placeholder="所在地区"></div>
   <div class="fb-i">
-    <select name="zone">
+    <select name="zone" aria-label="释放原因分区">
       <option value="">全部分区（不含归档）</option>
       {% for z in zones %}
-      <option value="{{ z }}" {{ 'selected' if filters.get('zone') == z }}>{{ z }}</option>
+      <option value="{{ z }}" {% if filters.get('zone') == z %}selected{% endif %}>{{ z }}</option>
       {% endfor %}
     </select>
   </div>
   <button class="btn sm" type="submit">筛选</button>
-  <a class="btn ghost sm" href="{{ url_for('crm.public_pool') }}">重置</a>
+  <a class="btn ghost sm" href="{{ url_for('crm.public_pool', tab=tab) }}">重置</a>
 </form>
 
-<div class="card flush">
-  <div class="tbl-wrap tbl-scroll">
-  <table class="has-act">
-    <thead><tr>
-      {% if can_segment %}<th style="width:36px">选</th>{% endif %}
-      <th style="width:120px">客户编号</th>
-      <th style="min-width:260px">企业名称</th>
-      <th style="width:130px">所在地区</th>
-      <th style="width:100px">分区</th>
-      <th style="width:110px">池状态</th>
-      <th class="right" style="width:220px">操作</th>
-    </tr></thead>
-    <tbody>
-    {% for c in customers %}
-      <tr>
-        {% if can_segment %}
-        <td><input type="checkbox" form="pool-segment-form" name="customer_ids"
-                   value="{{ c.id }}" aria-label="选择 {{ c.name }}"></td>
-        {% endif %}
-        <td>{{ c.customer_no }}</td>
-        <td>
-          <b>{{ c.name }}</b>
-          {% if c.invalid %}<span class="badge">无效</span>{% endif %}
-          {% if c.reason_name %}<span class="muted small">（{{ c.reason_name }}）</span>{% endif %}
-        </td>
-        <td>{{ c.region or '—' }}</td>
-        <td>{{ c.zone }}</td>
-        <td>{{ c.pool_status }}</td>
-        <td class="right">
-          {% if c.claimable %}
-          <form method="post" action="{{ url_for('crm.claim', cid=c.id) }}" style="display:inline">
-            <button class="btn sm" type="submit" onclick="return confirm('确认认领该客户？提交后需部门经理审批。')">认领</button>
-          </form>
-          {% else %}
-          <span class="muted small">归档客户不参与认领</span>
-          {% endif %}
-          {% if can_lock %}
-          <form method="post" action="{{ url_for('crm.lock_public', cid=c.id) }}" style="display:inline">
-            <select name="reason" aria-label="锁定原因">
-              <option value="">锁定原因（选填）</option>
-              {% for item in reason_items %}<option value="{{ item.code }}">{{ item.name }}</option>{% endfor %}
-            </select>
-            <button class="btn sm ghost" type="submit" onclick="return confirm('锁定后员工将无法看到该客户，确认？')">锁定</button>
-          </form>
-          {% endif %}
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="{{ 7 if can_segment else 6 }}" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>公共池暂无客户</p></td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<section id="tab-claimable" class="pool-tab-panel" {% if tab != 'claimable' %}hidden{% endif %}>
+  <div class="pool-note">
+    <b>可认领区</b> · 无效客户区也在此展示，并以“无效”标识。已有同事申请中的客户不能重复认领。
   </div>
-  <div class="pager">
-    <span>第 {{ page_num }} / {{ pages }} 页 · 共 {{ total }} 家</span>
-    <span class="grow"></span>
-    {% if page_num > 1 %}<a class="btn ghost sm" href="{{ url_for('crm.public_pool', page=page_num-1, **filters) }}">上一页</a>{% endif %}
-    {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('crm.public_pool', page=page_num+1, **filters) }}">下一页</a>{% endif %}
+  <div class="card flush">
+    <div class="tbl-wrap tbl-scroll">
+      <table class="has-act">
+        <thead><tr>
+          {% if can_segment %}<th class="select-col">选</th>{% endif %}
+          <th class="no-col">客户编号</th>
+          <th class="name-col">企业名称</th>
+          <th class="region-col">所在地区</th>
+          <th class="zone-col">分区</th>
+          <th class="state-col">认领状态</th>
+          <th class="right action-col">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for c in customers %}
+          <tr>
+            {% if can_segment %}
+            <td><input type="checkbox" form="pool-segment-form" name="customer_ids"
+                       value="{{ c.id }}" aria-label="选择 {{ c.name }}"></td>
+            {% endif %}
+            <td class="mono">{{ c.customer_no }}</td>
+            <td>
+              <b>{{ c.name }}</b>
+              {% if c.invalid %}<span class="badge">无效</span>{% endif %}
+            </td>
+            <td>{{ c.region or '—' }}</td>
+            <td>{{ c.zone }}</td>
+            <td>
+              {% if c.pending_own %}
+              <span class="claim-state pending">待审批</span>
+              {% elif c.pending_other %}
+              <span class="claim-state busy">已有同事申请中</span>
+              {% elif c.claimable %}
+              <span class="claim-state ready">可申请</span>
+              {% else %}
+              <span class="claim-state muted">不参与认领</span>
+              {% endif %}
+            </td>
+            <td class="right pool-actions">
+              <button type="button" class="btn ghost sm preview-trigger"
+                      data-preview-id="{{ c.id }}">查看</button>
+              {% if c.pending_own %}
+              <form method="post"
+                    action="{{ url_for('crm.withdraw_claim', claim_id=c.pending_claim_id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn ghost sm" type="submit"
+                        onclick="return confirm('确认撤回该认领申请？')">撤回申请</button>
+              </form>
+              {% elif c.pending_other %}
+              <button class="btn ghost sm" type="button" disabled>已有同事申请中</button>
+              {% elif c.claimable %}
+              <form method="post" action="{{ url_for('crm.claim', cid=c.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn sm" type="submit"
+                        onclick="return confirm('确认认领该客户？提交后需审批。')">认领</button>
+              </form>
+              {% else %}
+              <span class="muted small">归档客户不参与认领</span>
+              {% endif %}
+              {% if can_lock %}
+              <form method="post" action="{{ url_for('crm.lock_public', cid=c.id) }}"
+                    class="lock-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <select name="reason" aria-label="锁定原因" required>
+                  <option value="">锁定原因（必填）</option>
+                  {% for item in reason_items %}
+                  <option value="{{ item.code }}">{{ item.name }}</option>
+                  {% endfor %}
+                </select>
+                <button class="btn ghost sm" type="submit"
+                        onclick="return confirm('锁定后员工不可见，确认锁定该客户？')">锁定</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ 7 if can_segment else 6 }}" class="empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg>
+            <p>公共池暂无可认领客户</p>
+          </td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <span>第 {{ page_num }} / {{ pages }} 页 · 共 {{ total }} 家</span>
+      <span class="grow"></span>
+      {% if page_num > 1 %}
+      <a class="btn ghost sm"
+         href="{{ url_for('crm.public_pool', tab='claimable', page=page_num-1, **filters) }}">上一页</a>
+      {% endif %}
+      {% if page_num < pages %}
+      <a class="btn ghost sm"
+         href="{{ url_for('crm.public_pool', tab='claimable', page=page_num+1, **filters) }}">下一页</a>
+      {% endif %}
+    </div>
   </div>
-</div>
+</section>
 
-{% if can_lock and locked_customers %}
-<div class="card flush" style="margin-top:16px">
-  <div class="fsec" style="padding:16px 16px 0">
-    <h3>已锁定客户（仅总经理可见）</h3>
-    <p class="muted small">锁定期间不参与认领与回收、对销售员工不可见；解锁后回公共池可认领区。</p>
+{% if can_lock %}
+<section id="tab-locked" class="pool-tab-panel" {% if tab != 'locked' %}hidden{% endif %}>
+  <div class="pool-banner danger">
+    <b>锁定后员工不可见。</b>
+    已锁定客户不参与认领与回收；解锁后重新回到可认领区。锁定原因必填。
   </div>
-  <div class="tbl-wrap tbl-scroll">
-  <table class="has-act">
-    <thead><tr>
-      <th style="width:120px">客户编号</th>
-      <th style="min-width:260px">企业名称</th>
-      <th style="width:130px">所在地区</th>
-      <th class="right" style="width:240px">操作</th>
-    </tr></thead>
-    <tbody>
-    {% for c in locked_customers %}
-      <tr>
-        <td>{{ c.customer_no }}</td>
-        <td><b>{{ c.name }}</b></td>
-        <td>{{ c.region or '—' }}</td>
-        <td class="right">
-          <form method="post" action="{{ url_for('crm.unlock_public', cid=c.id) }}" style="display:inline">
-            <select name="reason" aria-label="解锁原因">
-              <option value="">解锁原因（选填）</option>
-              {% for item in reason_items %}<option value="{{ item.code }}">{{ item.name }}</option>{% endfor %}
-            </select>
-            <button class="btn sm" type="submit" onclick="return confirm('确认解锁该客户？')">解锁</button>
-          </form>
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  <div class="card flush">
+    <div class="panel-title">
+      <h2>已锁定客户</h2>
+      <span>仅总经理与超管可见</span>
+    </div>
+    <div class="tbl-wrap tbl-scroll">
+      <table class="has-act">
+        <thead><tr>
+          <th class="no-col">客户编号</th>
+          <th class="name-col">企业名称</th>
+          <th class="region-col">所在地区</th>
+          <th class="right action-col">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for c in locked_customers %}
+          <tr>
+            <td class="mono">{{ c.customer_no }}</td>
+            <td><b>{{ c.name }}</b></td>
+            <td>{{ c.region or '—' }}</td>
+            <td class="right pool-actions">
+              <button type="button" class="btn ghost sm preview-trigger"
+                      data-preview-id="{{ c.id }}">查看</button>
+              <form method="post" action="{{ url_for('crm.unlock_public', cid=c.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <select name="reason" aria-label="解锁原因">
+                  <option value="">解锁原因（选填）</option>
+                  {% for item in reason_items %}
+                  <option value="{{ item.code }}">{{ item.name }}</option>
+                  {% endfor %}
+                </select>
+                <button class="btn sm" type="submit"
+                        onclick="return confirm('确认解锁该客户？')">解锁</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="empty"><p>暂无已锁定客户</p></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
-</div>
+</section>
 {% endif %}
+
+{% if can_recycle %}
+<section id="tab-recycle" class="pool-tab-panel" {% if tab != 'recycle' %}hidden{% endif %}>
+  <div class="pool-note">
+    <b>回收候选不等于释放。</b> 候选只做提示，必须由有权限人员复核后才能改变客户状态。
+  </div>
+  <div class="card flush">
+    <div class="tbl-wrap tbl-scroll">
+      <table>
+        <thead><tr>
+          <th>客户</th>
+          <th>触发原因</th>
+          <th>期限状态</th>
+          <th>复核状态</th>
+          <th class="right">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for item in recycle_rows %}
+          <tr>
+            <td><b>{{ item.customer.name }}</b><div class="muted small">{{ item.customer.customer_no }}</div></td>
+            <td>{{ item.trigger_label }}</td>
+            <td>
+              {% if item.status %}
+              {{ '已超期' if item.status.overdue else '跟踪中' }}
+              {% else %}—{% endif %}
+            </td>
+            <td>{{ item.result_label }}</td>
+            <td class="right">
+              <a class="btn ghost sm" href="{{ url_for('crm.recycle_list', status='pending') }}">去复核</a>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="empty"><p>暂无待复核回收候选</p></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<div id="pool-drawer-backdrop" class="drawer-backdrop" hidden></div>
+<aside id="pool-drawer" class="pool-drawer" aria-hidden="true"
+       aria-labelledby="pool-drawer-title" role="dialog">
+  <header>
+    <div>
+      <span class="drawer-kicker">公共信息预览</span>
+      <h2 id="pool-drawer-title">客户信息</h2>
+    </div>
+    <button type="button" class="drawer-close" aria-label="关闭预览">×</button>
+  </header>
+  <div class="drawer-body">
+    <dl>
+      <dt>企业名称</dt><dd data-preview-field="name">—</dd>
+      <dt>所在地区</dt><dd data-preview-field="region">—</dd>
+    </dl>
+    <div class="drawer-security">
+      认领前仅开放企业名称与所在地区；联系人、电话、税号、地址、行业与内部进展在审批通过后才可见。
+    </div>
+  </div>
+</aside>
+
+<script>
+(() => {
+  const previews = {{ pool_previews|tojson }};
+  const byId = new Map(previews.map((item) => [String(item.id), item]));
+  const drawer = document.getElementById('pool-drawer');
+  const backdrop = document.getElementById('pool-drawer-backdrop');
+  const title = document.getElementById('pool-drawer-title');
+  const fields = drawer.querySelectorAll('[data-preview-field]');
+
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    drawer.setAttribute('aria-hidden', 'true');
+    backdrop.hidden = true;
+    document.body.classList.remove('drawer-open');
+  }
+
+  function openDrawer(id) {
+    const item = byId.get(String(id));
+    if (!item) return;
+    title.textContent = item.name;
+    fields.forEach((field) => {
+      field.textContent = item[field.dataset.previewField] || '—';
+    });
+    drawer.classList.add('open');
+    drawer.setAttribute('aria-hidden', 'false');
+    backdrop.hidden = false;
+    document.body.classList.add('drawer-open');
+    drawer.querySelector('.drawer-close').focus();
+  }
+
+  document.querySelectorAll('.preview-trigger').forEach((button) => {
+    button.addEventListener('click', () => openDrawer(button.dataset.previewId));
+  });
+  drawer.querySelector('.drawer-close').addEventListener('click', closeDrawer);
+  backdrop.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeDrawer();
+  });
+})();
+</script>
 {% endblock %}

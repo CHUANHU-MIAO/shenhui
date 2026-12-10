@@ -2,48 +2,217 @@
 {% block title %}认领审批{% endblock %}
 {% block crumb %}<span>客户维护</span><i>/</i><b>认领审批</b>{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ asset_url('css/pool_claims.css') }}">
 
 <div class="page-head">
   <div>
     <h1>认领审批</h1>
-    <div class="sub">员工认领公共客户后生成纸条，部门经理/总经理在此审批</div>
+    <div class="sub">员工申请按部门权限进入队列；经理看本部门，总经理与超管看全部。
+      审批通过后客户转私有，并为申请人生成“首次跟进”站内待办。</div>
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a></div>
 </div>
 
+<nav class="pool-tabs" aria-label="认领审批分类">
+  <a class="pool-tab {{ 'active' if tab == 'pending' }}"
+     href="{{ url_for('crm.claims', tab='pending') }}">
+    待审批 <span>{{ pending_rows|length }}</span>
+  </a>
+  <a class="pool-tab {{ 'active' if tab == 'history' }}"
+     href="{{ url_for('crm.claims', tab='history') }}">
+    历史记录 <span>{{ history_rows|length }}</span>
+  </a>
+</nav>
+
+{% if batch_results %}
+<section class="batch-result-card" aria-label="批量审批结果">
+  <div class="batch-result-head">
+    <h2>批量审批结果</h2>
+    <span>{{ batch_results|selectattr('ok')|list|length }} 条成功 ·
+      {{ batch_results|rejectattr('ok')|list|length }} 条失败</span>
+  </div>
+  <ul>
+    {% for item in batch_results %}
+    <li class="{{ 'ok' if item.ok else 'fail' }}">
+      <b>{{ '成功' if item.ok else '失败' }}</b>
+      <span>{{ item.customer }}</span>
+      <span class="muted">{{ item.message }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if tab == 'pending' %}
+<div class="claims-workspace">
+  <section class="claims-list-pane">
+    <form id="claims-batch-form" method="post"
+          action="{{ url_for('crm.batch_decide_claims') }}" class="claims-batch-bar">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div>
+        <b>批量处理</b>
+        <span class="muted small">勾选左侧多条后执行；驳回原因对本次勾选统一生效。</span>
+      </div>
+      <input name="opinion" maxlength="500" placeholder="驳回原因（驳回时必填）">
+      <button class="btn sm" type="submit" name="action" value="approve"
+              onclick="return confirm('批量同意所勾选的认领申请？')">批量同意</button>
+      <button class="btn ghost sm" type="submit" name="action" value="reject"
+              onclick="return confirm('批量驳回所勾选的认领申请？')">批量驳回</button>
+    </form>
+
+    <div class="card flush claims-list-card">
+      <div class="tbl-wrap">
+        <table class="claims-table">
+          <thead><tr>
+            {% if role in ('manager', 'gm', 'super') %}<th class="select-col">选</th>{% endif %}
+            <th>客户 / 申请人</th>
+            <th>申请时间</th>
+            <th class="right">操作</th>
+          </tr></thead>
+          <tbody>
+          {% for c in pending_rows %}
+            <tr class="{{ 'selected' if c.id == selected_id }}">
+              {% if role in ('manager', 'gm', 'super') %}
+              <td>
+                {% if c.id in decidable_ids %}
+                <input type="checkbox" form="claims-batch-form" name="claim_ids"
+                       value="{{ c.id }}" aria-label="选择 {{ c.customer.name if c.customer else c.id }}">
+                {% endif %}
+              </td>
+              {% endif %}
+              <td>
+                <a class="claim-main-link"
+                   href="{{ url_for('crm.claims', tab='pending', claim_id=c.id) }}">
+                  <b>{{ c.customer.name if c.customer else '客户已删除' }}</b>
+                  <span>{{ c.claimant_name or '—' }}</span>
+                </a>
+                <div class="muted small">{{ c.customer.customer_no if c.customer else '—' }}</div>
+              </td>
+              <td class="nowrap">
+                {{ c.submitted_at.strftime('%Y-%m-%d %H:%M') if c.submitted_at else '—' }}
+              </td>
+              <td class="right claim-row-actions">
+                {% if c.id in decidable_ids %}
+                <form method="post"
+                      action="{{ url_for('crm.decide_claim', cid=c.id, action='approve') }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="opinion" value="同意认领">
+                  <button class="btn sm" type="submit"
+                          onclick="return confirm('同意后客户将转为该员工私有，确认？')">同意</button>
+                </form>
+                <details class="reject-pop">
+                  <summary class="btn ghost sm">驳回</summary>
+                  <form method="post"
+                        action="{{ url_for('crm.decide_claim', cid=c.id, action='reject') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <label>驳回原因 <span class="req">*</span></label>
+                    <textarea name="opinion" maxlength="500" required
+                              placeholder="请填写驳回原因"></textarea>
+                    <button class="btn danger sm" type="submit">确认驳回</button>
+                  </form>
+                </details>
+                {% else %}
+                <span class="claim-state pending">待审批</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="{{ 4 if role in ('manager', 'gm', 'super') else 3 }}" class="empty">
+              <p>暂无待审批的认领申请</p>
+            </td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <aside class="claim-snapshot-pane" aria-label="客户认领快照">
+    {% if snapshot %}
+    <div class="snapshot-head">
+      <div>
+        <span class="drawer-kicker">审批上下文</span>
+        <h2>{{ snapshot.customer.name if snapshot.customer else '客户已删除' }}</h2>
+      </div>
+      <span class="claim-state pending">待审批</span>
+    </div>
+    <dl class="snapshot-grid">
+      <div><dt>客户编号</dt><dd>{{ snapshot.customer.customer_no if snapshot.customer else '—' }}</dd></div>
+      <div><dt>所在地区</dt><dd>{{ (snapshot.customer.region or '—') if snapshot.customer else '—' }}</dd></div>
+      <div><dt>行业</dt><dd>{{ (snapshot.customer.industry or '—') if snapshot.customer else '—' }}</dd></div>
+      <div><dt>原阶段</dt><dd>{{ (snapshot.customer.stage or '—') if snapshot.customer else '—' }}</dd></div>
+      <div><dt>释放原因</dt><dd>{{ snapshot.reason_name or '—' }}</dd></div>
+      <div><dt>申请人</dt><dd>{{ snapshot.claimant.real_name if snapshot.claimant else '—' }}</dd></div>
+      <div><dt>申请部门</dt><dd>{{ snapshot.claimant_dept or '—' }}</dd></div>
+      <div><dt>申请时间</dt>
+        <dd>{{ snapshot.row.submitted_at.strftime('%Y-%m-%d %H:%M') if snapshot.row.submitted_at else '—' }}</dd>
+      </div>
+    </dl>
+    <div class="risk-block">
+      <h3>风险提示</h3>
+      <div class="risk-grid">
+        {% for risk in snapshot.risk_items %}
+        <div class="risk-item {{ 'hit' if risk.hit else 'clear' }}">
+          <b>{{ risk.label }}</b>
+          <span>{{ risk.detail }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% if snapshot.can_decide %}
+    <div class="snapshot-actions">
+      <form method="post"
+            action="{{ url_for('crm.decide_claim', cid=snapshot.row.id, action='approve') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="opinion" value="同意认领">
+        <button class="btn" type="submit">同意认领</button>
+      </form>
+      <span class="muted small">驳回原因在左侧行内填写，便于逐条说明。</span>
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="empty snapshot-empty"><p>选择左侧申请查看客户快照</p></div>
+    {% endif %}
+  </aside>
+</div>
+{% else %}
 <div class="card flush">
   <div class="tbl-wrap tbl-scroll">
-  <table class="has-act">
-    <thead><tr>
-      <th style="min-width:220px">客户</th>
-      <th style="width:120px">认领人</th>
-      <th style="width:120px">审批人</th>
-      <th style="width:140px">申请时间</th>
-      <th class="right" style="width:200px">操作</th>
-    </tr></thead>
-    <tbody>
-    {% for c in claims %}
-      <tr>
-        <td><b>{{ c.customer.name if c.customer else '—' }}</b></td>
-        <td>{{ c.claimant_name }}</td>
-        <td>{{ c.approver_name or '待分配' }}</td>
-        <td>{{ c.created_at.strftime('%Y-%m-%d') if c.created_at else '—' }}</td>
-        <td class="right">
-          <form method="post" action="{{ url_for('crm.decide_claim', cid=c.id, action='approve') }}" style="display:inline">
-            <input type="hidden" name="opinion" value="同意认领">
-            <button class="btn sm" type="submit" onclick="return confirm('同意认领？客户将转为该员工私有。')">同意</button>
-          </form>
-          <form method="post" action="{{ url_for('crm.decide_claim', cid=c.id, action='reject') }}" style="display:inline">
-            <input type="hidden" name="opinion" value="驳回">
-            <button class="btn sm ghost" type="submit" onclick="return confirm('驳回后客户退回公共池，确认？')">驳回</button>
-          </form>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="5" class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16v12H4z"/><path d="M8 7V5h8v2"/></svg><p>暂无待审批的认领申请</p></td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+    <table class="claims-history-table">
+      <thead><tr>
+        <th>客户</th>
+        <th>申请人 / 部门</th>
+        <th>申请时间</th>
+        <th>审批人</th>
+        <th>审批时间</th>
+        <th>结论</th>
+        <th>原因</th>
+      </tr></thead>
+      <tbody>
+      {% for c in history_rows %}
+        <tr>
+          <td><b>{{ c.customer.name if c.customer else '客户已删除' }}</b>
+            <div class="muted small">{{ c.customer.customer_no if c.customer else '—' }}</div>
+          </td>
+          <td>{{ c.claimant_name or '—' }}
+            <div class="muted small">{{ c.claimant.dept.name if c.claimant and c.claimant.dept else '—' }}</div>
+          </td>
+          <td class="nowrap">{{ c.submitted_at.strftime('%Y-%m-%d %H:%M') if c.submitted_at else '—' }}</td>
+          <td>{{ c.approver_name or (c.approver.real_name if c.approver else '—') }}</td>
+          <td class="nowrap">{{ c.approved_at.strftime('%Y-%m-%d %H:%M') if c.approved_at else '—' }}</td>
+          <td>
+            <span class="claim-state {{ 'approved' if c.status == 'approved' else 'rejected' }}">
+              {{ '已通过' if c.status == 'approved' else '已驳回' }}
+            </span>
+          </td>
+          <td>{{ c.opinion or '—' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="empty"><p>暂无已处理认领记录</p></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
+{% endif %}
 {% endblock %}

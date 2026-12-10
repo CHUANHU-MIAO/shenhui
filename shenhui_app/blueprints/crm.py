@@ -10,9 +10,9 @@
 from collections import Counter
 
 from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
-                   request, url_for)
+                   request, session, url_for)
 from flask_login import current_user, login_required
-from sqlalchemy import or_
+from sqlalchemy import false, or_
 
 from decorators import module_permission
 from domain import customer as customer_rules
@@ -28,6 +28,7 @@ from services import customer_release_service as release_service
 from services import customer_transfer_service as flow
 from services import crm_stats_service as crm_stats
 from services import customer_map_service as map_svc
+from services import notification_service
 from services import recycle_service as recycle
 from utils.audit import write_log
 from utils.context_factory import build_permission_context
@@ -169,7 +170,55 @@ def _pool_row(customer):
     row["invalid"] = pool_rules.is_invalid_reason(customer.release_reason)
     row["claimable"] = pool_rules.is_claimable_reason(customer.release_reason)
     row["reason_name"] = pool_rules.release_reason_label(customer.release_reason)
+    # 右侧预览只从当前行显式取公开字段，不序列化 ORM 对象。联系人、税号、地址、
+    # 备注等敏感字段不进入预览字典，从结构上避免 F12/JSON 绕过脱敏白名单。
+    row["industry"] = getattr(customer, "industry", None)
+    row["source"] = "公共客户池"
+    row["public_note"] = (
+        "该客户由原负责人释放进入公共池；当前仅开放下列公开信息。"
+    )
     return row
+
+
+def _annotate_pool_claims(rows):
+    """给公共池行补当前 pending 认领，供“撤回申请”与互斥提示使用。"""
+    customer_ids = [row["id"] for row in rows if row.get("id") is not None]
+    if not customer_ids:
+        return rows
+    pending = (
+        CustomerClaim.query
+        .filter(
+            CustomerClaim.customer_id.in_(customer_ids),
+            CustomerClaim.status == "pending",
+        )
+        .all()
+    )
+    by_customer = {row.customer_id: row for row in pending}
+    for row in rows:
+        claim_row = by_customer.get(row["id"])
+        row["pending_claim_id"] = (
+            claim_row.id if claim_row is not None else None
+        )
+        row["pending_own"] = bool(
+            claim_row is not None
+            and claim_row.claimant_id == getattr(current_user, "id", None)
+        )
+        row["pending_other"] = bool(
+            claim_row is not None
+            and claim_row.claimant_id != getattr(current_user, "id", None)
+        )
+    return rows
+
+
+def _pool_preview(row):
+    """公共池抽屉载荷：字段白名单在这里集中固定。"""
+    # V1.3 §5.1：认领前只开放企业名称与所在地区；行业/来源/释放原因/内部说明
+    # 一律不进预览载荷，避免通过 JSON 泄露。
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "region": row["region"] or "—",
+    }
 
 
 def _zone_query(query, zone):
@@ -207,37 +256,101 @@ def public_pool():
     q = (request.args.get("q") or "").strip()
     region = (request.args.get("region") or "").strip()
     zone = (request.args.get("zone") or "").strip()
-    query = _zone_query(public_query(q, region, ctx=ctx), zone)
-    total = query.count()
-    page = max(1, request.args.get("page", 1, type=int) or 1)
-    pages = max(1, (total + PER_PAGE - 1) // PER_PAGE)
-    page = min(page, pages)
-    rows = query.order_by(Customer.created_at.desc()).offset(
-        (page - 1) * PER_PAGE).limit(PER_PAGE).all()
     can_lock = can_lock_customer(current_user)
+    can_recycle = recycle.can_review_list(ctx)
+    tab = (request.args.get("tab") or "claimable").strip()
+    if tab not in ("claimable", "locked", "recycle"):
+        tab = "claimable"
+    if tab == "locked" and not can_lock:
+        abort(403)
+    if tab == "recycle" and not can_recycle:
+        abort(403)
+
+    query = _zone_query(public_query(q, region, ctx=ctx), zone)
+    claimable_total = query.count()
+
+    locked_query = Customer.query.filter(
+        Customer.pool_status == pool_rules.LOCKED,
+        Customer.is_deleted.is_(False),
+    )
+    if q:
+        locked_query = locked_query.filter(Customer.name.ilike(f"%{q}%"))
+    if region:
+        locked_query = locked_query.filter(Customer.region == region)
+    locked_total = locked_query.count() if can_lock else 0
+
+    recycle_query = recycle.reviewable_query(
+        ctx=ctx, status=customer_rules.REVIEW_PENDING
+    )
+    if q:
+        recycle_query = recycle_query.filter(Customer.name.ilike(f"%{q}%"))
+    if region:
+        recycle_query = recycle_query.filter(Customer.region == region)
+    recycle_total = recycle_query.count() if can_recycle else 0
+
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    pages = max(1, (claimable_total + PER_PAGE - 1) // PER_PAGE)
+    page = min(page, pages)
+    rows = []
+    if tab == "claimable":
+        rows = query.order_by(Customer.created_at.desc()).offset(
+            (page - 1) * PER_PAGE).limit(PER_PAGE).all()
+    customers = _annotate_pool_claims([_pool_row(c) for c in rows])
+
     locked = []
     if can_lock:
         locked = (
-            Customer.query.filter(
-                Customer.pool_status == pool_rules.LOCKED,
-                Customer.is_deleted.is_(False),
-            )
+            locked_query
             .order_by(Customer.created_at.desc())
             .limit(LOCKED_PREVIEW)
             .all()
         )
+    locked_customers = _annotate_pool_claims(
+        [_pool_row(c) for c in locked]
+    )
+
+    recycle_rows = []
+    if can_recycle:
+        recycle_rows = recycle.list_rows(
+            ctx=ctx, status=customer_rules.REVIEW_PENDING
+        )
+        recycle_rows = [
+            item for item in recycle_rows
+            if (
+                item["customer"] is not None
+                and (not q or q.lower() in (
+                    item["customer"].name or "").lower())
+                and (not region or item["customer"].region == region)
+            )
+        ]
+
+    filter_args = {
+        key: request.args.get(key)
+        for key in ("q", "region", "zone")
+        if request.args.get(key)
+    }
+    preview_rows = customers if tab == "claimable" else locked_customers
     return render_template(
         "crm_public_pool.html",
-        customers=[_pool_row(c) for c in rows],
-        total=total, page_num=page, pages=pages,
-        filters=request.args.to_dict(),
+        customers=customers,
+        total=claimable_total, page_num=page, pages=pages,
+        filters=filter_args,
+        tab=tab,
+        tab_counts={
+            "claimable": claimable_total,
+            "locked": locked_total,
+            "recycle": recycle_total,
+        },
         can_lock=can_lock,
+        can_recycle=can_recycle,
         # C1 / 施工单 0010（2026-12-08 追加裁定）：公共池按「本板块 ∪ 未分类」分区，
         # 页面提示当前范围；存量「未分类」客户由总经理/超管在本页批量打标收敛。
         segment_scope=public_segment_scope_label(ctx),
         can_segment=ctx.role in (GM, SUPER),
         segment_values=SEGMENT_VALUES,
-        locked_customers=[_pool_row(c) for c in locked],
+        locked_customers=locked_customers,
+        recycle_rows=recycle_rows,
+        pool_previews=[_pool_preview(row) for row in preview_rows],
         zones=(pool_rules.ZONE_CLAIMABLE, pool_rules.ZONE_INVALID,
                pool_rules.ZONE_ARCHIVED),
         reason_items=pool_rules.lock_reason_items(),
@@ -341,21 +454,79 @@ def claim(cid):
     return redirect(url_for("crm.public_pool"))
 
 
+@bp.route("/crm/public/claims/<int:claim_id>/withdraw", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def withdraw_claim(claim_id):
+    """申请人撤回自己的待审批认领。
+
+    当前服务层没有撤回用例；按任务约束在此实现最小状态机：
+    ``pending → cancelled``，清除客户 pending 镜像并写操作日志。只有申请人本人
+    可以撤回，他人（含经理/GM）不能代撤回；越权 POST 一律 403。
+    """
+    _guard()
+    row = (
+        db.session.query(CustomerClaim)
+        .filter(CustomerClaim.id == claim_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if row is None:
+        abort(404)
+    if row.claimant_id != getattr(current_user, "id", None):
+        abort(403)
+    if row.status != "pending":
+        flash("该认领申请已处理，不能撤回", "error")
+        return redirect(url_for("crm.public_pool", tab="claimable"))
+
+    customer = (
+        db.session.query(Customer)
+        .filter(Customer.id == row.customer_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if customer is not None:
+        other_pending = (
+            CustomerClaim.query
+            .filter(
+                CustomerClaim.customer_id == row.customer_id,
+                CustomerClaim.id != row.id,
+                CustomerClaim.status == "pending",
+            )
+            .first()
+        )
+        if other_pending is None:
+            customer.claim_status = pool_rules.CLAIM_STATUS_NONE
+
+    row.status = "cancelled"
+    row.opinion = "申请人撤回"
+    write_log(
+        "撤回认领",
+        "客户",
+        customer.customer_no if customer is not None else str(row.customer_id),
+        f"{row.claimant_name or current_user.real_name} 撤回待审批认领",
+        operator=current_user.real_name,
+    )
+    db.session.commit()
+    flash("认领申请已撤回，客户已恢复为可认领状态", "success")
+    return redirect(url_for("crm.public_pool", tab="claimable"))
+
+
 @bp.route("/crm/public/<int:cid>/lock", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def lock_public(cid):
-    """总经理锁定公共客户：员工侧立即不可见（pool_status=locked）。
-
-    原因选填，但给了就必须是锁定原因字典编码（#12：路由只做参数校验）。
-    """
+    """总经理锁定公共客户：员工侧立即不可见（pool_status=locked）。"""
     _guard()
     if not can_lock_customer(current_user):
         abort(403)
     reason = (request.form.get("reason") or "").strip()
+    if not reason:
+        flash("锁定原因必填，请选择原因后再锁定", "error")
+        return redirect(url_for("crm.public_pool", tab="claimable"))
     if pool_rules.normalize_optional_reason(reason, pool_rules.LOCK_REASONS) is None:
         flash(f"锁定原因「{reason}」不在字典范围", "error")
-        return redirect(url_for("crm.public_pool"))
+        return redirect(url_for("crm.public_pool", tab="claimable"))
     customer = _customer(cid)
     try:
         flow.lock(customer, actor=current_user, reason=reason)
@@ -363,7 +534,7 @@ def lock_public(cid):
         flash(str(exc), "error")
     else:
         flash("已锁定，该客户对员工不可见", "success")
-    return redirect(url_for("crm.public_pool"))
+    return redirect(url_for("crm.public_pool", tab="locked"))
 
 
 @bp.route("/crm/public/<int:cid>/unlock", methods=["POST"])
@@ -393,22 +564,244 @@ def unlock_public(cid):
 
 # -------------------------------------------------------------- 认领审批
 
+CLAIM_HISTORY_STATUSES = ("approved", "rejected")
+
+
+def _claim_scope_query(ctx):
+    """认领单数据范围：员工本人、经理本部门申请人、GM/超管全部。"""
+    query = CustomerClaim.query
+    if ctx.role == MANAGER:
+        dept_users = db.session.query(User.id).filter(User.dept_id == ctx.dept_id)
+        return query.filter(CustomerClaim.claimant_id.in_(dept_users))
+    if ctx.role == "staff":
+        return query.filter(CustomerClaim.claimant_id == ctx.user_id)
+    if ctx.role in (GM, SUPER):
+        return query
+    return query.filter(false())
+
+
+def _claim_snapshot(row, ctx):
+    """认领详情快照与三类风险提示；只读，不改变审批状态。"""
+    customer = row.customer
+    claimant = row.claimant
+    duplicate_count = 0
+    if customer is not None:
+        duplicate_filters = []
+        if customer.std_name:
+            duplicate_filters.append(Customer.std_name == customer.std_name)
+        if customer.tax_no:
+            duplicate_filters.append(Customer.tax_no == customer.tax_no)
+        if duplicate_filters:
+            duplicate_count = (
+                Customer.query
+                .filter(
+                    Customer.id != customer.id,
+                    Customer.is_deleted.is_(False),
+                    or_(*duplicate_filters),
+                )
+                .count()
+            )
+
+    customer_dept = getattr(customer, "dept_id", None)
+    claimant_dept = getattr(claimant, "dept_id", None)
+    cross_dept = bool(
+        customer_dept is not None
+        and claimant_dept is not None
+        and customer_dept != claimant_dept
+    )
+    locked = bool(
+        customer is not None
+        and customer.pool_status == pool_rules.LOCKED
+    )
+    risk_items = [
+        {
+            "label": "重复客户",
+            "hit": duplicate_count > 0,
+            "detail": (
+                f"发现 {duplicate_count} 条同名称/税号记录"
+                if duplicate_count else "未发现重复档案"
+            ),
+        },
+        {
+            "label": "跨部门",
+            "hit": cross_dept,
+            "detail": (
+                "申请人部门与客户原归属部门不同"
+                if cross_dept else "未发现跨部门归属冲突"
+            ),
+        },
+        {
+            "label": "锁定",
+            "hit": locked,
+            "detail": (
+                "客户当前已被锁定，审批通过会被服务端拒绝"
+                if locked else "客户未锁定"
+            ),
+        },
+    ]
+    return {
+        "row": row,
+        "customer": customer,
+        "claimant": claimant,
+        "claimant_dept": getattr(getattr(claimant, "dept", None), "name", None),
+        "reason_name": (
+            pool_rules.release_reason_label(customer.release_reason)
+            if customer is not None else None
+        ),
+        "can_decide": bool(
+            row.status == "pending" and can_approve_claim(ctx, claimant)
+        ),
+        "risk_items": risk_items,
+    }
+
+
+def _emit_first_followup(row):
+    """审批通过前登记首次跟进待办；随 ``flow.approve_claim`` 的业务事务提交。"""
+    customer = row.customer
+    claimant = row.claimant
+    if customer is None or claimant is None:
+        return []
+    return notification_service.emit(
+        "claim.approved.first_followup",
+        "customer",
+        customer.customer_no,
+        claimant,
+        "认领已通过：请完成首次跟进",
+        "客户已归属到你名下，请尽快记录首次跟进并设置下次跟进时间。",
+        f"/customers/{customer.id}",
+        channels=("inapp",),
+    )
+
+
 @bp.route("/crm/claims")
 @login_required
 @module_permission("customer", "view")
 def claims():
-    """待我审批的认领单：部门经理看本部门，总经理/超管看全部。"""
+    """认领工作台：待审批 + 已处理历史，均按同一数据范围收敛。"""
     _guard()
-    role = role_of(current_user)
-    query = CustomerClaim.query.filter(CustomerClaim.status == "pending")
-    if role == "manager":
-        dept_ids = [u.id for u in User.query.filter_by(
-            dept_id=current_user.dept_id).all()]
-        query = query.filter(CustomerClaim.claimant_id.in_(dept_ids))
-    elif role == "staff":
-        query = query.filter(CustomerClaim.claimant_id == current_user.id)
-    rows = query.order_by(CustomerClaim.submitted_at.desc()).all()
-    return render_template("crm_claims.html", claims=rows, role=role)
+    ctx = build_permission_context(current_user)
+    base = _claim_scope_query(ctx)
+    pending_rows = (
+        base.filter(CustomerClaim.status == "pending")
+        .order_by(CustomerClaim.submitted_at.desc(), CustomerClaim.id.desc())
+        .limit(200)
+        .all()
+    )
+    history_rows = (
+        base.filter(CustomerClaim.status.in_(CLAIM_HISTORY_STATUSES))
+        .order_by(
+            CustomerClaim.approved_at.desc(),
+            CustomerClaim.submitted_at.desc(),
+            CustomerClaim.id.desc(),
+        )
+        .limit(200)
+        .all()
+    )
+    tab = (request.args.get("tab") or "pending").strip()
+    if tab not in ("pending", "history"):
+        tab = "pending"
+    active_rows = pending_rows if tab == "pending" else history_rows
+    selected_id = request.args.get("claim_id", type=int)
+    selected_row = next(
+        (row for row in active_rows if row.id == selected_id),
+        active_rows[0] if active_rows else None,
+    )
+    batch_results = session.pop("claim_batch_results", None)
+    return render_template(
+        "crm_claims.html",
+        role=ctx.role,
+        tab=tab,
+        pending_rows=pending_rows,
+        history_rows=history_rows,
+        decidable_ids={
+            row.id for row in pending_rows
+            if can_approve_claim(ctx, row.claimant)
+        },
+        selected_id=selected_row.id if selected_row is not None else None,
+        snapshot=_claim_snapshot(selected_row, ctx) if selected_row else None,
+        batch_results=batch_results,
+    )
+
+
+@bp.route("/crm/claims/batch", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def batch_decide_claims():
+    """批量同意/驳回：先整体鉴权，再逐条执行并返回成功/失败清单。"""
+    _guard()
+    ctx = build_permission_context(current_user)
+    action = (request.form.get("action") or "").strip()
+    opinion = (request.form.get("opinion") or "").strip()
+    if action not in ("approve", "reject"):
+        abort(400)
+    raw_ids = request.form.getlist("claim_ids")
+    claim_ids = []
+    for raw in raw_ids:
+        try:
+            claim_id = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if claim_id not in claim_ids:
+            claim_ids.append(claim_id)
+    if not claim_ids:
+        flash("请先勾选至少一条认领申请", "error")
+        return redirect(url_for("crm.claims", tab="pending"))
+
+    rows = CustomerClaim.query.filter(CustomerClaim.id.in_(claim_ids)).all()
+    by_id = {row.id: row for row in rows}
+    # 批量写操作先做整体鉴权：只要包含一条越权单，整个请求 403，且不执行任何一条。
+    for claim_id in claim_ids:
+        row = by_id.get(claim_id)
+        if row is not None and not can_approve_claim(ctx, row.claimant):
+            abort(403)
+    if action == "reject" and not opinion:
+        flash("批量驳回必须填写驳回原因", "error")
+        return redirect(url_for("crm.claims", tab="pending"))
+
+    results = []
+    for claim_id in claim_ids:
+        row = by_id.get(claim_id)
+        if row is None:
+            results.append({
+                "ok": False,
+                "claim_id": claim_id,
+                "customer": f"认领单 #{claim_id}",
+                "message": "记录不存在",
+            })
+            continue
+        customer_name = row.customer.name if row.customer is not None else "—"
+        try:
+            if action == "approve":
+                _emit_first_followup(row)
+            flow.approve_claim(
+                row,
+                action == "approve",
+                actor=current_user,
+                opinion=opinion,
+            )
+        except flow.TransferError as exc:
+            results.append({
+                "ok": False,
+                "claim_id": claim_id,
+                "customer": customer_name,
+                "message": str(exc),
+            })
+        else:
+            results.append({
+                "ok": True,
+                "claim_id": claim_id,
+                "customer": customer_name,
+                "message": "已同意" if action == "approve" else "已驳回",
+            })
+
+    session["claim_batch_results"] = results
+    ok_count = sum(1 for item in results if item["ok"])
+    fail_count = len(results) - ok_count
+    flash(
+        f"批量审批完成：成功 {ok_count} 条，失败 {fail_count} 条",
+        "success" if fail_count == 0 else "error",
+    )
+    return redirect(url_for("crm.claims", tab="pending"))
 
 
 @bp.route("/crm/claims/<int:cid>/<action>", methods=["POST"])
@@ -425,13 +818,19 @@ def decide_claim(cid, action):
         abort(403)
     if action not in ("approve", "reject"):
         abort(400)
+    opinion = (request.form.get("opinion") or "").strip()
+    if action == "reject" and not opinion:
+        flash("驳回必须填写原因", "error")
+        return redirect(url_for("crm.claims", tab="pending", claim_id=row.id))
     try:
-        flow.approve_claim(row, action == "approve", opinion=request.form.get("opinion", ""))
+        if action == "approve":
+            _emit_first_followup(row)
+        flow.approve_claim(row, action == "approve", opinion=opinion)
     except flow.TransferError as exc:
         flash(str(exc), "error")
     else:
         flash("认领已通过" if action == "approve" else "已驳回，客户退回公共池", "success")
-    return redirect(url_for("crm.claims"))
+    return redirect(url_for("crm.claims", tab="pending"))
 
 
 # -------------------------------------------------------------- 移交 / 释放
