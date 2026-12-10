@@ -835,6 +835,331 @@ def decide_claim(cid, action):
 
 # -------------------------------------------------------------- 移交 / 释放
 
+BATCH_TRANSFER_TEMPLATE = "crm_transfer_batch.html"
+
+
+def _batch_ids_from_values(values):
+    """解析 ``ids=1,2,3`` 与重复 ``id=1&id=2``，保持勾选顺序并去重。"""
+    ids = []
+    seen = set()
+    entries = list(values.getlist("ids")) + list(values.getlist("id"))
+    for entry in entries:
+        normalized = (entry or "").replace("，", ",")
+        for token in normalized.split(","):
+            token = token.strip()
+            if not token.isdigit():
+                continue
+            cid = int(token)
+            if cid in seen:
+                continue
+            seen.add(cid)
+            ids.append(cid)
+    return ids
+
+
+def _batch_pool_label(status):
+    return pool_rules.POOL_STATUS_LABELS.get(status, status or "—")
+
+
+def _batch_preview_rows(ctx, customer_ids, target=None):
+    """批量移交预览：只读整理每条的归属与冲突，不在蓝图内写库。"""
+    if not customer_ids:
+        return []
+
+    customers = Customer.query.filter(Customer.id.in_(customer_ids)).all()
+    by_id = {customer.id: customer for customer in customers}
+    coowner_rows = (
+        CustomerCoOwner.query
+        .filter(
+            CustomerCoOwner.customer_id.in_(customer_ids),
+            CustomerCoOwner.status == "active",
+        )
+        .all()
+    )
+    coowners_by_customer = {}
+    for row in coowner_rows:
+        coowners_by_customer.setdefault(row.customer_id, set()).add(row.user_id)
+
+    pending_claim_ids = {
+        row.customer_id
+        for row in CustomerClaim.query.filter(
+            CustomerClaim.customer_id.in_(customer_ids),
+            CustomerClaim.status == "pending",
+        ).all()
+    }
+    pending_release_ids = {
+        row.customer_id
+        for row in CustomerReleaseRequest.query.filter(
+            CustomerReleaseRequest.customer_id.in_(customer_ids),
+            CustomerReleaseRequest.status == "pending",
+        ).all()
+    }
+
+    rows = []
+    for cid in customer_ids:
+        customer = by_id.get(cid)
+        if customer is None or customer.is_deleted:
+            rows.append({
+                "id": cid,
+                "customer_no": None,
+                "name": f"客户 #{cid}（不可访问）",
+                "owner_id": None,
+                "owner_name": "—",
+                "dept_name": "—",
+                "stage": "—",
+                "pool_status": None,
+                "pool_label": "—",
+                "coowner_count": 0,
+                "coowner_ids": set(),
+                "can_execute": False,
+                "conflict_kind": "unauthorized",
+                "reason": "越权：客户不存在或不在当前数据范围",
+            })
+            continue
+
+        visible = in_scope(customer, current_user)
+        coowner_ids = coowners_by_customer.get(customer.id, set())
+        actor_is_coowner = (
+            ctx.user_id is not None and ctx.user_id in coowner_ids
+        )
+        is_pending_claim = (
+            customer.claim_status == pool_rules.CLAIM_STATUS_PENDING
+            or customer.id in pending_claim_ids
+            or customer.id in pending_release_ids
+        )
+        reason = None
+        conflict_kind = None
+
+        if not visible:
+            reason = "越权：客户不在当前数据范围"
+            conflict_kind = "unauthorized"
+        elif customer.pool_status == pool_rules.LOCKED:
+            reason = "锁定：已锁定客户不能批量移交"
+            conflict_kind = "locked"
+        elif is_pending_claim:
+            reason = "审批中：该客户存在待处理认领或释放申请"
+            conflict_kind = "approval_pending"
+        elif customer.pool_status != pool_rules.PRIVATE:
+            reason = "非私有：只有私有客户可以移交"
+            conflict_kind = "not_private"
+        elif ctx.role == MANAGER and customer.dept_id != ctx.dept_id:
+            reason = "越权 / 跨部门：客户不属于当前经理部门"
+            conflict_kind = "cross_dept"
+        elif actor_is_coowner:
+            reason = "协办：当前账号是该客户协办人，不能发起移交"
+            conflict_kind = "coowner"
+        elif not can_transfer(customer, ctx):
+            reason = "越权：当前角色不能移交该客户"
+            conflict_kind = "unauthorized"
+        elif target is not None:
+            if target.id == customer.owner_id:
+                reason = "原负责人相同：接收人已是该客户主负责人"
+                conflict_kind = "same_owner"
+            elif not getattr(target, "can_login", True):
+                reason = "接收人不是启用账号，不能接收客户"
+                conflict_kind = "receiver_disabled"
+            elif not can_transfer(customer, ctx, target=target):
+                if ctx.role == MANAGER and target.dept_id != ctx.dept_id:
+                    reason = "跨部门：部门经理只能移交给本部门接收人"
+                    conflict_kind = "cross_dept"
+                else:
+                    reason = "越权：接收人不在当前操作人的移交范围"
+                    conflict_kind = "unauthorized"
+
+        rows.append({
+            "id": customer.id,
+            "customer_no": customer.customer_no,
+            "name": customer.name,
+            "owner_id": customer.owner_id,
+            "owner_name": (
+                customer.owner_name
+                or (customer.owner.real_name if customer.owner else None)
+                or "—"
+            ),
+            "dept_name": customer.dept.name if customer.dept else "—",
+            "stage": customer.stage or "—",
+            "pool_status": customer.pool_status,
+            "pool_label": _batch_pool_label(customer.pool_status),
+            "coowner_count": len(coowner_ids),
+            "coowner_ids": coowner_ids,
+            "conflict_kind": conflict_kind,
+            "reason": reason,
+            "can_execute": reason is None,
+        })
+    return rows
+
+
+def _batch_receiver_candidates(ctx, preview_rows):
+    """接收人候选：经理限本部门；GM/超管跨部门；排除所选客户原负责人。"""
+    owner_ids = {
+        row["owner_id"] for row in preview_rows if row.get("owner_id")
+    }
+    users = repo.active_users()
+    if ctx.role == MANAGER:
+        users = [user for user in users if user.dept_id == ctx.dept_id]
+    users = [user for user in users if user.id not in owner_ids]
+
+    def sort_key(user):
+        coowner_hits = sum(
+            1 for row in preview_rows
+            if user.id in row.get("coowner_ids", set())
+        )
+        return (-coowner_hits, user.real_name or user.username or "")
+
+    return sorted(users, key=sort_key)
+
+
+def _clean_batch_service_reason(reason):
+    """去掉服务逐条结果中的异常类名前缀，页面只展示业务原因。"""
+    text = (reason or "").strip()
+    if ":" not in text:
+        return text
+    prefix, detail = text.split(":", 1)
+    if prefix.endswith("Error"):
+        return detail.strip()
+    return text
+
+
+def _batch_result_from_preview(row):
+    return {
+        "id": row["id"],
+        "customer_no": row.get("customer_no"),
+        "customer_name": row.get("name"),
+        "owner_name": row.get("owner_name"),
+        "dept_name": row.get("dept_name"),
+        "ok": False,
+        "reason": row.get("reason") or "",
+    }
+
+
+def _execute_batch_transfer(preview_rows, target, *, reason, note):
+    """按原负责人分组调用既有服务，并汇总为所选顺序的逐条结果。"""
+    results = {
+        row["id"]: _batch_result_from_preview(row) for row in preview_rows
+    }
+    groups = {}
+    for row in preview_rows:
+        if row.get("can_execute"):
+            groups.setdefault(row.get("owner_id"), []).append(row["id"])
+
+    for owner_id, customer_ids in groups.items():
+        owner = db.session.get(User, owner_id) if owner_id else None
+        if owner is None:
+            for cid in customer_ids:
+                results[cid]["reason"] = "原负责人不存在，无法批量移交"
+            continue
+        try:
+            outcome = flow.batch_transfer_detailed(
+                owner,
+                target,
+                actor=current_user,
+                reason=reason,
+                customer_ids=customer_ids,
+                note=note,
+            )
+        except ScopeViolationError as exc:
+            for cid in customer_ids:
+                results[cid]["reason"] = f"越权：{exc}"
+            continue
+        except flow.TransferError as exc:
+            for cid in customer_ids:
+                results[cid]["reason"] = str(exc)
+            continue
+
+        for item in outcome.items:
+            result = results.get(item.customer_id)
+            if result is None:
+                continue
+            result.update({
+                "customer_no": item.customer_no or result.get("customer_no"),
+                "customer_name": (
+                    item.customer_name or result.get("customer_name")
+                ),
+                "ok": item.ok,
+                "reason": _clean_batch_service_reason(item.reason),
+            })
+
+    ordered = [results[cid] for cid in results]
+    for item in ordered:
+        item["status_label"] = "成功" if item["ok"] else "失败"
+    return ordered
+
+
+@bp.route("/crm/transfer/batch", methods=["GET", "POST"])
+@login_required
+@module_permission("customer", "edit")
+def transfer_batch():
+    """五步批量移交：选择 → 接收人 → 冲突预览 → 原因 → 逐条结果。"""
+    _guard()
+    ctx = build_permission_context(current_user)
+    if ctx.role not in (MANAGER, GM, SUPER):
+        abort(403)
+
+    values = request.form if request.method == "POST" else request.args
+    customer_ids = _batch_ids_from_values(values)
+    target_id = values.get("to_user_id", type=int)
+    target = db.session.get(User, target_id) if target_id else None
+    preview_rows = _batch_preview_rows(ctx, customer_ids, target)
+    candidates = _batch_receiver_candidates(ctx, preview_rows)
+
+    wizard_step = 3 if target_id else 1
+    preview_ready = bool(target_id)
+    results = None
+    success_count = 0
+    failure_count = 0
+    form_error = ""
+
+    if request.method == "POST":
+        action = (request.form.get("action") or "execute").strip().lower()
+        if action == "preview":
+            wizard_step = 3
+        else:
+            reason_raw = (request.form.get("reason") or "").strip()
+            note = (request.form.get("note") or "").strip()
+            reason = pool_rules.normalize_optional_reason(
+                reason_raw, pool_rules.TRANSFER_REASONS
+            )
+            errors = []
+            if not customer_ids:
+                errors.append("没有可移交的客户，请先从客户列表勾选")
+            if not reason_raw or reason is None:
+                errors.append("请选择字典内的移交原因")
+            if not note:
+                errors.append("请填写移交备注，便于交接复盘")
+            if target is None:
+                errors.append("请选择有效的接收人")
+            if request.form.get("confirm") != "1":
+                errors.append("请勾选二次确认后再提交")
+
+            if errors:
+                form_error = "；".join(errors)
+                wizard_step = 4 if customer_ids else 1
+            else:
+                results = _execute_batch_transfer(
+                    preview_rows, target, reason=reason, note=note
+                )
+                success_count = sum(1 for item in results if item["ok"])
+                failure_count = len(results) - success_count
+                wizard_step = 5
+
+    selected_ids_text = ",".join(str(cid) for cid in customer_ids)
+    return render_template(
+        BATCH_TRANSFER_TEMPLATE,
+        preview_rows=preview_rows,
+        candidates=candidates,
+        selected_ids=customer_ids,
+        selected_ids_text=selected_ids_text,
+        target=target,
+        reason_items=pool_rules.transfer_reason_items(),
+        wizard_step=wizard_step,
+        preview_ready=preview_ready,
+        results=results,
+        success_count=success_count,
+        failure_count=failure_count,
+        form_error=form_error,
+    )
+
+
 @bp.route("/crm/customers/<int:cid>/transfer", methods=["GET", "POST"])
 @login_required
 @module_permission("customer", "edit")

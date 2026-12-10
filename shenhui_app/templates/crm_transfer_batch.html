@@ -1,0 +1,340 @@
+{% extends "base.html" %}
+{% block title %}批量移交客户{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>批量移交</b>{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ asset_url('css/bulk_transfer.css') }}">
+
+<div class="page-head bw-page-head">
+  <div>
+    <h1>批量移交客户</h1>
+    <div class="sub">逐条校验权限、池状态与接收人范围；成功与失败分别留痕。</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户列表</a>
+  </div>
+</div>
+
+<noscript>
+  <div class="bw-notice">
+    未启用脚本时，请先选择接收人并点击“生成预览”，再填写移交原因并提交。
+  </div>
+</noscript>
+
+{% if form_error %}
+<div class="flash error bw-page-notice">{{ form_error }}</div>
+{% endif %}
+
+<div class="bw-shell bulk-wizard"
+     data-initial-step="{{ wizard_step }}"
+     data-preview-ready="{{ 'true' if preview_ready else 'false' }}"
+     data-has-results="{{ 'true' if results is not none else 'false' }}">
+  <ol class="bw-progress" aria-label="批量移交步骤">
+    {% for number, label in ((1, '选择客户'), (2, '接收人'), (3, '预览冲突'), (4, '填写原因'), (5, '移交结果')) %}
+    <li>
+      <button type="button"
+              class="bw-progress-step"
+              data-wizard-go="{{ number }}"
+              aria-label="第 {{ number }} 步：{{ label }}">
+        <span>{{ number }}</span>
+        <b>{{ label }}</b>
+      </button>
+    </li>
+    {% endfor %}
+  </ol>
+
+  <section class="bw-panel bw-step-panel" data-wizard-panel="1">
+    <div class="bw-section-head">
+      <div>
+        <span class="bw-kicker">步骤 1 / 5</span>
+        <h2>已选客户</h2>
+      </div>
+      <span class="bw-count">{{ preview_rows|length }} 家</span>
+    </div>
+
+    {% if preview_rows %}
+    <div class="bw-table-wrap">
+      <table class="bw-table">
+        <thead>
+          <tr>
+            <th>客户</th>
+            <th>当前负责人</th>
+            <th>所属部门</th>
+            <th>阶段</th>
+            <th>池状态</th>
+            <th>协办</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in preview_rows %}
+          <tr>
+            <td>
+              <strong>{{ row.name }}</strong>
+              <small>{{ row.customer_no or ('#' ~ row.id) }}</small>
+            </td>
+            <td>{{ row.owner_name }}</td>
+            <td>{{ row.dept_name }}</td>
+            <td>{{ row.stage }}</td>
+            <td><span class="bw-pill">{{ row.pool_label }}</span></td>
+            <td>{{ row.coowner_count }} 人</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="bw-empty">
+      <strong>还没有选择客户</strong>
+      <p>请从客户列表勾选客户后，通过“批量移交”进入此页。</p>
+      <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">从客户列表勾选</a>
+    </div>
+    {% endif %}
+
+    {% if preview_rows %}
+    <div class="bw-actions">
+      <button class="btn" type="button" data-wizard-next="2">下一步：选择接收人</button>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="bw-panel bw-step-panel" data-wizard-panel="2">
+    <div class="bw-section-head">
+      <div>
+        <span class="bw-kicker">步骤 2 / 5</span>
+        <h2>选择接收人</h2>
+      </div>
+    </div>
+    <p class="bw-help">
+      部门经理只能选择本部门接收人；总经理和超管可跨部门。所选客户的原负责人不会出现在候选中。
+    </p>
+
+    <form method="get" action="{{ url_for('crm.transfer_batch') }}">
+      <input type="hidden" name="ids" value="{{ selected_ids_text }}">
+      <label class="bw-field" for="batch_to_user_id">
+        <span>接收人 <em>*</em></span>
+        <select id="batch_to_user_id" name="to_user_id" required>
+          <option value="">请选择接收人</option>
+          {% for user in candidates %}
+          <option value="{{ user.id }}"
+                  {% if target and target.id == user.id %}selected{% endif %}>
+            {{ user.real_name or user.username }}{% if user.dept %}（{{ user.dept.name }}）{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </label>
+      <div class="bw-actions">
+        <button class="btn ghost" type="button" data-wizard-next="1">上一步</button>
+        <button class="btn" type="submit" {% if not preview_rows %}disabled{% endif %}>
+          生成移交预览
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <section class="bw-panel bw-step-panel" data-wizard-panel="3">
+    <div class="bw-section-head">
+      <div>
+        <span class="bw-kicker">步骤 3 / 5</span>
+        <h2>逐条冲突预览</h2>
+      </div>
+      {% if target %}
+      <span class="bw-target">接收人：{{ target.real_name or target.username }}</span>
+      {% endif %}
+    </div>
+
+    {% if not target %}
+    <div class="bw-empty compact">
+      <strong>请先选择接收人</strong>
+      <p>生成预览后，这里会逐条列出可移交与冲突原因。</p>
+    </div>
+    {% else %}
+    <div class="bw-preview-list">
+      {% for row in preview_rows %}
+      <article class="bw-preview-row {{ 'is-ok' if row.can_execute else 'is-blocked' }}">
+        <div class="bw-preview-main">
+          <strong>{{ row.name }}</strong>
+          <span>{{ row.customer_no or ('#' ~ row.id) }} · {{ row.owner_name }} · {{ row.dept_name }}</span>
+          {% if row.coowner_count %}
+          <small>协办关系 {{ row.coowner_count }} 人，移交后默认保留</small>
+          {% endif %}
+        </div>
+        <div class="bw-preview-state">
+          {% if row.can_execute %}
+          <span class="bw-status ok">可移交</span>
+          {% else %}
+          <span class="bw-status blocked">不可移交</span>
+          <p>{{ row.reason }}</p>
+          {% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+
+    <div class="bw-summary-line">
+      可移交 {{ preview_rows|selectattr('can_execute')|list|length }} 条；
+      有冲突 {{ preview_rows|rejectattr('can_execute')|list|length }} 条。
+      有冲突的客户会保留原归属，不会阻断其余客户。
+    </div>
+    <div class="bw-actions">
+      <button class="btn ghost" type="button" data-wizard-next="2">上一步</button>
+      <button class="btn" type="button" data-wizard-next="4">下一步：填写原因</button>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="bw-panel bw-step-panel" data-wizard-panel="4">
+    <div class="bw-section-head">
+      <div>
+        <span class="bw-kicker">步骤 4 / 5</span>
+        <h2>填写移交原因</h2>
+      </div>
+    </div>
+
+    <form method="post" action="{{ url_for('crm.transfer_batch') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="execute">
+      <input type="hidden" name="ids" value="{{ selected_ids_text }}">
+      <input type="hidden" name="to_user_id" value="{{ target.id if target else '' }}">
+
+      <div class="bw-form-grid">
+        <label class="bw-field" for="batch_reason">
+          <span>移交原因 <em>*</em></span>
+          <select id="batch_reason" name="reason" required>
+            <option value="">请选择字典原因</option>
+            {% for item in reason_items %}
+            <option value="{{ item.code }}"
+                    {% if request.form.get('reason') == item.code %}selected{% endif %}>
+              {{ item.name }}（{{ item.code }}）
+            </option>
+            {% endfor %}
+          </select>
+        </label>
+
+        <label class="bw-field bw-field-wide" for="batch_note">
+          <span>移交备注 <em>*</em></span>
+          <textarea id="batch_note"
+                    name="note"
+                    rows="4"
+                    required
+                    placeholder="说明交接背景、客户现状与待办事项">{{ request.form.get('note', '') }}</textarea>
+        </label>
+      </div>
+
+      <label class="bw-confirm">
+        <input type="checkbox" name="confirm" value="1" required>
+        我已确认客户范围、接收人与冲突预览，并确认执行批量移交
+      </label>
+
+      <div class="bw-actions">
+        <button class="btn ghost" type="button" data-wizard-next="3">上一步</button>
+        <button class="btn" type="submit" {% if not target %}disabled{% endif %}>
+          确认执行批量移交
+        </button>
+      </div>
+    </form>
+  </section>
+
+  {% if results is not none %}
+  <section class="bw-panel bw-step-panel" data-wizard-panel="5">
+    <div class="bw-section-head">
+      <div>
+        <span class="bw-kicker">步骤 5 / 5</span>
+        <h2>逐条移交结果</h2>
+      </div>
+      <div class="bw-result-counts">
+        <span class="ok">成功 {{ success_count }}</span>
+        <span class="blocked">失败 {{ failure_count }}</span>
+      </div>
+    </div>
+
+    <p class="bw-help">
+      成功项已完成归属、部门与流水更新；失败项没有变更。操作日志由移交服务统一写入。
+    </p>
+
+    <div class="bw-result-list">
+      {% for item in results %}
+      <article class="bw-result-row {{ 'is-ok' if item.ok else 'is-failed' }}">
+        <div>
+          <strong>{{ item.customer_name or ('客户 #' ~ item.id) }}</strong>
+          <span>{{ item.customer_no or ('#' ~ item.id) }} · 原负责人 {{ item.owner_name or '—' }}</span>
+        </div>
+        <div class="bw-result-state">
+          <span class="bw-status {{ 'ok' if item.ok else 'blocked' }}">{{ item.status_label }}</span>
+          {% if item.reason %}<p>{{ item.reason }}</p>{% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+
+    <div class="bw-actions">
+      <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户列表</a>
+      <a class="btn" href="{{ url_for('crm.transfer_batch') }}">发起新的批量移交</a>
+    </div>
+  </section>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  function initWizard() {
+    var root = document.querySelector('.bulk-wizard');
+    if (!root) return;
+    root.classList.add('is-enhanced');
+
+    var initial = parseInt(root.getAttribute('data-initial-step') || '1', 10);
+    var previewReady = root.getAttribute('data-preview-ready') === 'true';
+    var hasResults = root.getAttribute('data-has-results') === 'true';
+    var current = Math.max(1, Math.min(5, initial || 1));
+
+    function show(step) {
+      if (step >= 5 && !hasResults) step = current;
+      if (step >= 3 && !previewReady && step !== 5) step = 2;
+      current = Math.max(1, Math.min(5, step));
+
+      Array.prototype.forEach.call(
+        root.querySelectorAll('[data-wizard-panel]'),
+        function (panel) {
+          var active = panel.getAttribute('data-wizard-panel') === String(current);
+          panel.hidden = !active;
+          panel.classList.toggle('is-active', active);
+        }
+      );
+      Array.prototype.forEach.call(
+        root.querySelectorAll('[data-wizard-go]'),
+        function (button) {
+          var number = parseInt(button.getAttribute('data-wizard-go'), 10);
+          button.classList.toggle('is-current', number === current);
+          button.classList.toggle('is-done', number < current);
+          button.setAttribute('aria-current', number === current ? 'step' : 'false');
+        }
+      );
+      var panel = root.querySelector(
+        '[data-wizard-panel="' + current + '"]'
+      );
+      if (panel) {
+        var focus = panel.querySelector('select, textarea, button, a');
+        if (focus && current !== initial) focus.focus({ preventScroll: true });
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+
+    Array.prototype.forEach.call(
+      root.querySelectorAll('[data-wizard-go], [data-wizard-next]'),
+      function (button) {
+        button.addEventListener('click', function () {
+          var target = button.getAttribute('data-wizard-go')
+            || button.getAttribute('data-wizard-next');
+          show(parseInt(target, 10));
+        });
+      }
+    );
+
+    show(current);
+  }
+
+  initWizard();
+  document.addEventListener('sh:page', initWizard);
+})();
+</script>
+{% endblock %}
