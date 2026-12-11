@@ -30,6 +30,7 @@ schtasks /create /tn "申辉精化平台-回收候选" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\r
 schtasks /create /tn "申辉精化平台-停滞扫描" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\stale_job.py\"" /sc daily /st 03:00 /f
 schtasks /create /tn "申辉精化平台-通知投递" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\notification_job.py\"" /sc daily /st 09:00 /f
 schtasks /create /tn "申辉精化平台-样品对账" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\sample_reconcile_job.py\"" /sc daily /st 03:30 /f
+schtasks /create /tn "申辉精化平台-健康度重算" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\health_recalc_job.py\"" /sc daily /st 04:00 /f
 schtasks /create /tn "申辉精化平台-钉钉同步" /tr "cmd.exe /d /c \"cd /d \"%APP_DIR%\" && set \"PYTHONPATH=%APP_DIR%\" && \"%PYEXE%\" -m flask --app app dingtalk-sync --mode all\"" /sc daily /st 01:00 /f
 schtasks /create /tn "申辉精化平台-开机自启" /tr "\"%~dp0..\一键启动.bat\"" /sc onlogon /f
 echo === 安装完成 ===

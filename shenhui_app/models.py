@@ -416,6 +416,49 @@ class HealthRuleConfig(db.Model):
     updater = db.relationship("User")
 
 
+class CustomerHealthScore(db.Model):
+    """客户健康度每日快照。
+
+    每日任务只为未删除客户写入一条自然日快照。同日重跑覆盖当天行，历史日期
+    行不被改写；配置调整只影响之后生成的快照。``config_json`` 保存该客户当时
+    实际使用的部门/全局配置，``dimensions_json`` 保存逐维得分、权重和参数。
+    """
+    __tablename__ = "customer_health_scores"
+    __table_args__ = (
+        db.UniqueConstraint(
+            "customer_id", "calc_date",
+            name="uq_customer_health_scores_customer_date",
+        ),
+        db.Index(
+            "ix_customer_health_scores_customer_date",
+            "customer_id", "calc_date",
+        ),
+        db.Index(
+            "ix_customer_health_scores_date_level",
+            "calc_date", "level",
+        ),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(
+        db.Integer,
+        db.ForeignKey(
+            "customers.id",
+            name="fk_customer_health_scores_customer_id",
+        ),
+        nullable=False,
+    )
+    score = db.Column(db.Integer, nullable=False)
+    level = db.Column(db.String(16), nullable=False)
+    dimensions_json = db.Column(db.Text, nullable=False)
+    config_json = db.Column(db.Text, nullable=False)
+    calc_date = db.Column(db.Date, nullable=False)
+    calculated_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now
+    )
+
+    customer = db.relationship("Customer")
+
+
 class Attachment(db.Model):
     __tablename__ = "attachments"
     id = db.Column(db.Integer, primary_key=True)

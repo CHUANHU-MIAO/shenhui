@@ -61,7 +61,8 @@ CUSTOMER_FOLLOWUP_PLAN_REVISION = "0018_customer_followup_plans"
 CUSTOMER_TRANSFER_REQUEST_REVISION = "0019_customer_transfer_requests"
 CUSTOMER_SAVED_VIEWS_REVISION = "0020_customer_saved_views"
 CLAIM_REASON_RELEASE_TIME_REVISION = "0021_claim_reason_release_time"
-HEAD_REVISION = CLAIM_REASON_RELEASE_TIME_REVISION
+CUSTOMER_HEALTH_SCORES_REVISION = "0022_customer_health_scores"
+HEAD_REVISION = CUSTOMER_HEALTH_SCORES_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -102,7 +103,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     CUSTOMER_FOLLOWUP_PLAN_REVISION,  # 0018_customer_followup_plans
     CUSTOMER_TRANSFER_REQUEST_REVISION,  # 0019_customer_transfer_requests
     CUSTOMER_SAVED_VIEWS_REVISION,  # 0020_customer_saved_views
-    CLAIM_REASON_RELEASE_TIME_REVISION,  # 0021_claim_reason_release_time（当前 head）
+    CLAIM_REASON_RELEASE_TIME_REVISION,  # 0021_claim_reason_release_time
+    CUSTOMER_HEALTH_SCORES_REVISION,  # 0022_customer_health_scores（当前 head）
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -134,6 +136,7 @@ HEAD_INDEXES = (
     "ux_customer_claims_pending",
     "ux_release_request_pending",
     "ux_customer_transfer_requests_pending",
+    "uq_customer_health_scores_customer_date",
 )
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent
@@ -302,8 +305,8 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "stamp_head",
                     "customers 已含 V1.3 结构：stamp 到 "
                     f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
-                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013/0014/0015/0016 的 "
-                    "IF NOT EXISTS 不会重复建列/表/约束）",
+                    "修订与幂等 DDL（0008/0009/0010/0011/0012/0013/0014/0015/0016 "
+                    "及 0022 的 IF NOT EXISTS 不会重复建列/表/约束）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
                 return (
@@ -446,6 +449,12 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0020，执行 0021 的认领理由、预计跟进计划与"
                     "公共池释放时间列（历史行保持 NULL）",
+                )
+            if probe.revision == CLAIM_REASON_RELEASE_TIME_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0021，执行 0022 的客户健康度每日历史快照表、"
+                    "客户/日期唯一约束与趋势查询索引",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

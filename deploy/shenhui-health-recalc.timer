@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui customer health recalc
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+Unit=shenhui-health-recalc.service
+
+[Install]
+WantedBy=timers.target

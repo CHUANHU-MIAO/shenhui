@@ -1014,6 +1014,7 @@ def render_detail(customer, **extra):
     from domain import customer_pool as pool_rules, masterdata
     from services import customer_stage_service as stage_svc
     from services import customer_health_service as health_svc
+    from services import customer_health_history_service as health_history_svc
     from services import party_service
     from services import custom_field_service
     if not can_view_full_archive(customer, build_permission_context(current_user)):
@@ -1050,6 +1051,7 @@ def render_detail(customer, **extra):
         and coowner_edit.is_active_coowner(customer, ctx.user_id)
     )
     health_value, health_level = health_svc.health_score(customer)
+    health_trend = health_history_svc.trend_for(customer, days=30)
     last_followup_date = health_svc.last_followup_date(customer)
     stale_days = health_svc.days_since_followup(customer)
     if stale_days is None and customer.created_at:
@@ -1204,6 +1206,7 @@ def render_detail(customer, **extra):
         timeline=timeline_svc.timeline_for(customer, limit=100),
         health_score=health_value,
         health_level=health_level,
+        health_trend=health_trend,
         last_followup_label=last_followup_label,
         stale_days=stale_days,
         open_items=open_items,

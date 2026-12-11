@@ -235,13 +235,17 @@ cp "$PKG_ROOT/deploy/shenhui-sample-reconcile.service" \
    /etc/systemd/system/shenhui-sample-reconcile.service
 cp "$PKG_ROOT/deploy/shenhui-sample-reconcile.timer" \
    /etc/systemd/system/shenhui-sample-reconcile.timer
+cp "$PKG_ROOT/deploy/shenhui-health-recalc.service" \
+   /etc/systemd/system/shenhui-health-recalc.service
+cp "$PKG_ROOT/deploy/shenhui-health-recalc.timer" \
+   /etc/systemd/system/shenhui-health-recalc.timer
 cp "$PKG_ROOT/deploy/shenhui-dingtalk-sync.service" \
    /etc/systemd/system/shenhui-dingtalk-sync.service
 cp "$PKG_ROOT/deploy/shenhui-dingtalk-sync.timer" \
    /etc/systemd/system/shenhui-dingtalk-sync.timer
 echo "ExecStart=$DEST/.venv/bin/python3 $DEST/shenhui_app/app.py  PORT=$APP_PORT"
 echo "认领超时任务：每日 08:30（shenhui-claim-timeout.timer）"
-echo "业务定时任务：钉钉 01:00、回收候选 02:30、停滞 03:00、样品对账 03:30、通知 09:00"
+echo "业务定时任务：钉钉 01:00、回收候选 02:30、停滞 03:00、样品对账 03:30、健康度 04:00、通知 09:00"
 echo
 
 echo "== 8. 生成 Nginx 配置 =="
@@ -302,8 +306,9 @@ systemctl enable --now shenhui-dingtalk-sync.timer >/dev/null
 systemctl enable --now shenhui-recycle.timer >/dev/null
 systemctl enable --now shenhui-stale.timer >/dev/null
 systemctl enable --now shenhui-sample-reconcile.timer >/dev/null
+systemctl enable --now shenhui-health-recalc.timer >/dev/null
 systemctl enable --now shenhui-notification.timer >/dev/null
-echo "5 个业务 timer 已启用：钉钉同步、回收候选、停滞扫描、样品对账、通知投递"
+echo "6 个业务 timer 已启用：钉钉同步、回收候选、停滞扫描、样品对账、健康度重算、通知投递"
 systemctl enable --now nginx >/dev/null 2>&1 || systemctl start nginx
 systemctl reload nginx
 systemctl is-active shenhui | sed 's/^/shenhui: /'

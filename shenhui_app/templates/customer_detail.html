@@ -128,6 +128,39 @@
     <div class="c360-fact"><span>税号</span><b class="mono">{{ customer.tax_no or customer.credit_code or '—' }}</b></div>
   </div>
 
+  {% set health_colors = {
+    '健康': '#16a34a',
+    '关注': '#ca8a04',
+    '预警': '#ea580c',
+    '停滞': '#dc2626'
+  } %}
+  <div class="card" id="health-history-card">
+    <h2>
+      健康度趋势
+      <span class="muted small">最近 30 天 · {{ health_trend|length }} 个每日快照</span>
+    </h2>
+    {% if health_trend %}
+    <div style="display:flex;align-items:flex-end;gap:4px;height:104px;padding:10px 0 4px;border-bottom:1px solid #e2e8f0"
+         role="img" aria-label="最近 30 天客户健康度趋势">
+      {% for point in health_trend %}
+      <div style="flex:1;min-width:4px;height:100%;display:flex;align-items:flex-end"
+           title="{{ point.date.isoformat() }} · {{ point.score }} 分 · {{ point.level }}"
+           data-health-date="{{ point.date.isoformat() }}"
+           data-health-score="{{ point.score }}">
+        <span style="display:block;width:100%;height:{{ point.score if point.score > 2 else 2 }}%;border-radius:3px 3px 0 0;background:{{ health_colors.get(point.level, '#64748b') }}"></span>
+      </div>
+      {% endfor %}
+    </div>
+    <div style="display:flex;justify-content:space-between;margin-top:5px" class="muted small">
+      <span>{{ health_trend[0].date.isoformat() }}</span>
+      <span>{{ health_trend[-1].date.isoformat() }}</span>
+    </div>
+    {% else %}
+    <div class="muted small">暂无每日快照；下一次 04:00 任务生成后显示趋势。</div>
+    {% endif %}
+    <div class="muted small" style="margin-top:8px">每日 04:00 留档，改配置不影响历史。</div>
+  </div>
+
   <div class="c360-grid">
     <div class="c360-stack">
       <div class="card" id="customer-timeline">
