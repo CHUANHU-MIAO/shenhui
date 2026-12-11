@@ -222,7 +222,7 @@ class NotificationEventsTest(unittest.TestCase):
 
     def test_claim_submitted_notifies_customer_department_manager(self):
         customer = self.customer("C001", "D3事件认领客户")
-        flow.claim(customer, self.claimant, actor=self.claimant)
+        flow.claim(customer, self.claimant, actor=self.claimant, reason="测试认领理由", followup_plan="测试跟进计划")
         rows = self.rows(flow.EVENT_CLAIM_SUBMITTED, customer.customer_no)
         self.assertEqual(self.recipients(
             flow.EVENT_CLAIM_SUBMITTED, customer.customer_no), {self.manager.id})
@@ -230,14 +230,14 @@ class NotificationEventsTest(unittest.TestCase):
 
     def test_claim_approved_notifies_applicant(self):
         customer = self.customer("C002", "D3事件审批通过客户")
-        claim_row = flow.claim(customer, self.claimant, actor=self.claimant)
+        claim_row = flow.claim(customer, self.claimant, actor=self.claimant, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(claim_row, True, actor=self.manager, opinion="资料完整")
         self.assertEqual(self.recipients(
             flow.EVENT_CLAIM_APPROVED, customer.customer_no), {self.claimant.id})
 
     def test_claim_rejected_notifies_applicant_and_opinion_is_audited_only(self):
         customer = self.customer("C003", "D3事件驳回客户")
-        claim_row = flow.claim(customer, self.claimant, actor=self.claimant)
+        claim_row = flow.claim(customer, self.claimant, actor=self.claimant, reason="测试认领理由", followup_plan="测试跟进计划")
         opinion = "电话13800138000，预计金额10000，暂不通过"
         flow.approve_claim(claim_row, False, actor=self.manager, opinion=opinion)
 
@@ -360,7 +360,7 @@ class NotificationEventsTest(unittest.TestCase):
         private_customer = self.customer(
             "F001", "D3事件失败认领客户", owner=self.owner)
         with self.assertRaises(flow.TransferError):
-            flow.claim(private_customer, self.claimant, actor=self.claimant)
+            flow.claim(private_customer, self.claimant, actor=self.claimant, reason="测试认领理由", followup_plan="测试跟进计划")
 
         coowner_customer = self.customer(
             "F002", "D3事件越权协办客户", owner=self.owner)

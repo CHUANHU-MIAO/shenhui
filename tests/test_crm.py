@@ -224,7 +224,7 @@ class TestPublicPool(CrmBase):
         with self.app.app_context():
             u = self.users()
             c = self.customer("CRM-P002", "待认领客户", None, pool="public")
-            row = flow.claim(c, u["staff_b"], actor=u["staff_b"])
+            row = flow.claim(c, u["staff_b"], actor=u["staff_b"], reason="测试认领理由", followup_plan="测试跟进计划")
             self.assertEqual(row.status, "pending")
             self.assertEqual(c.claim_status, "待审批")
             self.assertEqual(row.approver_id, u["manager"].id)
@@ -237,7 +237,7 @@ class TestPublicPool(CrmBase):
         with self.app.app_context():
             u = self.users()
             c = self.customer("CRM-P003", "被驳回客户", None, pool="public")
-            row = flow.claim(c, u["staff_b"], actor=u["staff_b"])
+            row = flow.claim(c, u["staff_b"], actor=u["staff_b"], reason="测试认领理由", followup_plan="测试跟进计划")
             flow.approve_claim(row, False, actor=u["manager"])
             self.assertEqual(c.pool, "public")
             self.assertIsNone(c.owner_id)
@@ -419,7 +419,7 @@ class TestCrmHttp(CrmBase):
             pub = self.customer("CRM-H004", "公共池客户", None, pool="public", region="石家庄")
             pub_id = pub.id
         client = self._login("staff_b")
-        client.post(f"/crm/public/{pub_id}/claim", data={})
+        client.post(f"/crm/public/{pub_id}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"})
         with self.app.app_context():
             claim = CustomerClaim.query.filter_by(
                 customer_id=pub_id, status="pending").first()

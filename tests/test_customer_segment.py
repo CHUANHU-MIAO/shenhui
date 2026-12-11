@@ -457,7 +457,7 @@ class TestSegmentSync(SegmentFixture):
                                       pool_status=pool_rules.PUBLIC,
                                       segment=SEGMENT_DOMESTIC)
         claim = flow.claim(customer, self.user("staff_en"),
-                           actor=self.user("staff_en"))
+                           actor=self.user("staff_en"), reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(claim, True, actor=self.user("gm"))
         fresh = self.fresh(customer.id)
         self.assertEqual(fresh.pool_status, pool_rules.PRIVATE)
@@ -663,14 +663,14 @@ class TestPublicPoolSegmentMatrix(SegmentFixture):
     # ---------------------------------------------------------- 认领
     def test_35_claim_cross_segment_is_403(self):
         before = CustomerClaim.query.count()
-        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_en.id}/claim")
+        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_en.id}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"})
         self.assertEqual(resp.status_code, 403,
                          "跨板块认领必须 403，不能靠前端隐藏按钮")
         self.assertEqual(CustomerClaim.query.count(), before,
                          "被 403 的认领不得留下认领单")
 
     def test_36_claim_same_segment_creates_claim(self):
-        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_cn.id}/claim")
+        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_cn.id}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"})
         self.assertEqual(resp.status_code, 302)
         claim = CustomerClaim.query.filter_by(customer_id=self.pool_cn.id).first()
         self.assertIsNotNone(claim, "同板块认领应生成待审批认领单")
@@ -751,7 +751,7 @@ class TestPublicPoolSegmentMatrix(SegmentFixture):
         原断言（已作废）：旧口径下未分类客户对已打标签部门不可见，因此不存在本用例。
         """
         before = CustomerClaim.query.count()
-        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_none.id}/claim")
+        resp = self._login("staff_cn").post(f"/crm/public/{self.pool_none.id}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"})
         self.assertEqual(resp.status_code, 302,
                          "未分类客户属「本板块 ∪ 未分类」，认领必须放行")
         self.assertEqual(CustomerClaim.query.count(), before + 1)
@@ -788,7 +788,7 @@ class TestPublicPoolSegmentMatrix(SegmentFixture):
                 self.assertEqual(pool.id in visible, ok, f"{key}/{mark}：列表查询 SQL")
                 if not ok:
                     self.assertNotIn(pool.id, exported, f"{key}/{mark}：导出泄漏")
-                    resp = self._login(key).post(f"/crm/public/{pool.id}/claim")
+                    resp = self._login(key).post(f"/crm/public/{pool.id}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"})
                     self.assertEqual(resp.status_code, 403,
                                      f"{key}/{mark}：不可见的客户 POST 认领也必须 403")
             # 导出恒为可见的子集（可见侧另有表 3-2/3-3 的授权收窄，沿用 test_37 写法）

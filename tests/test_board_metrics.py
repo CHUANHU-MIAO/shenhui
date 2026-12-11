@@ -363,7 +363,7 @@ class BoardMetricsBase(unittest.TestCase):
 
         # c3 被国外部员工认领：客户当前部门变成国外部，但释放事件仍属国内部
         claim = flow.claim(db.session.get(Customer, c3.id), self.u_staff_ov,
-                           actor=self.u_staff_ov)
+                           actor=self.u_staff_ov, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(claim, True, actor=self.u_gm)
         fresh3 = db.session.get(Customer, c3.id)
         self.assertEqual(fresh3.dept_id, self.dept_ov.id)
@@ -396,11 +396,11 @@ class BoardMetricsBase(unittest.TestCase):
         p3 = self.customer("303", NO + "认领被驳回", owner=None, dept=None,
                            segment=SEGMENT_DOMESTIC, pool="public")
 
-        r1 = flow.claim(p1, self.u_staff_cn, actor=self.u_staff_cn)
+        r1 = flow.claim(p1, self.u_staff_cn, actor=self.u_staff_cn, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(r1, True, actor=self.u_gm)
-        r2 = flow.claim(p2, self.u_staff_cn2, actor=self.u_staff_cn2)
+        r2 = flow.claim(p2, self.u_staff_cn2, actor=self.u_staff_cn2, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(r2, True, actor=self.u_gm)
-        r3 = flow.claim(p3, self.u_staff_cn, actor=self.u_staff_cn)
+        r3 = flow.claim(p3, self.u_staff_cn, actor=self.u_staff_cn, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(r3, False, actor=self.u_gm, opinion="条件不符")
 
         # p1 认领通过后推进到成交（写阶段流水，落在 approved_at 之后）
@@ -437,7 +437,7 @@ class BoardMetricsBase(unittest.TestCase):
         """
         p = self.customer("311", NO + "远期成交", owner=None, dept=None,
                           segment=SEGMENT_DOMESTIC, pool="public")
-        claim = flow.claim(p, self.u_staff_cn, actor=self.u_staff_cn)
+        claim = flow.claim(p, self.u_staff_cn, actor=self.u_staff_cn, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(claim, True, actor=self.u_gm)
         row = db.session.get(CustomerClaim, claim.id)
         self.assertEqual(row.status, "approved")

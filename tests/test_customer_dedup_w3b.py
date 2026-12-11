@@ -373,7 +373,7 @@ class TestClaimEntryGuard(W3bBase):
             pid = public.id
             before_status = db.session.get(Customer, pid).claim_status
             before_claims = CustomerClaim.query.count()
-        resp = self._client().post(f"/crm/public/{pid}/claim", follow_redirects=True)
+        resp = self._client().post(f"/crm/public/{pid}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"}, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         self.assertIn("疑似重复客户", resp.get_data(as_text=True))
         with self.app.app_context():
@@ -393,7 +393,7 @@ class TestClaimEntryGuard(W3bBase):
             db.session.commit()
             pid = public.id
             before_claims = CustomerClaim.query.count()
-        resp = self._client().post(f"/crm/public/{pid}/claim", follow_redirects=True)
+        resp = self._client().post(f"/crm/public/{pid}/claim", data={"reason": "测试认领理由", "followup_plan": "测试跟进计划"}, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         self.assertNotIn("疑似重复客户", resp.get_data(as_text=True))
         with self.app.app_context():

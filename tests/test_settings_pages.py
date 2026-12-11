@@ -58,17 +58,18 @@ class SettingsPagesTest(unittest.TestCase):
     def test_sidebar_subnav_collapses_by_default(self):
         """只有系统设置带二级导航：默认收起，进入设置页或点击父项才展开。"""
         html = self.client.get("/").get_data(as_text=True)
-        self.assertIn('data-nav-toggle="settings"', html)
-        match = re.search(r'<div class="subnav"([^>]*)>', html)
+        self.assertIn('data-nav-toggle="system" aria-expanded="false"', html)
+        match = re.search(
+            r'data-nav-toggle="system".*?<div class="subnav"([^>]*)>', html, re.S)
         self.assertIsNotNone(match)
         self.assertIn("hidden", match.group(1))
-        self.assertIn('aria-expanded="false"', html)
 
         html = self.client.get("/settings/ai").get_data(as_text=True)
-        match = re.search(r'<div class="subnav"([^>]*)>', html)
+        self.assertIn('data-nav-toggle="system" aria-expanded="true"', html)
+        match = re.search(
+            r'data-nav-toggle="system".*?<div class="subnav"([^>]*)>', html, re.S)
         self.assertIsNotNone(match)
         self.assertNotIn("hidden", match.group(1))
-        self.assertIn('aria-expanded="true"', html)
 
     def test_async_ui_asset_loaded(self):
         """站内跳转由异步层接管，静态资源必须随页面一起交付。"""

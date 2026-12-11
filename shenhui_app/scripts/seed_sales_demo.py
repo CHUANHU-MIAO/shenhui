@@ -301,7 +301,7 @@ def _apply_pool_and_claims(rows, users):
     existing = CustomerClaim.query.filter_by(
         customer_id=pending_customer.id, status="pending").first()
     if existing is None and pending_customer.claim_status != pool_rules.CLAIM_STATUS_PENDING:
-        flow.claim(pending_customer, users["10032"], actor=users["10032"])
+        flow.claim(pending_customer, users["10032"], actor=users["10032"], reason="测试认领理由", followup_plan="测试跟进计划")
 
     # 3) 一家被总经理锁定（从公共池里挑）
     locked_customer = _ensure_public_customer(
@@ -314,7 +314,7 @@ def _apply_pool_and_claims(rows, users):
         "KH-DEMO-016", "张家口市坝上草原食品有限公司")
     if claimed.pool_status == pool_rules.PUBLIC and claimed.owner_id is None \
             and claimed.claim_status != pool_rules.CLAIM_STATUS_PENDING:
-        claim_row = flow.claim(claimed, users["10041"], actor=users["10041"])
+        claim_row = flow.claim(claimed, users["10041"], actor=users["10041"], reason="测试认领理由", followup_plan="测试跟进计划")
         if getattr(claim_row, "id", None) is not None:
             flow.approve_claim(claim_row, True, actor=gm)
 

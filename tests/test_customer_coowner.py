@@ -550,7 +550,7 @@ class TestClaimCooldown(CoownerBase):
     """D37：驳回后同一申请人同一客户 7 天内不可重复认领（可配置）。"""
 
     def _rejected_claim(self, customer, claimant, approver):
-        row = flow.claim(customer, claimant, actor=claimant)
+        row = flow.claim(customer, claimant, actor=claimant, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(row, False, actor=approver, opinion="不合适")
         return row
 
@@ -563,7 +563,7 @@ class TestClaimCooldown(CoownerBase):
         self.assertEqual(fresh.claim_status, "", "驳回后 claim_status 清空")
         self.assertIsNone(fresh.owner_id)
         with self.assertRaises(flow.TransferError) as ctx:
-            flow.claim(self.fresh(c.id), u["staff_b"], actor=u["staff_b"])
+            flow.claim(self.fresh(c.id), u["staff_b"], actor=u["staff_b"], reason="测试认领理由", followup_plan="测试跟进计划")
         message = str(ctx.exception)
         self.assertIn("不可重复认领", message)
         self.assertIn("7", message)
@@ -580,7 +580,7 @@ class TestClaimCooldown(CoownerBase):
         set_setting(SETTING_KEY, "0")   # 配置改成 0 天 → 立即可再认领
         db.session.commit()
         self.assertEqual(flow.claim_cooldown_days(), 0)
-        row = flow.claim(self.fresh(c.id), u["staff_b"], actor=u["staff_b"])
+        row = flow.claim(self.fresh(c.id), u["staff_b"], actor=u["staff_b"], reason="测试认领理由", followup_plan="测试跟进计划")
         self.assertEqual(row.status, "pending")
 
     def test_other_person_is_not_affected_by_claimant_cooldown(self):
@@ -589,7 +589,7 @@ class TestClaimCooldown(CoownerBase):
                           status=pool_rules.PUBLIC)
         self._rejected_claim(c, u["staff_b"], u["mgr1"])
         # 同一客户，别人不受乙的冷却期影响
-        row = flow.claim(self.fresh(c.id), u["staff_a"], actor=u["staff_a"])
+        row = flow.claim(self.fresh(c.id), u["staff_a"], actor=u["staff_a"], reason="测试认领理由", followup_plan="测试跟进计划")
         self.assertEqual(row.status, "pending")
         self.assertEqual(row.claimant_id, u["staff_a"].id)
 
@@ -609,7 +609,7 @@ class TestClaimCooldown(CoownerBase):
         self.assertIsNotNone(last, "判定依据来自库内行，不依赖内存")
         self.assertLess(last, datetime.now() - timedelta(days=7),
                         "库里裁决时间已超出 7 天冷却窗")
-        fresh = flow.claim(self.fresh(c.id), u["staff_b"], actor=u["staff_b"])
+        fresh = flow.claim(self.fresh(c.id), u["staff_b"], actor=u["staff_b"], reason="测试认领理由", followup_plan="测试跟进计划")
         self.assertEqual(fresh.status, "pending", "冷却期已过应可再认领")
 
     def test_reject_records_decision_time_and_cooldown_basis(self):

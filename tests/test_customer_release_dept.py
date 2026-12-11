@@ -295,7 +295,7 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
         staff_b = self.user("u_staff_b")
         c = self._public_customer("C001", NO + "认领归属客户")
 
-        claim_row = flow.claim(c, staff_b, actor=staff_b)
+        claim_row = flow.claim(c, staff_b, actor=staff_b, reason="测试认领理由", followup_plan="测试跟进计划")
         self.assertEqual(claim_row.status, "pending")
         flow.approve_claim(claim_row, True, actor=gm)
 
@@ -316,7 +316,7 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
         nodept = self.user("u_staff_nodept")
         c = self._public_customer("C002", NO + "认领无部门客户")
 
-        claim_row = flow.claim(c, nodept, actor=nodept)
+        claim_row = flow.claim(c, nodept, actor=nodept, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(claim_row, True, actor=gm)
 
         fresh = self.fresh(c.id)
@@ -330,7 +330,7 @@ class TestClaimDeptFollowsClaimant(ReleaseDeptBase):
         gm = self.user("u_gm")
         staff_b = self.user("u_staff_b")
         c = self._public_customer("C003", NO + "认领驳回客户")
-        claim_row = flow.claim(c, staff_b, actor=staff_b)
+        claim_row = flow.claim(c, staff_b, actor=staff_b, reason="测试认领理由", followup_plan="测试跟进计划")
         flow.approve_claim(claim_row, False, actor=gm, opinion="条件不符")
 
         fresh = self.fresh(c.id)

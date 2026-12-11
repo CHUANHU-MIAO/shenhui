@@ -20,6 +20,7 @@ from models import CustomerSavedView, Dept, Permission, Role, User  # noqa: E402
 
 SAVED_VIEW_KEYS = {
     "scope", "q", "type", "stage", "dept_id", "region", "region_code",
+    "owner_id", "updated_after", "stale_min",
 }
 
 

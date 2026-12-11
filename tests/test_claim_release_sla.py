@@ -201,7 +201,7 @@ class ClaimReleaseSlaTest(unittest.TestCase):
             db.session.get(Customer, customer.id),
             db.session.get(User, claimant.id),
             actor=db.session.get(User, claimant.id),
-        )
+        reason="测试认领理由", followup_plan="测试跟进计划")
 
     def _age_claim(self, claim, hours):
         row = db.session.get(CustomerClaim, claim.id)
