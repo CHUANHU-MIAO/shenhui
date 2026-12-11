@@ -287,105 +287,127 @@ def _reload_conflict(std_key, tax):
     return Customer.query.filter(or_(*conditions)).first()
 
 
+def new_commit_state(actor):
+    """建立一批导入共用的查重/编号/自定义字段快照。
+
+    同步与异步导入都通过本函数准备状态，再逐行调用 :func:`commit_row`，避免
+    两套入口对查重、编号和自定义字段使用不同口径。
+    """
+    prefix = f"KH-{date.today().year}-"
+    db_names, db_taxes = _existing_key_maps()
+    return {
+        "existing_numbers": set(repo.numbers_with_prefix(prefix)),
+        "db_names": db_names,
+        "db_taxes": db_taxes,
+        "fields": custom_fields.form_fields(),
+    }
+
+
+def commit_row(item, actor, state=None):
+    """提交预览中的一行，返回 ``(是否成功, 失败文案)``。
+
+    本函数不提交外层事务，调用方决定是整批提交（同步路径）还是逐行提交
+    （异步任务）。每行仍使用 savepoint：唯一约束只回滚当前行，不影响同批其他
+    行。A5 的冲突回读与「KH-xx（名称）」明细也在这里统一维护。
+    """
+    if state is None:
+        state = new_commit_state(actor)
+
+    line = item["line"]
+    if item["errors"]:
+        return False, f"第 {line} 行：{'；'.join(item['errors'])}"
+
+    data = item["data"]
+    no = (data.get("customer_no") or "").strip()
+    if not no:
+        no = customer_rules.next_customer_no(state["existing_numbers"])
+    if repo.exists_by_no(no):
+        return False, f"第 {line} 行：编号 {no} 已被占用，已跳过"
+
+    # 预览到确认之间可能有新档案写入，写库前再按统一口径查一次。
+    std_key, tax = _row_keys(data)
+    hit = state["db_names"].get(std_key) if std_key else None
+    if hit is None and tax:
+        hit = state["db_taxes"].get(tax)
+    if hit is not None:
+        return False, f"第 {line} 行：与 {_hit_text(hit)} 重复，已跳过"
+    state["existing_numbers"].add(no)
+
+    try:
+        owner = customer_svc.resolve_customer_owner(data, actor)
+    except customer_svc.ValidationError as exc:
+        return False, f"第 {line} 行：{exc.message}"
+    owner_dept_id = owner.dept_id or getattr(actor, "dept_id", None)
+
+    customer = Customer(
+        customer_no=no,
+        name=data.get("name"),
+        credit_code=(data.get("credit_code") or "").strip() or None,
+        type=(data.get("type") or "").strip() or None,
+        industry=(data.get("industry") or "").strip() or None,
+        region=(data.get("region") or "").strip() or None,
+        level=data.get("level") or "B",
+        status=data.get("status") or customer_rules.CUSTOMER_STATUS_DEFAULT,
+        created_by_id=getattr(actor, "id", None),
+        owner_id=owner.id,
+        owner_name=owner.real_name or owner.username,
+        dept_id=owner_dept_id,
+        # C1 / 施工单 0010：导入与手工建档同口径——板块随最终负责人的归属部门
+        # 在同一 insert 里落库，Excel 里就算有「板块」列也不采信（部门是唯一来源）。
+        segment=segment_of_dept_id(owner_dept_id),
+        address=(data.get("address") or "").strip() or None,
+        remark=(data.get("remark") or "").strip() or None,
+    )
+    try:
+        with db.session.begin_nested():
+            db.session.add(customer)
+            db.session.flush()
+            if item["custom"]:
+                custom_fields.save_values(
+                    custom_fields.BIZ_CUSTOMER, customer.id, {},
+                    fields=state["fields"], cleaned=item["custom"])
+    except IntegrityError:
+        # savepoint 已回滚到冲突之前；回读冲突对象给出具体重复对象。
+        try:
+            db.session.expunge(customer)
+        except Exception:  # noqa: BLE001 —— 已被 savepoint 回滚逐出则忽略
+            pass
+        conflict = _reload_conflict(std_key, tax)
+        if conflict is not None:
+            suffix = "（已删除，可申请恢复）" if conflict.is_deleted else ""
+            return (
+                False,
+                f"第 {line} 行：与 {conflict.customer_no}"
+                f"（{conflict.name}{suffix}）重复，已跳过",
+            )
+        return False, f"第 {line} 行：写入失败（唯一约束冲突），已跳过"
+    except Exception as exc:  # noqa: BLE001 —— 单行冲突不影响本批其他行
+        return False, f"第 {line} 行：写入失败（{exc.__class__.__name__}）"
+
+    # 本批内后续行也要能命中刚写入的键。
+    if std_key:
+        state["db_names"].setdefault(std_key, (no, data.get("name")))
+    if tax:
+        state["db_taxes"].setdefault(tax, (no, data.get("name")))
+    return True, None
+
+
 def commit_preview(preview, actor):
     """把预览里没有错误的行写库。返回 (成功数, 跳过数, 错误清单)。
 
-    每行一个 savepoint：某行撞唯一约束只回滚这一行，不影响本批其他行。
-    A5：跳过行一律带行号 + 原因；IntegrityError 回读冲突对象，给出
-    「与 KH-xx（名称）重复」明细，不再笼统写「写入失败(IntegrityError)」。
+    同步兼容入口：仍保持原有整批事务与逐行 savepoint 语义。异步任务逐行复用
+    :func:`commit_row`，不复制查重、建档和冲突明细规则。
     """
-    prefix = f"KH-{date.today().year}-"
-    existing = set(repo.numbers_with_prefix(prefix))
-    db_names, db_taxes = _existing_key_maps()
-    fields = custom_fields.form_fields()
+    state = new_commit_state(actor)
     ok, skipped, errors = 0, 0, []
 
     for item in preview.get("items", []):
-        line = item["line"]
-        if item["errors"]:
-            # 预览阶段已判定有问题的行：保留行号与原因，结果页逐行可见
+        success, error = commit_row(item, actor, state)
+        if success:
+            ok += 1
+        else:
             skipped += 1
-            errors.append(f"第 {line} 行：{'；'.join(item['errors'])}")
-            continue
-        data = item["data"]
-        no = (data.get("customer_no") or "").strip()
-        if not no:
-            no = customer_rules.next_customer_no(existing)
-        if repo.exists_by_no(no):
-            skipped += 1
-            errors.append(f"第 {line} 行：编号 {no} 已被占用，已跳过")
-            continue
-        # 预览到确认之间可能有新档案写入，写库前再按统一口径查一次
-        std_key, tax = _row_keys(data)
-        hit = db_names.get(std_key) if std_key else None
-        if hit is None and tax:
-            hit = db_taxes.get(tax)
-        if hit is not None:
-            skipped += 1
-            errors.append(f"第 {line} 行：与 {_hit_text(hit)} 重复，已跳过")
-            continue
-        existing.add(no)
-
-        try:
-            owner = customer_svc.resolve_customer_owner(data, actor)
-        except customer_svc.ValidationError as exc:
-            skipped += 1
-            errors.append(f"第 {line} 行：{exc.message}")
-            continue
-        owner_dept_id = owner.dept_id or getattr(actor, "dept_id", None)
-
-        customer = Customer(
-            customer_no=no,
-            name=data.get("name"),
-            credit_code=(data.get("credit_code") or "").strip() or None,
-            type=(data.get("type") or "").strip() or None,
-            industry=(data.get("industry") or "").strip() or None,
-            region=(data.get("region") or "").strip() or None,
-            level=data.get("level") or "B",
-            status=data.get("status") or customer_rules.CUSTOMER_STATUS_DEFAULT,
-            created_by_id=getattr(actor, "id", None),
-            owner_id=owner.id,
-            owner_name=owner.real_name or owner.username,
-            dept_id=owner_dept_id,
-            # C1 / 施工单 0010：导入与手工建档同口径——板块随最终负责人的归属部门
-            # 在同一 insert 里落库，Excel 里就算有「板块」列也不采信（部门是唯一来源）。
-            segment=segment_of_dept_id(owner_dept_id),
-            address=(data.get("address") or "").strip() or None,
-            remark=(data.get("remark") or "").strip() or None,
-        )
-        try:
-            with db.session.begin_nested():
-                db.session.add(customer)
-                db.session.flush()
-                if item["custom"]:
-                    custom_fields.save_values(
-                        custom_fields.BIZ_CUSTOMER, customer.id, {},
-                        fields=fields, cleaned=item["custom"])
-        except IntegrityError:
-            # savepoint 已回滚到冲突之前；回读冲突对象给出具体重复对象
-            try:
-                db.session.expunge(customer)
-            except Exception:  # noqa: BLE001 —— 已被 savepoint 回滚逐出则忽略
-                pass
-            conflict = _reload_conflict(std_key, tax)
-            skipped += 1
-            if conflict is not None:
-                suffix = "（已删除，可申请恢复）" if conflict.is_deleted else ""
-                errors.append(
-                    f"第 {line} 行：与 {conflict.customer_no}（{conflict.name}{suffix}）重复，已跳过")
-            else:
-                errors.append(f"第 {line} 行：写入失败（唯一约束冲突），已跳过")
-            continue
-        except Exception as exc:  # noqa: BLE001 —— 单行冲突不影响本批其他行
-            skipped += 1
-            errors.append(f"第 {line} 行：写入失败（{exc.__class__.__name__}）")
-            continue
-        ok += 1
-        # 本批内后续行也要能命中刚写入的键
-        if std_key:
-            db_names.setdefault(std_key, (no, data.get("name")))
-        if tax:
-            db_taxes.setdefault(tax, (no, data.get("name")))
+            errors.append(error)
 
     write_log("导入", "客户", "Excel",
               f"{preview.get('filename', '')}：成功 {ok} 条 / 跳过 {skipped} 条")

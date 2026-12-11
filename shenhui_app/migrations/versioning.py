@@ -62,7 +62,8 @@ CUSTOMER_TRANSFER_REQUEST_REVISION = "0019_customer_transfer_requests"
 CUSTOMER_SAVED_VIEWS_REVISION = "0020_customer_saved_views"
 CLAIM_REASON_RELEASE_TIME_REVISION = "0021_claim_reason_release_time"
 CUSTOMER_HEALTH_SCORES_REVISION = "0022_customer_health_scores"
-HEAD_REVISION = CUSTOMER_HEALTH_SCORES_REVISION
+CUSTOMER_IMPORT_JOBS_REVISION = "0023_customer_import_jobs"
+HEAD_REVISION = CUSTOMER_IMPORT_JOBS_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -104,7 +105,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     CUSTOMER_TRANSFER_REQUEST_REVISION,  # 0019_customer_transfer_requests
     CUSTOMER_SAVED_VIEWS_REVISION,  # 0020_customer_saved_views
     CLAIM_REASON_RELEASE_TIME_REVISION,  # 0021_claim_reason_release_time
-    CUSTOMER_HEALTH_SCORES_REVISION,  # 0022_customer_health_scores（当前 head）
+    CUSTOMER_HEALTH_SCORES_REVISION,  # 0022_customer_health_scores
+    CUSTOMER_IMPORT_JOBS_REVISION,  # 0023_customer_import_jobs
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -307,7 +309,7 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "customers 已含 V1.3 结构：stamp 到 "
                     f"{STAMP_ANCHOR_REVISION} 后 upgrade head，只执行链尾的纯数据"
                     "修订与幂等 DDL（0008/0009/0010/0011/0012/0013/0014/0015/0016 "
-                    "及 0022 的 IF NOT EXISTS 不会重复建列/表/约束）",
+                    "及 0022/0023 的 IF NOT EXISTS 不会重复建列/表/约束）",
                 )
             if probe.revision == CUSTOMER_CORE_REVISION:
                 return (
@@ -456,6 +458,12 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0021，执行 0022 的客户健康度每日历史快照表、"
                     "客户/日期唯一约束与趋势查询索引",
+                )
+            if probe.revision == CUSTOMER_HEALTH_SCORES_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0022，执行 0023 的客户导入异步任务表、用户外键及"
+                    "用户/状态时间索引（全部为可重入的原生 PostgreSQL DDL）",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

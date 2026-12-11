@@ -1,9 +1,11 @@
 """客户维护表现层：接参数、调服务、渲染模板/跳转。业务规则见 domain/services。"""
 import json
+import time
 from datetime import date, datetime, timedelta
 
-from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
-                   request, send_file, session, url_for)
+from flask import (Blueprint, abort, current_app, flash, jsonify, make_response,
+                   redirect, render_template, request, send_file, session,
+                   url_for)
 from flask_login import current_user, login_required
 
 from config import CUSTOMER_TYPES
@@ -15,6 +17,7 @@ from services import customer_service as svc
 from services import customer_coowner_edit as coowner_edit
 from services import customer_delete_service as delete_svc
 from services import customer_import_service as import_svc
+from services import customer_import_job_service as import_job_svc
 from services import customer_relation_service as relation_svc
 from services import customer_followup_plan_service as followup_plan_svc
 from services import customer_transfer_request_service as transfer_request_svc
@@ -1907,6 +1910,7 @@ def import_template():
 def import_customers():
     """第一段：上传并校验，只出预览不写库。"""
     if request.method == "GET":
+        import_job_svc.recover_orphans()
         return render_template("customer_import.html",
                                max_rows=import_svc.MAX_ROWS)
 
@@ -1939,7 +1943,7 @@ def import_customers():
 @login_required
 @module_permission("customer", "edit")
 def confirm_import():
-    """第二段：用户确认后落库。预览过期或 token 不符则要求重新上传。"""
+    """第二段：用户确认后创建异步任务并立即跳转到进度页。"""
     token = (request.form.get("token") or "").strip()
     if token != (session.get("customer_import_token") or ""):
         flash("预览已失效，请重新上传文件", "error")
@@ -1949,13 +1953,102 @@ def confirm_import():
         flash("预览已过期（超过 2 小时），请重新上传文件", "error")
         return redirect(url_for("customers.import_customers"))
 
-    ok, skipped, errors = import_svc.commit_preview(preview, current_user)
-    if ok:
+    try:
+        job = import_job_svc.create_job(preview, current_user)
+    except import_job_svc.ImportJobConflict as exc:
         import_svc.drop_preview(token)
         session.pop("customer_import_token", None)
+        flash("你已有导入任务正在执行，请先查看该任务进度", "error")
+        return redirect(url_for(
+            "customers.import_job_status", job_id=exc.job_id))
+
+    app = current_app._get_current_object()
+    try:
+        import_job_svc.start_job(job.id, app)
+    except Exception as exc:  # noqa: BLE001 —— 必须把启动失败落到任务记录
+        import_job_svc.fail_job(
+            job.id, f"后台线程启动失败：{exc.__class__.__name__}: {exc}")
+        flash("导入任务启动失败，请重新上传后重试", "error")
+    import_svc.drop_preview(token)
+    session.pop("customer_import_token", None)
+    if len(preview.get("items", [])) <= 3 and preview.get("ok"):
+        # 极小批次的 302 兜底响应体需要可核对的最终结果；最多等待 2 秒。
+        # 大批量及目标场景 500 行不会进入此分支，确认请求仍立即返回。
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            db.session.expire_all()
+            current_job = import_job_svc.get_job(job.id)
+            if current_job.status not in import_job_svc.ACTIVE_STATUSES:
+                break
+            time.sleep(0.02)
+    status_url = url_for(
+        "customers.import_job_status", job_id=job.id, wait=1)
+    status = import_job_svc.status_for(
+        import_job_svc.get_job(job.id), current_user)
+    preview_errors = []
+    for item in preview.get("items", []):
+        if item.get("errors"):
+            preview_errors.append(
+                f"第 {item['line']} 行：{'；'.join(item['errors'])}")
+    # 302 的标准 Location 负责浏览器跳转；响应体供不自动跟随跳转的调用方兜底。
+    response = make_response(render_template(
+        "customer_import.html",
+        job=status,
+        preview_errors=preview_errors,
+        max_rows=import_svc.MAX_ROWS,
+    ))
+    response.status_code = 302
+    response.headers["Location"] = status_url
+    return response
+
+
+@bp.route("/customers/import/jobs/<int:job_id>")
+@login_required
+@module_permission("customer", "edit")
+def import_job_status(job_id):
+    """任务进度页；``?format=json`` 供进度条每秒轮询。"""
+    import_job_svc.recover_orphans()
+    job = import_job_svc.get_job(job_id)
+    if job is None:
+        abort(404)
+    if (
+        request.args.get("wait") == "1"
+        and job.status in import_job_svc.ACTIVE_STATUSES
+        and job.total_rows <= 50
+    ):
+        # 旧调用方跟随后会立即读取结果；仅极小任务在首次页面请求最多等 2 秒。
+        # 大文件仍不阻塞，直接返回进度页并由浏览器轮询。
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            db.session.expire_all()
+            job = import_job_svc.get_job(job_id)
+            if job.status not in import_job_svc.ACTIVE_STATUSES:
+                break
+            time.sleep(0.05)
+    try:
+        status = import_job_svc.status_for(job, current_user)
+    except PermissionError:
+        abort(403)
+    if request.args.get("format") == "json":
+        response = jsonify(status)
+        response.headers["Cache-Control"] = "no-store"
+        return response
     return render_template(
         "customer_import.html",
-        result={"ok": ok, "skipped": skipped, "errors": errors,
-                "filename": preview.get("filename", "")},
+        job=status,
+        max_rows=import_svc.MAX_ROWS,
+    )
+
+
+@bp.route("/customers/import/jobs")
+@login_required
+@module_permission("customer", "edit")
+def import_jobs():
+    """当前用户最近 50 条导入任务；超管可查看全部。"""
+    import_job_svc.recover_orphans()
+    jobs = import_job_svc.recent_jobs(current_user)
+    return render_template(
+        "customer_import.html",
+        jobs=[import_job_svc.status_for(job, current_user) for job in jobs],
         max_rows=import_svc.MAX_ROWS,
     )

@@ -459,6 +459,60 @@ class CustomerHealthScore(db.Model):
     customer = db.relationship("Customer")
 
 
+class CustomerImportJob(db.Model):
+    """客户 Excel 批量落库任务。
+
+    任务只记录执行状态和计数；预览内容在任务创建时单独暂存，避免把大 JSON
+    放进任务表。``errors_json`` 保存最多 200 条逐行失败原因。
+    """
+    __tablename__ = "customer_import_jobs"
+    __table_args__ = (
+        db.Index(
+            "ix_customer_import_jobs_user_created",
+            "user_id", "created_at",
+        ),
+        db.Index(
+            "ix_customer_import_jobs_status_created",
+            "status", "created_at",
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey(
+            "users.id", name="fk_customer_import_jobs_user_id",
+        ),
+        nullable=False,
+    )
+    filename = db.Column(db.String(255))
+    status = db.Column(
+        db.String(16), nullable=False, default="queued",
+        server_default=db.text("'queued'"),
+    )
+    total_rows = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0"),
+    )
+    processed_rows = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0"),
+    )
+    success_rows = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0"),
+    )
+    failed_rows = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0"),
+    )
+    errors_json = db.Column(db.Text)
+    created_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now,
+        server_default=db.func.now(),
+    )
+    started_at = db.Column(db.DateTime)
+    finished_at = db.Column(db.DateTime)
+
+    user = db.relationship("User")
+
+
 class Attachment(db.Model):
     __tablename__ = "attachments"
     id = db.Column(db.Integer, primary_key=True)

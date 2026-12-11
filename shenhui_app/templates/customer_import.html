@@ -6,20 +6,182 @@
 
 <div class="page-head">
   <div>
-    <h1>{% if result %}导入结果{% elif preview %}导入预览{% else %}客户批量导入{% endif %}</h1>
+    <h1>{% if job %}导入任务{% elif jobs is defined %}导入任务{% elif result %}导入结果{% elif preview %}导入预览{% else %}客户批量导入{% endif %}</h1>
     <div class="sub">
-      {% if result %}文件 <b>{{ result.filename }}</b> 已处理完成
+      {% if job %}文件 <b>{{ job.filename }}</b>，当前状态：{{ job.status_label }}
+      {% elif jobs is defined %}最近 50 条客户批量导入任务
+      {% elif result %}文件 <b>{{ result.filename }}</b> 已处理完成
       {% elif preview %}共 <b>{{ preview.total }}</b> 行，确认前不会写入任何数据
       {% else %}一次最多 {{ max_rows }} 行，先预览再写入；导入的客户落在你所在部门，责任人默认是你{% endif %}
     </div>
   </div>
   <div class="act">
+    <a class="btn ghost" href="{{ url_for('customers.import_jobs') }}">导入任务</a>
     <a class="btn ghost" href="{{ url_for('customers.import_template') }}">下载模板</a>
     <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户档案</a>
   </div>
 </div>
 
-{% if result %}
+{% if job %}
+<div class="stats">
+  <div class="stat">
+    <div class="top"><span class="label">总行数</span></div>
+    <div class="num" id="jobTotal">{{ job.total_rows }}<span class="unit">行</span></div>
+    <div class="sub">确认时已固定本批范围</div>
+  </div>
+  <div class="stat">
+    <div class="top"><span class="label">已处理</span></div>
+    <div class="num" id="jobProcessed">{{ job.processed_rows }}<span class="unit">条</span></div>
+    <div class="sub" id="jobProgressText">进度 {{ job.progress }}%</div>
+  </div>
+  <div class="stat v-ok">
+    <div class="top"><span class="label">成功导入</span></div>
+    <div class="num" id="jobSuccess">{{ job.success_rows }}<span class="unit">条</span></div>
+    <div class="sub">已在独立事务中写入</div>
+  </div>
+  <div class="stat {{ 'v-danger' if job.failed_rows else '' }}">
+    <div class="top"><span class="label">失败</span></div>
+    <div class="num" id="jobFailed">{{ job.failed_rows }}<span class="unit">条</span></div>
+    <div class="sub">逐行隔离，不影响其他行</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row-between" style="align-items:flex-start;gap:16px;flex-wrap:wrap">
+    <div>
+      <h2 style="margin-bottom:6px">任务 #{{ job.id }} · <span id="jobStatus">{{ job.status_label }}</span></h2>
+      <div class="muted small">确认请求已立即返回；后台线程正在处理，页面不会等待整批文件落库。</div>
+    </div>
+    {% if job.terminal %}
+    <a class="btn ghost" href="{{ url_for('customers.import_job_status', job_id=job.id, format='json') }}"
+       download="customer-import-job-{{ job.id }}.json">下载任务明细</a>
+    {% endif %}
+  </div>
+  <div role="progressbar" aria-label="导入进度" aria-valuemin="0" aria-valuemax="100"
+       aria-valuenow="{{ job.progress }}"
+       style="height:12px;background:var(--line);border-radius:999px;overflow:hidden;margin:18px 0 8px">
+    <div id="jobProgressBar"
+         style="height:100%;width:{{ job.progress }}%;background:var(--accent);transition:width .25s ease"></div>
+  </div>
+  <div class="row-between muted small">
+    <span id="jobProgressNote">{{ job.processed_rows }} / {{ job.total_rows }} 行</span>
+    <span id="jobPercent">{{ job.progress }}%</span>
+  </div>
+
+  {% if not job.terminal %}
+  <noscript>
+    <meta http-equiv="refresh" content="3">
+    <div class="muted small mt8">当前浏览器未启用 JavaScript，页面每 3 秒自动刷新。</div>
+  </noscript>
+  <div class="muted small mt8">进度每 1 秒自动更新；可离开本页，稍后从「导入任务」继续查看。</div>
+  {% else %}
+  <div style="display:flex;gap:8px;margin-top:18px;flex-wrap:wrap">
+    <a class="btn" href="{{ url_for('customers.import_customers') }}">再导一批</a>
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">查看客户档案</a>
+  </div>
+  {% endif %}
+</div>
+
+{% if preview_errors %}
+<div class="card">
+  <h2>预览阶段已判定会跳过的行</h2>
+  <ul class="hint-list">
+    {% for e in preview_errors %}
+    <li><span class="badge danger">重复 / 校验失败</span><span>{{ e }}</span></li>
+    {% endfor %}
+  </ul>
+  <div class="muted small mt8">最终成功与跳过数量以后台任务的逐行处理结果为准。</div>
+</div>
+{% endif %}
+
+{% if job.terminal %}
+<div class="card">
+  <h2>失败明细</h2>
+  {% if job.errors %}
+  <ul class="hint-list">
+    {% for e in job.errors %}
+    <li><span class="badge danger">失败</span><span>{{ e }}</span></li>
+    {% endfor %}
+  </ul>
+  {% if job.errors_truncated %}
+  <div class="muted small mt8">任务共失败 {{ job.failed_rows }} 行；页面与 JSON 最多保留 200 条明细。</div>
+  {% endif %}
+  {% else %}
+  <div class="muted small">本批没有失败行。</div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if not job.terminal %}
+<script>
+(function () {
+  var statusUrl = {{ url_for('customers.import_job_status', job_id=job.id, format='json')|tojson }};
+  var timer = null;
+  function setText(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = value;
+  }
+  function update(data) {
+    setText('jobProcessed', data.processed_rows + '条');
+    setText('jobSuccess', data.success_rows + '条');
+    setText('jobFailed', data.failed_rows + '条');
+    setText('jobStatus', data.status_label);
+    setText('jobProgressText', '进度 ' + data.progress + '%');
+    setText('jobProgressNote', data.processed_rows + ' / ' + data.total_rows + ' 行');
+    setText('jobPercent', data.progress + '%');
+    var bar = document.getElementById('jobProgressBar');
+    if (bar) bar.style.width = data.progress + '%';
+    var box = document.querySelector('[role="progressbar"]');
+    if (box) box.setAttribute('aria-valuenow', String(data.progress));
+    if (data.terminal) {
+      if (timer) clearInterval(timer);
+      window.location.reload();
+    }
+  }
+  function poll() {
+    fetch(statusUrl, {headers: {'Accept': 'application/json'}, cache: 'no-store'})
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
+      .then(update)
+      .catch(function () {
+        setText('jobStatus', '连接中断，正在重试');
+      });
+  }
+  timer = setInterval(poll, 1000);
+  poll();
+})();
+</script>
+{% endif %}
+
+{% elif jobs is defined %}
+<div class="card flush">
+  <div class="card-head"><h2>最近导入任务</h2></div>
+  {% if jobs %}
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>任务</th><th>文件</th><th>状态</th><th>进度</th><th>成功 / 失败</th><th>创建时间</th></tr></thead>
+      <tbody>
+        {% for item in jobs %}
+        <tr>
+          <td><a href="{{ url_for('customers.import_job_status', job_id=item.id) }}">#{{ item.id }}</a></td>
+          <td>{{ item.filename or '—' }}</td>
+          <td>{{ item.status_label }}</td>
+          <td>{{ item.processed_rows }} / {{ item.total_rows }}（{{ item.progress }}%）</td>
+          <td>{{ item.success_rows }} / {{ item.failed_rows }}</td>
+          <td class="mono">{{ item.created_at or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body muted">还没有导入任务。</div>
+  {% endif %}
+</div>
+
+{% elif result %}
 <div class="stats">
   <div class="stat v-ok">
     <div class="top"><span class="label">成功导入</span><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 13l4 4L19 7"/></svg></span></div>
@@ -125,12 +287,12 @@
   </div>
   <div class="bulk">
     <b>确认前不会写入任何数据</b>
-    <span>点「确认导入」只会写入 {{ preview.ok }} 条通过校验的行，有问题的行自动跳过。</span>
+    <span>点「确认导入」会立即创建后台任务，只写入 {{ preview.ok }} 条通过校验的行；进度可在任务页查看。</span>
     <div class="grow"></div>
     <form method="post" action="{{ url_for('customers.confirm_import') }}" style="margin:0">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="token" value="{{ token }}">
-      <button class="btn" type="submit" {{ 'disabled' if not preview.ok }}>确认导入 {{ preview.ok }} 条</button>
+      <button class="btn" type="submit" {{ 'disabled' if not preview.ok }}>开始导入 {{ preview.ok }} 条</button>
     </form>
     <a class="btn ghost" href="{{ url_for('customers.import_customers') }}">重新上传</a>
   </div>
