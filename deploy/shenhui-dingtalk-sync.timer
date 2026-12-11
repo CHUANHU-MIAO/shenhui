@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui DingTalk organization and approval sync
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+Persistent=true
+Unit=shenhui-dingtalk-sync.service
+
+[Install]
+WantedBy=timers.target

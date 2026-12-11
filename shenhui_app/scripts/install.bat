@@ -19,11 +19,18 @@ for /f "tokens=*" %%P in ('where python') do (
   goto :gotpython
 )
 :gotpython
+set "JOB_DIR=%~dp0.."
+set "APP_DIR=%~dp0.."
 "%PYEXE%" -m pip install -r requirements.txt
 "%PYEXE%" app.py init-db
 echo === 注册计划任务 ===
 schtasks /create /tn "申辉精化平台-每日备份" /tr "\"%PYEXE%\" \"%~dp0..\jobs\backup_job.py\"" /sc daily /st 02:00 /f
 schtasks /create /tn "申辉精化平台-认领超时" /tr "\"%PYEXE%\" \"%~dp0..\jobs\claim_timeout_job.py\"" /sc daily /st 08:30 /f
+schtasks /create /tn "申辉精化平台-回收候选" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\recycle_job.py\"" /sc daily /st 02:30 /f
+schtasks /create /tn "申辉精化平台-停滞扫描" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\stale_job.py\"" /sc daily /st 03:00 /f
+schtasks /create /tn "申辉精化平台-通知投递" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\notification_job.py\"" /sc daily /st 09:00 /f
+schtasks /create /tn "申辉精化平台-样品对账" /tr "\"%PYEXE%\" \"%JOB_DIR%\jobs\sample_reconcile_job.py\"" /sc daily /st 03:30 /f
+schtasks /create /tn "申辉精化平台-钉钉同步" /tr "cmd.exe /d /c \"cd /d \"%APP_DIR%\" && set \"PYTHONPATH=%APP_DIR%\" && \"%PYEXE%\" -m flask --app app dingtalk-sync --mode all\"" /sc daily /st 01:00 /f
 schtasks /create /tn "申辉精化平台-开机自启" /tr "\"%~dp0..\一键启动.bat\"" /sc onlogon /f
 echo === 安装完成 ===
 echo 默认账号 admin / 123456，请登录后立即修改密码。

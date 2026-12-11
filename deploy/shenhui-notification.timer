@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui notification delivery
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+Unit=shenhui-notification.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui stale customer scan
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+Unit=shenhui-stale.service
+
+[Install]
+WantedBy=timers.target

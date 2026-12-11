@@ -1,0 +1,15 @@
+[Unit]
+Description=Shenhui DingTalk organization and approval sync
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/shenhui/shenhui_app
+Environment=SHENHUI_ENV=prod
+Environment=SHENHUI_DATA_DIR=/opt/shenhui/runtime
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/shenhui/db.env
+ExecStart=/opt/shenhui/.venv/bin/python -m flask --app app dingtalk-sync --mode all

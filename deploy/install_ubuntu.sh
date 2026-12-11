@@ -219,8 +219,29 @@ cp "$PKG_ROOT/deploy/shenhui-claim-timeout.service" \
    /etc/systemd/system/shenhui-claim-timeout.service
 cp "$PKG_ROOT/deploy/shenhui-claim-timeout.timer" \
    /etc/systemd/system/shenhui-claim-timeout.timer
+cp "$PKG_ROOT/deploy/shenhui-recycle.service" \
+   /etc/systemd/system/shenhui-recycle.service
+cp "$PKG_ROOT/deploy/shenhui-recycle.timer" \
+   /etc/systemd/system/shenhui-recycle.timer
+cp "$PKG_ROOT/deploy/shenhui-stale.service" \
+   /etc/systemd/system/shenhui-stale.service
+cp "$PKG_ROOT/deploy/shenhui-stale.timer" \
+   /etc/systemd/system/shenhui-stale.timer
+cp "$PKG_ROOT/deploy/shenhui-notification.service" \
+   /etc/systemd/system/shenhui-notification.service
+cp "$PKG_ROOT/deploy/shenhui-notification.timer" \
+   /etc/systemd/system/shenhui-notification.timer
+cp "$PKG_ROOT/deploy/shenhui-sample-reconcile.service" \
+   /etc/systemd/system/shenhui-sample-reconcile.service
+cp "$PKG_ROOT/deploy/shenhui-sample-reconcile.timer" \
+   /etc/systemd/system/shenhui-sample-reconcile.timer
+cp "$PKG_ROOT/deploy/shenhui-dingtalk-sync.service" \
+   /etc/systemd/system/shenhui-dingtalk-sync.service
+cp "$PKG_ROOT/deploy/shenhui-dingtalk-sync.timer" \
+   /etc/systemd/system/shenhui-dingtalk-sync.timer
 echo "ExecStart=$DEST/.venv/bin/python3 $DEST/shenhui_app/app.py  PORT=$APP_PORT"
 echo "认领超时任务：每日 08:30（shenhui-claim-timeout.timer）"
+echo "业务定时任务：钉钉 01:00、回收候选 02:30、停滞 03:00、样品对账 03:30、通知 09:00"
 echo
 
 echo "== 8. 生成 Nginx 配置 =="
@@ -277,6 +298,12 @@ systemctl restart shenhui
 echo "shenhui 已重启，加载本次释放的代码"
 systemctl enable --now shenhui-claim-timeout.timer >/dev/null
 echo "shenhui-claim-timeout.timer 已启用，每日 08:30 执行认领超时扫描"
+systemctl enable --now shenhui-dingtalk-sync.timer >/dev/null
+systemctl enable --now shenhui-recycle.timer >/dev/null
+systemctl enable --now shenhui-stale.timer >/dev/null
+systemctl enable --now shenhui-sample-reconcile.timer >/dev/null
+systemctl enable --now shenhui-notification.timer >/dev/null
+echo "5 个业务 timer 已启用：钉钉同步、回收候选、停滞扫描、样品对账、通知投递"
 systemctl enable --now nginx >/dev/null 2>&1 || systemctl start nginx
 systemctl reload nginx
 systemctl is-active shenhui | sed 's/^/shenhui: /'

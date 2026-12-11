@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui recycle candidate generation
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+Unit=shenhui-recycle.service
+
+[Install]
+WantedBy=timers.target

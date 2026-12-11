@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Shenhui sample express reconciliation
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+Unit=shenhui-sample-reconcile.service
+
+[Install]
+WantedBy=timers.target
