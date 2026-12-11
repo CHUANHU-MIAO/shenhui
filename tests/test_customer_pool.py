@@ -185,6 +185,10 @@ def _unique_index_names_from_migrations(versions_dir):
                 r"CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+([A-Za-z_][A-Za-z0-9_]*)",
                 source, re.IGNORECASE,
             ))
+            created.update(re.findall(
+                r"CONSTRAINT\s+([A-Za-z_][A-Za-z0-9_]*)\s+UNIQUE\s*\(",
+                source, re.IGNORECASE,
+            ))
         tree = ast.parse(source)
         consts = {}
         for node in tree.body:

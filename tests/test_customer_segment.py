@@ -182,6 +182,8 @@ class TestSegmentContract(unittest.TestCase):
             "ux_customer_claims_pending",
             "ux_release_request_pending",
             "ux_customer_transfer_requests_pending",
+            "uq_customer_health_scores_customer_date",
+            "uq_customer_saved_views_user_name",
         })
 
 
