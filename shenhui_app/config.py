@@ -337,6 +337,11 @@ def is_postgres(uri=None):
     return (uri or database_uri()).startswith("postgresql")
 
 
+# V1.3 §2.5：连续登录失败达到阈值后临时锁定账号。
+LOGIN_MAX_FAILED_ATTEMPTS = 5
+LOGIN_LOCK_DURATION_MINUTES = 15
+
+
 class Config:
     SECRET_KEY = os.environ.get("SHENHUI_SECRET_KEY", "shenhui-internal-platform-2026")
     SQLALCHEMY_DATABASE_URI = database_uri()
@@ -373,5 +378,4 @@ Config.SQLALCHEMY_ENGINE_OPTIONS = {
         "gssencmode": os.environ.get("SHENHUI_DB_GSSENCMODE", "disable"),
     },
 }
-
 

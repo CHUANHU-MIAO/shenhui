@@ -181,6 +181,12 @@ class User(db.Model, UserMixin):
     session_epoch = db.Column(
         db.Integer, nullable=False, default=0, server_default=db.text("0"),
     )
+    # V1.3 §2.5：连续登录失败计数与临时锁定截止时间。计数在成功登录时清零；
+    # 锁定到期后允许重试，正确口令会立即清空两项。
+    failed_login_count = db.Column(
+        db.Integer, nullable=False, default=0, server_default=db.text("0"),
+    )
+    locked_until = db.Column(db.DateTime, nullable=True)
     # R6-8 / D74：冻结时的角色与授权快照。冻结（离职/移除）时记录，复核恢复时
     # 按此原样复原，避免冻结期间角色/授权被改后恢复成"错身"。
     frozen_role_id = db.Column(db.Integer, db.ForeignKey("roles.id"))

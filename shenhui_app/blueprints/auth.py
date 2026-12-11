@@ -1,13 +1,31 @@
+from datetime import datetime, timedelta
+
 from flask import (
-    Blueprint, flash, redirect, render_template, request, url_for,
+    Blueprint, flash, redirect, render_template, request, session, url_for,
 )
 from flask_login import current_user, login_required, login_user, logout_user
 
+from config import LOGIN_LOCK_DURATION_MINUTES, LOGIN_MAX_FAILED_ATTEMPTS
 from extensions import db
 from models import User
 from utils.audit import write_log
 
 bp = Blueprint("auth", __name__)
+LOGIN_FAILURE_MESSAGE = "账号或密码错误，或账号已停用"
+
+
+def _login_failed(user, username, detail):
+    """统一处理失败登录：保留通用提示并写一条失败审计。"""
+    write_log(
+        "登录",
+        "用户",
+        user.id if user is not None else username,
+        detail,
+        result="失败",
+    )
+    db.session.commit()
+    flash(LOGIN_FAILURE_MESSAGE, "error")
+    return render_template("login.html")
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -18,11 +36,15 @@ def login():
     if request.method == "POST":
         username = (request.form.get("username") or "").strip()
         password = request.form.get("password") or ""
-        user = User.query.filter_by(username=username).first()
+        # 行锁把同一账号的并发失败请求串行化，避免计数更新丢失。
+        user = User.query.filter_by(username=username).with_for_update().first()
+        now = datetime.now()
+        if user and user.locked_until and user.locked_until > now:
+            return _login_failed(user, username, "账号锁定期间尝试登录")
         if user and user.can_login and user.check_password(password):
+            user.failed_login_count = 0
+            user.locked_until = None
             login_user(user)
-            from flask import session
-
             session.permanent = True
             # R6-1/D72：把登录时刻的会话纪元写进会话，后续 load_user 逐请求比对；
             # 账号被停用/冻结/恢复（纪元自增）后，本 cookie 立刻失效。
@@ -36,9 +58,20 @@ def login():
             if next_page and next_page.startswith("/"):
                 return redirect(next_page)
             return redirect(url_for("workbench.index"))
-        write_log("登录", "用户", username, "账号或密码错误", result="失败")
-        db.session.commit()
-        flash("账号或密码错误，或账号已停用", "error")
+        if user and user.can_login:
+            user.failed_login_count = int(user.failed_login_count or 0) + 1
+            if user.failed_login_count >= LOGIN_MAX_FAILED_ATTEMPTS:
+                user.locked_until = now + timedelta(
+                    minutes=LOGIN_LOCK_DURATION_MINUTES
+                )
+                detail = (
+                    f"密码错误；连续失败 {user.failed_login_count} 次，"
+                    f"账号锁定至 {user.locked_until:%Y-%m-%d %H:%M:%S}"
+                )
+            else:
+                detail = "账号或密码错误"
+            return _login_failed(user, username, detail)
+        return _login_failed(user, username, "账号停用或密码错误")
     return render_template("login.html")
 
 

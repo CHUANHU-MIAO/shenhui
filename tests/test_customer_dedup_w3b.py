@@ -566,7 +566,7 @@ class TestImportPreviewKeys(W3bBase):
         body = self._upload(rows).get_data(as_text=True)
         self.assertIn("文件内信用代码 91130400w3b0001x 与第 2 行重复", body)
         self.assertEqual(body.count("row-bad"), 1, "只有第二行（文件第 3 行）被标红")
-        self.assertIn("确认导入 1 条", body, "第一行仍可导入，不因个别重复中断整批")
+        self.assertIn("开始导入 1 条", body, "第一行仍可导入，不因个别重复中断整批")
         self.assertIsNotNone(token_of(body), "预览页仍应给出确认 token")
 
     def test_02_deleted_archive_is_flagged_in_preview(self):
