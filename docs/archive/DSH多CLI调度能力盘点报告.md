@@ -494,7 +494,7 @@ job_kill -> [status: killed, killed before exit; inventory interrupt test]
 - 未修改 DSH 源代码。
 - 未修改项目源代码、`AGENTS.md`、项目配置或数据库。
 - 未创建/切换 worktree，未执行 commit/push/merge。
-- 唯一新增文件是本报告：`docs/DSH多CLI调度能力盘点报告.md`。
+- 唯一新增文件是本报告：`docs/archive/DSH多CLI调度能力盘点报告.md`。
 - 盘点期间启动的外部 CLI 子任务均为只读指令；产生的临时文件仅在 `%TEMP%`。
 
 **本阶段到此暂停，等待用户确认后再进入第二阶段。**

@@ -2,7 +2,7 @@
 
 施工依据
 --------
-* `docs/施工包-权限与数据范围-V1.3.md` 的 **§PK-05「同一数据范围出口」**；
+* `docs/archive/施工包-权限与数据范围-V1.3.md` 的 **§PK-05「同一数据范围出口」**；
 * 六档与组合语义的**真源**是 PK-04 交付的 `domain/data_scope.py`（**先读它的
   docstring**）：``ALL`` / ``DEPT_CUSTOM`` / ``DEPT_ONLY`` / ``DEPT_AND_CHILD`` /
   ``SELF`` / ``DEPT_LEAD_AND_CHILD``，以及"角色之间=并集、``dept_ids`` 与 ``self_``

@@ -6,7 +6,7 @@
 ## 1. 为什么需要包装器
 
 - 外部 CLI 不继承 DSH 的 workspace instructions，也不会自动获得 AGENTS.md 注入。
-- Claude Code 官方只自动发现 `CLAUDE.md`，不保证读取 `AGENTS.md`；Codex / OpenCode 是否自动读取未经验证（见 `docs/DSH多CLI调度能力盘点报告.md` §7、§9）。
+- Claude Code 官方只自动发现 `CLAUDE.md`，不保证读取 `AGENTS.md`；Codex / OpenCode 是否自动读取未经验证（见 `docs/archive/DSH多CLI调度能力盘点报告.md` §7、§9）。
 - 若不显式注入，子任务可能按自己的默认习惯开发，违反 AGENTS.md §7 的文件范围与协同规则。
 - 因此：每次派发必须用固定模板把“基线 + 工作目录 + 交付标准”写进 prompt，并用 `cwd` 参数把子进程钉在 worktree。
 

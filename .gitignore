@@ -35,3 +35,6 @@ Desktop.ini
 # ---------- DSH 隔离 worktree（Phase 1）----------
 .agents/worktrees/
 .agents/acl-recovery/
+
+# ---------- ACL 修复报告（本地排障产物，不入库）----------
+.acl-recovery/
