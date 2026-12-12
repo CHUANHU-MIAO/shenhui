@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}认领审批{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><b>认领审批</b>{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('workbench.index', tab='approvals') }}">审批中心</a><i>/</i><b>认领审批</b>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/pool_claims.css') }}">
 

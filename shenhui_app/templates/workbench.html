@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}工作台{% endblock %}
-{% block crumb %}<span>工作台</span><i>/</i><b>今日工作</b>{% endblock %}
+{% block title %}{{ '审批中心' if tab == 'approvals' else '工作台' }}{% endblock %}
+{% block crumb %}<span>工作台</span><i>/</i><b>{{ '审批中心' if tab == 'approvals' else '今日工作' }}</b>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/workbench.css') }}">
 
 <div class="page-head">
   <div>
-    <h1>今日工作台 · 审批中心</h1>
+    <h1>{% if tab == 'approvals' %}审批中心{% else %}今日工作台{% endif %}</h1>
     <div class="sub">
       待跟进、待审批、待处理、提醒集中在一页；所有操作均在服务端复查权限。
     </div>
@@ -157,8 +157,8 @@
 
   {% if approval_scope == 'mine' %}
   <div class="card wb-note">
-    <b>待我处理：</b>只展示当前角色有权裁决的认领、释放、移交 pending 申请。
-    行内同意、驳回和审批入口只在本段出现；服务端仍会逐条复查权限与状态。
+    <b>待我处理：</b>本页只做待办提醒，不提供行内审批。点击「去审批」进入对应的审批工作台，
+    先查看客户快照、认领理由/申请说明与风险提示，再决定同意或驳回。服务端仍会逐条复查权限与状态。
   </div>
   {% elif approval_scope == 'submitted' %}
   <div class="card wb-note">
@@ -181,14 +181,6 @@
       </h2>
       {% if approval_scope == 'mine' %}
       <div>
-        {% if approval_kind_counts.claim %}
-        <form id="wbBatchClaims" method="post" action="{{ url_for('workbench.batch_approve_claims') }}"
-              style="display:inline"
-              onsubmit="return confirm('将逐条同意已勾选的认领申请，确认继续？')">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn sm" type="submit">批量同意勾选</button>
-        </form>
-        {% endif %}
         {% if role in ('manager', 'gm', 'super') %}
         <a class="btn ghost sm" href="{{ url_for('crm.transfer_request_list') }}">全部移交申请</a>
         {% endif %}
@@ -211,13 +203,6 @@
             <td>
               <b>{{ item.type_label }}</b>
               {% if item.detail %}<div class="sub2 wb-clip">{{ item.detail }}</div>{% endif %}
-              {% if approval_scope == 'mine' and item.kind == 'claim' %}
-              <label class="sub2">
-                <input type="checkbox" name="claim_ids" value="{{ item.row.id }}" form="wbBatchClaims"
-                       aria-label="选择 {{ item.customer.name if item.customer else item.row.id }}">
-                选择
-              </label>
-              {% endif %}
             </td>
             <td>
               <b>{{ item.customer.name if item.customer else '—' }}</b>
@@ -235,30 +220,9 @@
             {% if approval_scope == 'mine' %}
             <td class="right">
               {% if item.kind == 'claim' %}
-              <form method="post" class="wb-inline" action="{{ url_for('workbench.decide_claim', claim_id=item.row.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="action" value="approve">
-                <input type="hidden" name="opinion" value="同意认领">
-                <button class="btn sm" type="submit" onclick="return confirm('同意认领？客户将转为该员工私有。')">同意</button>
-              </form>
-              <form method="post" class="wb-inline" action="{{ url_for('workbench.decide_claim', claim_id=item.row.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="action" value="reject">
-                <input class="wb-reason" name="opinion" placeholder="驳回原因（必填）" aria-label="驳回原因">
-                <button class="btn ghost sm" type="submit">驳回</button>
-              </form>
+              <a class="btn ghost sm" href="{{ url_for('crm.claims', tab='pending', claim_id=item.row.id) }}">去审批</a>
               {% elif item.kind == 'release' %}
-              <form method="post" class="wb-inline" action="{{ url_for('workbench.decide_release', request_id=item.row.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="decision" value="approve">
-                <button class="btn sm" type="submit" onclick="return confirm('批准释放？客户将进入公共池。')">批准</button>
-              </form>
-              <form method="post" class="wb-inline" action="{{ url_for('workbench.decide_release', request_id=item.row.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="decision" value="reject">
-                <input class="wb-reason" name="opinion" placeholder="审批意见（选填）" aria-label="审批意见">
-                <button class="btn ghost sm" type="submit">驳回</button>
-              </form>
+              <a class="btn ghost sm" href="{{ url_for('crm.release_requests') }}">去审批</a>
               {% else %}
               <a class="btn ghost sm" href="{{ url_for('crm.transfer_request_list', _anchor='transfer-request-' ~ item.row.id) }}">去审批</a>
               {% endif %}

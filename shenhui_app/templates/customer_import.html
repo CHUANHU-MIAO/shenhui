@@ -73,7 +73,11 @@
     <meta http-equiv="refresh" content="3">
     <div class="muted small mt8">当前浏览器未启用 JavaScript，页面每 3 秒自动刷新。</div>
   </noscript>
-  <div class="muted small mt8">进度每 1 秒自动更新；可离开本页，稍后从「导入任务」继续查看。</div>
+  <div class="row-between mt8" style="gap:12px;flex-wrap:wrap">
+    <span class="muted small">进度每 1 秒自动更新；连续失败会自动暂停，可手动刷新继续。</span>
+    <a class="btn ghost sm" href="{{ url_for('customers.import_job_status', job_id=job.id) }}">手动刷新</a>
+  </div>
+  <div class="muted small mt8" id="jobPollHint" role="status" aria-live="polite"></div>
   {% else %}
   <div style="display:flex;gap:8px;margin-top:18px;flex-wrap:wrap">
     <a class="btn" href="{{ url_for('customers.import_customers') }}">再导一批</a>
@@ -117,9 +121,16 @@
 (function () {
   var statusUrl = {{ url_for('customers.import_job_status', job_id=job.id, format='json')|tojson }};
   var timer = null;
+  var failures = 0;
+  var MAX_FAILURES = 5;
   function setText(id, value) {
     var el = document.getElementById(id);
     if (el) el.textContent = value;
+  }
+  function stopPolling(msg) {
+    if (timer) { clearInterval(timer); timer = null; }
+    setText('jobStatus', msg);
+    setText('jobPollHint', '自动刷新已暂停，请点击「手动刷新」重试。');
   }
   function update(data) {
     setText('jobProcessed', data.processed_rows + '条');
@@ -144,9 +155,18 @@
         if (!response.ok) throw new Error('HTTP ' + response.status);
         return response.json();
       })
-      .then(update)
+      .then(function (data) {
+        failures = 0;
+        setText('jobPollHint', '');
+        update(data);
+      })
       .catch(function () {
-        setText('jobStatus', '连接中断，正在重试');
+        failures += 1;
+        if (failures >= MAX_FAILURES) {
+          stopPolling('连接已中断，自动刷新已暂停');
+          return;
+        }
+        setText('jobStatus', '连接中断，正在重试（' + failures + '/' + MAX_FAILURES + '）');
       });
   }
   timer = setInterval(poll, 1000);

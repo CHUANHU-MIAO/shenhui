@@ -309,7 +309,9 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
         self.assertIn("导航待办移交甲", mine_html)
         self.assertNotIn("导航待办认领外部", mine_html)
         self.assertNotIn("导航待办移交外部", mine_html)
-        self.assertIn("/workbench/claims/", mine_html)
+        # 聚合页只做提醒：认领行应深链到专用审批页，而不是行内审批表单。
+        self.assertIn("/crm/claims?tab=pending", mine_html)
+        self.assertNotIn("/workbench/claims/", mine_html)
         self.assertIn(
             'data-nav-toggle="customer" aria-expanded="true"', mine_html)
         self.assertIn(

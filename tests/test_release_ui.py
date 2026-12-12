@@ -209,7 +209,8 @@ class ReleaseUiTest(unittest.TestCase):
         self.assertIn("直接释放", body)
         self.assertNotIn("申请释放", body)
         self.assertIn(f"/crm/customers/{customer.id}/release", body)
-        self.assertIn("/crm/release-requests", body)
+        # 全局审批入口不再出现在单个客户的「更多」菜单里，审批统一走导航「审批中心」。
+        self.assertNotIn("/crm/release-requests", body)
 
     def test_manager_sees_pending_list_and_employee_gets_403(self):
         customer = self.customer("003", "D4释放UI待审批客户")

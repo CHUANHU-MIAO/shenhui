@@ -74,7 +74,7 @@
       <div class="subnav" {{ '' if _customer_active else 'hidden' }}>
         <a href="{{ url_for('customers.list_customers') }}" class="{{ 'active' if request.path.startswith('/customers') }}"><span class="tx">客户档案</span></a>
         <a href="{{ url_for('crm.public_pool') }}" class="{{ 'active' if request.path.startswith('/crm/public') }}"><span class="tx">公共客户池</span></a>
-        <a href="{{ url_for('workbench.index', tab='approvals') }}" class="{{ 'active' if _approval_center or request.path.startswith('/crm/claims') }}"><span class="tx">审批中心</span></a>
+        <a href="{{ url_for('workbench.index', tab='approvals') }}" class="{{ 'active' if _approval_center or request.path.startswith('/crm/claims') or request.path.startswith('/crm/release-requests') or request.path.startswith('/crm/transfer-requests') }}"><span class="tx">审批中心</span></a>
         {% if can_review_recycle() %}
         <a href="{{ url_for('crm.recycle_list') }}" class="{{ 'active' if request.path.startswith('/crm/recycle') }}"><span class="tx">回收复核</span></a>
         {% endif %}

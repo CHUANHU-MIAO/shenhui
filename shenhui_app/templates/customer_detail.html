@@ -75,7 +75,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn sm ghost" type="submit">撤回移交申请</button>
       </form>
-      {% elif can_apply_transfer_request %}
+      {% elif can_apply_transfer_request and not can_transfer_scope %}
       <button class="btn sm" type="button" data-dialog-open="transferRequestDialog">申请移交</button>
       {% endif %}
       {% if can_transfer_scope %}
@@ -96,9 +96,6 @@
           {% if can_export_scope %}
           <a href="{{ url_for('customers.export_followups', cid=customer.id) }}">导出跟进记录</a>
           {% endif %}
-          {% if can_transfer_scope %}
-          <a href="{{ url_for('crm.transfer_request_list') }}">移交审批中心</a>
-          {% endif %}
           <a href="#customer-timeline">查看审计</a>
           {% if current_user.role and current_user.role.name == '超级管理员' %}
           <a class="danger" href="{{ url_for('customers.merge_customer', cid=customer.id) }}">
@@ -107,7 +104,6 @@
           </a>
           {% endif %}
           {% if direct_release_allowed %}
-          <a href="{{ url_for('crm.release_requests') }}">释放审批中心</a>
           <button class="danger" type="button" data-dialog-open="releaseDialog">释放到公共池</button>
           {% elif apply_release_allowed %}
           <button class="danger" type="button" data-dialog-open="releaseDialog">申请释放</button>
@@ -156,7 +152,7 @@
       <span>{{ health_trend[-1].date.isoformat() }}</span>
     </div>
     {% else %}
-    <div class="muted small">暂无每日快照；下一次 04:00 任务生成后显示趋势。</div>
+    <div class="muted small">暂无每日快照；明天凌晨（04:00）任务运行后显示趋势。</div>
     {% endif %}
     <div class="muted small" style="margin-top:8px">每日 04:00 留档，改配置不影响历史。</div>
   </div>
