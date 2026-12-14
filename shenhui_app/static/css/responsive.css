@@ -371,3 +371,15 @@
   .content .cl-bulk-bar .btn { flex: 1 1 auto; }
   .settings-savebar .btn { flex: 1 1 100%; }
 }
+
+/* ---------------------------------------------------------------- 品牌标识
+   手机抽屉里强制回到 logo + 文字，不跟随桌面折叠态只剩 S 单标（2026-12-14） */
+@media (max-width: 768px) {
+  .brand { align-items: center; padding: 16px 18px 14px; }
+  .brand .brand-logo,
+  html.fold .brand .brand-logo { display: block !important; }
+  .brand .brand-tx,
+  html.fold .brand .brand-tx { display: block !important; }
+  .brand .brand-logo-s,
+  html.fold .brand .brand-logo-s { display: none !important; }
+}

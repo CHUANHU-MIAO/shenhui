@@ -2239,3 +2239,37 @@ tr.filter-empty > td {
   .settings-savebar { padding: 10px 12px; }
   .settings-savebar .muted { display: none; }
 }
+
+/* ---------------------------------------------------------------- 品牌标识
+   深色侧栏左上角：logo 与两行文字并排；折叠成图标栏时只保留绿色 S 单标。
+   登录页深色品牌条：logo 与单位名同排，底部一条极细金线收口，不做白底贴图。 */
+.brand {
+  flex-direction: row; align-items: center; gap: 12px;
+  padding: 0 16px; letter-spacing: 0;
+}
+.brand .brand-logo { height: 22px; width: auto; display: block; flex: 0 0 auto; }
+.brand .brand-logo-s { display: none; height: 26px; width: auto; }
+.brand .brand-tx {
+  display: block; min-width: 0; padding-left: 12px;
+  border-left: 1px solid rgba(255, 255, 255, .14);
+}
+.brand .brand-tx b {
+  display: block; font-size: 12.5px; font-weight: 700; letter-spacing: 1.6px;
+  line-height: 1.15; color: #fff; white-space: nowrap;
+}
+.brand .brand-tx i {
+  display: block; font-style: normal; font-size: 9px; letter-spacing: 1.4px;
+  line-height: 1; margin-top: 4px; color: rgba(216, 180, 120, .92); white-space: nowrap;
+}
+html.fold .brand { padding: 0; }
+html.fold .brand .brand-logo,
+html.fold .brand .brand-tx { display: none; }
+html.fold .brand .brand-logo-s { display: block; }
+html.fold .brand::after { content: none; }
+
+.login-left .lg {
+  gap: 12px; padding-bottom: 14px; align-self: flex-start;
+  border-bottom: 1px solid rgba(216, 180, 120, .18);
+}
+.login-left .lg .logo-login { height: 36px; width: auto; display: block; }
+.login-left .lg span { font-size: 12.5px; letter-spacing: 3px; color: rgba(255, 255, 255, .88); }

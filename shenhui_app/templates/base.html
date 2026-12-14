@@ -32,7 +32,11 @@
 <div class="layout">
   <input type="checkbox" id="navtoggle" class="navtoggle" aria-hidden="true" tabindex="-1">
   <aside class="sidebar">
-    <div class="brand">{{ unit_name }}<span>{{ system_name }}</span></div>
+    <div class="brand">
+      <img class="brand-logo" src="{{ url_for('static', filename='img/logo-hs.png') }}" alt="{{ unit_name }}">
+      <img class="brand-logo-s" src="{{ url_for('static', filename='img/logo-s.png') }}" alt="">
+      <span class="brand-tx"><b>{{ unit_name }}</b><i>{{ system_name }}</i></span>
+    </div>
     <nav>
       <div class="group">业务模块</div>
       {% if current_user.is_authenticated %}
