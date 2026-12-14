@@ -285,7 +285,13 @@ def create_user():
     user.set_password(password)
     user.must_change_password = True
     db.session.add(user)
-    write_log("新增账号", "用户", username, f"{real_name} / {role.name}")
+    db.session.flush()
+    from services import dept_leader_service as leader_svc
+    led = leader_svc.sync_user_leader(user)
+    detail = f"{real_name} / {role.name}"
+    if led:
+        detail += f"；自动设为部门负责人：{'、'.join(led)}"
+    write_log("新增账号", "用户", username, detail)
     db.session.commit()
     flash(f"账号 {username} 已创建，该用户首次登录需修改密码", "success")
     return redirect(url_for("admin.admin_home"))
@@ -304,6 +310,9 @@ def edit_user(uid):
         flash("姓名必填", "error")
         return redirect(url_for("admin.admin_home"))
     old_name = user.real_name
+    old_role_id = user.role_id
+    old_dept_id = user.dept_id
+    old_status = user.status
     user.real_name = real_name
     user.email = (request.form.get("email") or "").strip()
 
@@ -315,9 +324,24 @@ def edit_user(uid):
         if dept_id:
             user.dept_id = dept_id
 
+    from services import dept_leader_service as leader_svc
+    led = leader_svc.sync_user_leader(
+        user,
+        previous_dept_id=old_dept_id,
+        previous_role_id=old_role_id,
+        previous_status=old_status,
+    )
+
     # 姓名变更时同步更新本人产生的姓名快照，保证历史显示一致
     _rename_snapshots(uid, old_name, real_name)
-    write_log("编辑账号", "用户", user.username, f"{old_name} → {real_name}")
+    detail = f"{old_name} → {real_name}"
+    if old_role_id != user.role_id:
+        old_role = db.session.get(Role, old_role_id)
+        new_role = db.session.get(Role, user.role_id)
+        detail += f"；角色：{old_role.name if old_role else '—'} → {new_role.name if new_role else '—'}"
+    if led:
+        detail += f"；部门负责人联动：{'、'.join(led)}"
+    write_log("编辑账号", "用户", user.username, detail)
     db.session.commit()
     flash("账号已更新", "success")
     return redirect(url_for("admin.admin_home"))
@@ -353,8 +377,15 @@ def toggle_user(uid):
     if is_super_admin() and user.id == current_user.id:
         flash("不能停用当前登录账号", "error")
         return redirect(url_for("admin.admin_home"))
+    old_status = user.status
     user.status = "停用" if user.status == "启用" else "启用"
-    write_log("切换状态", "用户", user.username, user.status)
+    from services import dept_leader_service as leader_svc
+    led = leader_svc.sync_user_leader(
+        user, previous_dept_id=user.dept_id, previous_role_id=user.role_id,
+        previous_status=old_status,
+    )
+    detail = user.status + (f"；部门负责人联动：{'、'.join(led)}" if led else "")
+    write_log("切换状态", "用户", user.username, detail)
     db.session.commit()
     return redirect(url_for("admin.admin_home"))
 
@@ -609,16 +640,26 @@ def delete_user(uid):
             {"uid": uid},
         ).fetchall()
     ]
+    from services import dept_leader_service as leader_svc
+    led_rows = db.session.execute(
+        text("SELECT id, name FROM depts WHERE leader_id = :uid ORDER BY id"),
+        {"uid": uid},
+    ).fetchall()
     pairs = [
         ("attachments", "uploader_id"), ("customers", "owner_id"),
         ("customer_followups", "owner_id"), ("contracts", "owner_id"),
         ("contract_status_logs", "operator_id"), ("expiry_items", "owner_id"),
-        ("depts", "leader_id"),
     ]
     for table, id_col in pairs:
         db.session.execute(
             text(f"UPDATE {table} SET {id_col} = NULL WHERE {id_col} = :uid"),
             {"uid": uid},
+        )
+    for dept_id, _dept_name in led_rows:
+        alt_id = leader_svc.replacement_leader_id(dept_id, exclude_user_id=uid)
+        db.session.execute(
+            text("UPDATE depts SET leader_id = :lid WHERE id = :did AND leader_id = :uid"),
+            {"lid": alt_id, "did": dept_id, "uid": uid},
         )
     db.session.delete(user)
     detail = f"{real_name}（工号已释放，历史记录保留姓名）"
@@ -833,11 +874,29 @@ def set_dept_leader(did):
         flash(f"部门「{dept.name}」负责人未变化", "success")
         return _leader_redirect(origin)
 
-    dept.leader_id = new_id
+    from services import dept_leader_service as leader_svc
+    old_leader = db.session.get(User, old_id) if old_id is not None else None
+    role_change = ""
+    if new_id is not None:
+        leader = db.session.get(User, new_id)
+        if old_leader is not None and old_leader.id != leader.id and old_leader.dept_id == dept.id:
+            if leader_svc.demote_dept_manager(old_leader):
+                role_change += f"；{old_leader.real_name} 角色同步为员工"
+        if leader.dept_id is None:
+            leader.dept_id = dept.id
+        if leader_svc.promote_to_manager(leader):
+            role_change += f"；{leader.real_name} 角色同步为部门经理"
+        dept.leader_id = new_id
+    else:
+        if old_leader is not None and old_leader.dept_id == dept.id:
+            if leader_svc.demote_dept_manager(old_leader):
+                role_change += f"；{old_leader.real_name} 角色同步为员工"
+        dept.leader_id = None
+
     write_log(
         LEADER_LOG_ACTION, "部门", dept.name,
         f"负责人：{_leader_label(old_id)} → {_leader_label(new_id)}"
-        "（一个部门一个负责人）",
+        "（一个部门一个负责人）" + role_change,
     )
     db.session.commit()
     flash(f"部门「{dept.name}」负责人已设为 {_leader_label(new_id)}", "success")

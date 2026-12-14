@@ -7,18 +7,12 @@
 <div class="page-head bw-page-head">
   <div>
     <h1>批量移交客户</h1>
-    <div class="sub">逐条校验权限、池状态与接收人范围；成功与失败分别留痕。</div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户列表</a>
   </div>
 </div>
-
-<noscript>
-  <div class="bw-notice">
-    未启用脚本时，请先选择接收人并点击“生成预览”，再填写移交原因并提交。
-  </div>
-</noscript>
 
 {% if form_error %}
 <div class="flash error bw-page-notice">{{ form_error }}</div>
@@ -84,7 +78,7 @@
     {% else %}
     <div class="bw-empty">
       <strong>还没有选择客户</strong>
-      <p>请从客户列表勾选客户后，通过“批量移交”进入此页。</p>
+      
       <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">从客户列表勾选</a>
     </div>
     {% endif %}
@@ -103,9 +97,7 @@
         <h2>选择接收人</h2>
       </div>
     </div>
-    <p class="bw-help">
-      部门经理只能选择本部门接收人；总经理和超管可跨部门。所选客户的原负责人不会出现在候选中。
-    </p>
+    
 
     <form method="get" action="{{ url_for('crm.transfer_batch') }}">
       <input type="hidden" name="ids" value="{{ selected_ids_text }}">
@@ -143,8 +135,8 @@
 
     {% if not target %}
     <div class="bw-empty compact">
-      <strong>请先选择接收人</strong>
-      <p>生成预览后，这里会逐条列出可移交与冲突原因。</p>
+      <strong>暂无预览</strong>
+      
     </div>
     {% else %}
     <div class="bw-preview-list">
@@ -172,8 +164,7 @@
     <div class="bw-summary-line">
       可移交 {{ preview_rows|selectattr('can_execute')|list|length }} 条；
       有冲突 {{ preview_rows|rejectattr('can_execute')|list|length }} 条。
-      有冲突的客户会保留原归属，不会阻断其余客户。
-    </div>
+          </div>
     <div class="bw-actions">
       <button class="btn ghost" type="button" data-wizard-next="2">上一步</button>
       <button class="btn" type="button" data-wizard-next="4">下一步：填写原因</button>
@@ -246,9 +237,7 @@
       </div>
     </div>
 
-    <p class="bw-help">
-      成功项已完成归属、部门与流水更新；失败项没有变更。操作日志由移交服务统一写入。
-    </p>
+    
 
     <div class="bw-result-list">
       {% for item in results %}

@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>{{ '编辑供应商' if supplier else '新建供应商' }}</h1>
-    <div class="sub">带 <span class="req">*</span> 为必填。供应商档案是采购合同的唯一事实源，合同只存外键与签约快照。</div>
+    
   </div>
 </div>
 
@@ -15,7 +15,7 @@
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
 
   <div class="fsec">
-    <div class="fsh"><span class="n">1</span>基本资料<span class="hint">编号留空时保存自动生成</span></div>
+    <div class="fsh"><span class="n">1</span>基本资料</div>
     <div class="form-grid cols-3">
       <div class="field"><label>供应商编号</label><input name="supplier_no" value="{{ get('supplier_no', default_no) }}"></div>
       <div class="field"><label>供应商名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" required></div>
@@ -31,14 +31,14 @@
           <input type="checkbox" name="also_customer" value="1" {{ 'checked' if also_customer_checked }}> 同时作为客户
         </label>
         {% if linked_customer %}
-        <div class="muted small" style="margin-top:4px">已关联客户档案 {{ linked_customer.customer_no }}；取消勾选只解除关联，档案保留</div>
+        
         {% endif %}
       </div>
     </div>
   </div>
 
   <div class="fsec">
-    <div class="fsh"><span class="n">2</span>联系与归属<span class="hint">地区支持输入省/市/区县模糊搜索，也可手填</span></div>
+    <div class="fsh"><span class="n">2</span>联系与归属</div>
     <div class="form-grid cols-3">
       <div class="field"><label>联系人</label><input name="contact" value="{{ get('contact') }}"></div>
       <div class="field"><label>联系电话</label><input name="phone" value="{{ get('phone') }}" class="mono"></div>
@@ -64,7 +64,7 @@
     <button class="btn" type="submit">保存供应商</button>
     <a class="btn ghost" href="{{ url_for('suppliers.list_suppliers') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
     <div class="grow"></div>
-    <span class="muted small">保存后采购合同即可关联此档案</span>
+    
   </div>
 </form>
 {% endblock %}

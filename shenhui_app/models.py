@@ -1385,6 +1385,31 @@ class FileShare(db.Model):
     attachment = db.relationship("Attachment", backref="shares")
 
 
+# ---------------------------------------------------------------- 档案管理工作台
+
+class Archive(db.Model):
+    """档案管理工作台：档案主记录（文件实体复用通用 Attachment/FileShare）。
+
+    数据口径沿用客户档案：员工只看自己的、部门经理看本部门、总经理/超管看全部；
+    对全部部门开放，不按销售部门白名单裁剪。
+    """
+    __tablename__ = "archives"
+    id = db.Column(db.Integer, primary_key=True)
+    archive_no = db.Column(db.String(32), nullable=False, unique=True)
+    title = db.Column(db.String(255), nullable=False)
+    category = db.Column(db.String(64), index=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), index=True)
+    owner_name = db.Column(db.String(64))
+    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"), index=True)
+    remark = db.Column(db.Text)
+    status = db.Column("status", db.String(16), default="有效", index=True)
+    created_at = db.Column(db.DateTime, default=datetime.now, index=True)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+    owner = db.relationship("User", foreign_keys=[owner_id])
+    dept = db.relationship("Dept", foreign_keys=[dept_id])
+
+
 # ---------------------------------------------------------------- 自定义字段
 
 class CustomField(db.Model):

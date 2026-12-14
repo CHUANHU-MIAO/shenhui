@@ -9,9 +9,7 @@
 <div class="page-head">
   <div>
     <h1>公共客户池</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家可认领客户 · 认领前仅开放企业名称与所在地区 ·
-      认领后需审批<br>
-      板块范围：<b>{{ segment_scope }}</b>（国内／国外由部门标签决定）</div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
@@ -56,7 +54,7 @@
   </div>
   <button class="btn sm" type="submit"
           onclick="return confirm('把勾选的公共池客户批量设为该板块？只改板块，不影响认领与池状态。')">批量打标</button>
-  <span class="muted small">勾选下表客户后提交；仅总经理/超管可用。</span>
+  
 </form>
 {% endif %}
 
@@ -95,9 +93,7 @@
 </form>
 
 <section id="tab-claimable" class="pool-tab-panel" {% if tab != 'claimable' %}hidden{% endif %}>
-  <div class="pool-note">
-    <b>可认领区</b> · 无效客户区也在此展示，并以“无效”标识。已有同事申请中的客户不能重复认领。
-  </div>
+  
   <div class="card flush">
     <div class="tbl-wrap tbl-scroll">
       <table class="has-act">
@@ -138,7 +134,7 @@
               {% elif c.claimable %}
               <span class="claim-state ready">可申请</span>
               {% else %}
-              <span class="claim-state muted">不参与认领</span>
+              
               {% endif %}
             </td>
             <td class="right pool-actions">
@@ -265,9 +261,7 @@
 
 {% if can_recycle %}
 <section id="tab-recycle" class="pool-tab-panel" {% if tab != 'recycle' %}hidden{% endif %}>
-  <div class="pool-note">
-    <b>回收候选不等于释放。</b> 候选只做提示，必须由有权限人员复核后才能改变客户状态。
-  </div>
+  
   <div class="card flush">
     <div class="tbl-wrap tbl-scroll">
       <table>

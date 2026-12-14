@@ -6,15 +6,7 @@
 <div class="page-head">
   <div>
     <h1>回收候选复核</h1>
-    <div class="sub">
-      按阶段期限
-      （{% for stage, days, _action in deadline_hints %}{{ stage }} {{ days }} 天{% if not loop.last %} / {% endif %}{% endfor %}，
-      可在系统设置调整）由定时任务批量算出，
-      <b>候选不等于释放</b>：系统只做提示与待办，任何释放都必须有人工动作（V1.3 §5.4）。
-      <div class="muted small" style="margin-top:4px">
-        注意：进展停滞阈值（{{ stale_days }} 天，见「进展看板」）与阶段期限是两个口径，不要混用（R5-3 / 表 4-3）。
-      </div>
-    </div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
@@ -32,10 +24,7 @@
   </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('crm.recycle_list') }}">重置</a>
-  <span class="muted small" style="margin-left:8px">
-    数据范围：{% if role == 'gm' %}全公司{% else %}本部门{% endif %}；
-    员工无复核权限（服务端强制）。
-  </span>
+  
 </form>
 
 <div class="card flush">
@@ -117,14 +106,5 @@
   </div>
 </div>
 
-<div class="card">
-  <h2>复核规则（V1.3 §5.4 / 表 5-3）</h2>
-  <ul class="muted small" style="line-height:1.9">
-    <li><b>候选≠释放</b>：候选只代表"系统认为该客户超期"，生成候选不改动客户的池状态与主负责人。</li>
-    <li><b>释放回池</b>：必须选择表 5-4 的释放原因字典编码；释放后主负责人与协办关系清空并写归属变更流水。</li>
-    <li><b>延长跟进</b>：只写候选表的新期限（最长 {{ extend_max_days }} 天），客户阶段与归属不变；<b>只可续一次</b>。</li>
-    <li><b>改派他人</b>：走移交（含归属变更流水）；部门经理限本部门，跨部门改派仅总经理可操作。</li>
-    <li>复核结论生成站内待办（邮件提醒通道留 W6）；复核人、结论、理由与新期限/接收人全程留痕。</li>
-  </ul>
-</div>
+
 {% endblock %}

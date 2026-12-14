@@ -1,5 +1,4 @@
 {% extends "settings_base.html" %}
-{% block page_sub %}私有客户维护 · 公共客户池 · 客户流转与进展预警{% endblock %}
 {% block page_act %}<button class="btn" type="submit" form="crmForm">保存设置</button>{% endblock %}
 
 {% block settings_body %}
@@ -9,11 +8,7 @@
 
   <div class="card">
     <h2>进展停滞阈值</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      客户维护只有一套数据范围，始终按新权限体系执行：
-      员工只看本人主负责/协办的客户、部门经理看本部门及下级、总经理看全公司、超管看全部；
-      公共客户池、客户移交、认领审批与进展停滞预警始终可用。
-    </p>
+    
     <div class="form-grid cols-3">
       <div class="field"><label>进展停滞阈值（天）</label>
         <input name="crm_stale_days" type="number" min="1" max="3650"
@@ -22,110 +17,79 @@
       <div class="field"><label>跟进统计窗口（天）</label>
         <input name="crm_followup_recent_days" type="number" min="1" max="3650"
                value="{{ s.crm_followup_recent_days }}">
-        <div class="muted small" style="margin-top:4px">阶段超期、回收候选和健康度默认跟进窗口共用；默认 90 天。</div>
+        
       </div>
     </div>
-    <p class="muted small">
-      客户在超过该天数没有新增进展记录时，会在「进展看板」标记为停滞，并提示上级关注。
-      V1.3 R5-3 基线默认 <b>{{ deadline.stale_days }}</b> 天，留空或填非法值都会回落到该默认值。
-    </p>
+    
   </div>
 
   <div class="card">
     <h2>认领审批与释放冷却（V1.3 §5.5 / R2-10）</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      认领申请超过该时长仍未审批时：审批页对应认领单<b>标红「已超时 X 小时」</b>，
-      部门经理可填写原因「退回超时申请」（pending → cancelled，不计入驳回冷却期）；
-      计划任务 <code>jobs/claim_timeout_job.py</code> 也可批量标记为 expired。
-      留空或填非法值回落到各字段默认值。
-    </p>
+    
     <div class="form-grid cols-3">
       <div class="field"><label>认领审批 SLA（小时）</label>
         <input name="crm_claim_sla_hours" type="number" min="1" max="8760"
                value="{{ s.crm_claim_sla_hours or claim_sla.default }}"
                placeholder="{{ claim_sla.default }}">
-        <div class="muted small" style="margin-top:4px">
-          当前生效 <b>{{ claim_sla.hours }}</b> 小时；必须是正整数。
-        </div>
+        
       </div>
       <div class="field"><label>释放后认领冷却期（天）</label>
         <input name="crm_claim_release_cooldown_days" type="number" min="0" max="3650"
                value="{{ s.crm_claim_release_cooldown_days if s.crm_claim_release_cooldown_days != '' else claim_release_cooldown.default }}"
                placeholder="{{ claim_release_cooldown.default }}">
-        <div class="muted small" style="margin-top:4px">
-          当前生效 <b>{{ claim_release_cooldown.days }}</b> 天；原主负责人自释放起
-          在冷却期内不可认领同一客户，<b>0</b> 表示不设冷却。
-        </div>
+        
       </div>
     </div>
   </div>
 
   <div class="card">
     <h2>阶段期限与回收候选（V1.3 表 4-3 / §5.4）</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      「阶段默认停留期限」决定<b>回收候选</b>由定时任务算出与「阶段超期」提示：
-      线索到期提醒补充进展、意向到期进入回收候选、成交按复购周期判定。
-      三项都是配置项（AGENTS §2.7：不得硬编码在页面或函数里），留空表示使用基线默认值。
-    </p>
+    
     <div class="form-grid cols-3">
       <div class="field"><label>线索阶段期限（天）</label>
         <input name="crm_stage_lead_days" type="number" min="1" max="3650"
                value="{{ s.crm_stage_lead_days or deadline.lead_days }}"
                placeholder="{{ deadline.lead_days }}">
-        <div class="muted small" style="margin-top:4px">到期动作：提醒补充进展；仍无有效证据时提示判定为无效客户。</div>
+        
       </div>
       <div class="field"><label>意向阶段期限（天）</label>
         <input name="crm_stage_intent_days" type="number" min="1" max="3650"
                value="{{ s.crm_stage_intent_days or deadline.intent_days }}"
                placeholder="{{ deadline.intent_days }}">
-        <div class="muted small" style="margin-top:4px">到期动作：进入回收候选，由部门经理复核。</div>
+        
       </div>
       <div class="field"><label>成交复购周期（天）</label>
         <input name="crm_stage_deal_days" type="number" min="1" max="3650"
                value="{{ s.crm_stage_deal_days or deadline.deal_days }}"
                placeholder="{{ deadline.deal_days }}">
-        <div class="muted small" style="margin-top:4px">超期无新成交进入回收候选，须选择未继续成交原因。</div>
+        
       </div>
       <div class="field"><label>复核「延长跟进」单次最长天数</label>
         <input name="crm_recycle_extend_max_days" type="number" min="1" max="3650"
                value="{{ s.crm_recycle_extend_max_days or deadline.extend_max_days }}"
                placeholder="{{ deadline.extend_max_days }}">
-        <div class="muted small" style="margin-top:4px">§5.4：延长跟进最长该天数且只可续一次。</div>
+        
       </div>
     </div>
-    <p class="muted small">
-      回收候选由定时任务（<code>jobs/recycle_job.py</code>）每日批量写入候选表；
-      <b>候选不等于释放</b>，释放、延长、改派三选一都在「回收候选复核」页由人工提交。
-    </p>
+    
   </div>
 
   <div class="card">
     <h2>看板统计窗口（V1.3 表 8-2 / C3）</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      「本期」窗口用于维护看板的<b>新增</b>、<b>释放</b>、<b>认领</b>三类指标，
-      是系统级口径（AGENTS §2.7：窗口不得硬编码），
-      <b>保存后下次打开看板即生效，无需重启</b>。
-      「认领后成交窗口」已迁到<b>维护看板页</b>作为筛选（不限 / 30 / 60 / 90 / 180 天，
-      默认不限），不再在系统设置里维护。
-    </p>
+    
     <div class="form-grid cols-3">
       <div class="field"><label>看板「本期」窗口（天）</label>
         <input name="crm_stats_period_days" type="number" min="1" max="3650"
                value="{{ s.crm_stats_period_days or board_stats.period_default }}"
                placeholder="{{ board_stats.period_default }}">
-        <div class="muted small" style="margin-top:4px">
-          默认 <b>{{ board_stats.period_default }}</b> 天；留空或填非法值回落到该默认值。
-        </div>
+        
       </div>
     </div>
   </div>
 
   <div class="card">
     <h2>开放部门</h2>
-    <p class="muted small" style="margin:-6px 0 12px">
-      一期只给销售部门开放。勾选的部门才能看到「客户维护」下的客户池、进展看板、
-      客户智能体入口；不勾选任何部门表示暂不限制（过渡期口径，建议上线前务必指定）。
-    </p>
+    
     {% set picked = (s.crm_sales_depts or '').split(',') %}
     <div class="form-grid cols-4">
       {% for d in depts %}
@@ -135,21 +99,14 @@
         <span>{{ d.name }}</span>
       </label>
       {% else %}
-      <p class="muted small">尚未建立部门，请先到员工管理里维护部门。</p>
+      
       {% endfor %}
     </div>
   </div>
 
   <div class="card">
     <h2>业务板块（国内 / 国外）</h2>
-    <p class="muted small" style="margin:-6px 0 12px">
-      板块<b>挂在部门上</b>（只有「销售」类型的部门可打标签）：打标后
-      ① 客户建档／导入／认领／移交／离职交接时<b>随归属部门自动同步</b>；
-      ② 公共池只看得到<b>与本部门同板块</b>的客户，总经理／超管不受限；
-      ③ 未打标签（未分类）的部门按现状显示<b>全部</b>公共池客户。
-      每次变更写操作日志；改标签会同时同步该部门名下私有客户的板块，
-      公共池/锁定客户（已无归属部门）不会被猜测，需人工批量打标。
-    </p>
+    
     {% if segments.rows %}
     <div class="form-grid cols-3">
       {% for d in segments.rows %}
@@ -163,25 +120,18 @@
       {% endfor %}
     </div>
     {% else %}
-    <p class="muted small">
-      尚无「销售」类型的部门。请先到「员工与部门」把销售部门的类型设为「销售」，
-      再回来打板块标签。
-    </p>
+    
     {% endif %}
   </div>
 
   <div class="card">
     <h2>查重规则（V1.3 §7）</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      名称标准化（去空格、去标点、去括号字符、去后缀）在入库前完成并写入标准名称字段，
-      查重直接命中该字段索引；「是否阻断」关闭后对应维度会降级为相似提示，
-      仍需填写主体关系说明，不会静默放行。留空表示使用系统默认值。
-    </p>
+    
     <div class="form-grid cols-3">
       <div class="field full"><label>名称后缀清单（逗号分隔）</label>
         <input name="crm_dup_name_suffixes" value="{{ s.crm_dup_name_suffixes or dup.name_suffixes }}"
                placeholder="{{ dup.name_suffixes }}">
-        <div class="muted small" style="margin-top:4px">只从名称**末尾**反复剥离；留空恢复默认清单。</div>
+        
       </div>
       <div class="field"><label>名称归一是否去括号</label>
         <select name="crm_dup_strip_brackets">
@@ -192,12 +142,12 @@
       <div class="field"><label>地址相似度阈值（0～1）</label>
         <input name="crm_dup_address_threshold" type="number" step="0.05" min="0" max="1"
                value="{{ s.crm_dup_address_threshold or dup.address_threshold }}">
-        <div class="muted small" style="margin-top:4px">三元组相似度（trigram）达到该值即列入候选提示。</div>
+        
       </div>
       <div class="field"><label>相似度候选集上限（条）</label>
         <input name="crm_dup_scan_limit" type="number" min="10" max="5000"
                value="{{ s.crm_dup_scan_limit or dup.scan_limit }}">
-        <div class="muted small" style="margin-top:4px">先按地区与名称首字收窄，再在该上限内算相似度。</div>
+        
       </div>
       <div class="field"><label>企业名称命中</label>
         <select name="crm_dup_block_name">
@@ -228,30 +178,19 @@
 
   <div class="card">
     <h2>关联关系规则（V1.3 §13）</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      单个客户的**有效**关联上限（R7-6，默认 {{ relation.max_default }} 条）：达到上限后新的关联会被拒绝，
-      并提示先解除一条。关联为双向单条记录，不改变归属、不计业绩、不进回收与健康度统计（R7-5）。
-      关系描述必填、上限 {{ relation.desc_max }} 字（R7-3，基线未写该项可配置，按硬约束实现）。
-      留空表示使用系统默认值。
-    </p>
+    
     <div class="form-grid cols-3">
       <div class="field"><label>单个客户有效关联上限（条）</label>
         <input name="crm_relation_max" type="number" min="1" max="500"
                value="{{ s.crm_relation_max or relation.max_default }}">
-        <div class="muted small" style="margin-top:4px">保存后立即生效，无需重启。</div>
+        
       </div>
     </div>
   </div>
 
   <div class="card">
     <h2>导出字段白名单（V1.3 表 2-2 / F1-6 / Q-export）</h2>
-    <p class="muted small" style="margin:-6px 0 14px">
-      导出的列集合由本白名单控制（<b>不硬编码在页面里</b>）：勾选哪些列就导出哪些列，
-      勾掉的列不会出现在 Excel 里，也会如实写进导出日志的 <code>field_scope</code>。
-      默认勾选 <b>{{ export_fields.default_count }}</b> 列，并按 Q-export 建议
-      <b>默认排除联系人手机与税号</b>（表 2-2 敏感字段，带「敏感」标记）。
-      一个都不勾 = 回落默认白名单，不会导出零列文件。
-    </p>
+    
     <div class="form-grid cols-4">
       {% for item in export_fields.catalog %}
       <label class="field" style="display:flex;align-items:center;gap:8px">
@@ -263,31 +202,10 @@
       </label>
       {% endfor %}
     </div>
-    <p class="muted small">
-      当前生效：{{ export_fields.labels|join('、') }}
-    </p>
-    <p class="muted small">
-      自定义字段（「字段设置」里启用的）不受本白名单约束，始终附在固定列之后。
-      导出还必须过「导出授权」：主负责人、本部门经理、总经理/超管可导；
-      协办人默认不可导出（表 3-2），需要单独下发 <code>customer.export</code> 授权点。
-    </p>
+    
+    
   </div>
 
-  <div class="card">
-    <h2>规则说明（只读）</h2>
-    <table class="tbl">
-      <thead><tr><th style="width:150px">规则</th><th>当前口径</th></tr></thead>
-      <tbody>
-        <tr><td>可见范围</td><td>员工=本人绑定；部门经理=本部门；总经理=全公司；超管=全部</td></tr>
-        <tr><td>客户移交</td><td>部门经理限本部门内；总经理可跨部门；移交后原持有人立即失去查看权限</td></tr>
-        <tr><td>公共客户池</td><td>认领前仅显示企业名称与所在地区，其他字段不下发到前端</td></tr>
-        <tr><td>认领审批</td><td>员工认领后生成待办纸条给部门经理，经理同意才完成绑定</td></tr>
-        <tr><td>查重</td><td>企业=名称（去括号/空格/后缀后归一）+ 税号 + 公共池与已删除档案 → 阻断；联系电话、地址相似度 → 提示并需填写主体关系说明；录入、批量导入、认领三个入口共用同一校验</td></tr>
-        <tr><td>关联关系</td><td>一条记录双向生效；建立/解除：同一主负责人的两客户→该主负责人，同部门不同主负责人→部门经理，跨部门→总经理，其余 403；详情另走一次对方客户的数据范围校验</td></tr>
-        <tr><td>进展记录</td><td>不限条数自由填写；超阈值未更新进入停滞列表</td></tr>
-        <tr><td>回收候选</td><td>按阶段期限由定时任务批量生成；复核三选一（释放回池／延长跟进／改派他人）；员工禁止复核、部门经理限本部门、总经理允许；候选不等于释放，客户状态只在复核结论确认后才变更</td></tr>
-      </tbody>
-    </table>
-  </div>
+  
 </form>
 {% endblock %}

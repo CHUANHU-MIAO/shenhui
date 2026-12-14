@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>部门与权限</h1>
-    <div class="sub">权限按部门授予，部门内所有人继承 · 超级管理员不受矩阵限制</div>
+    
   </div>
   <div class="act">
     {% if is_super and grants_nav_home %}
@@ -18,12 +18,12 @@
 </div>
 
 {% if scoped_admin %}
-<div class="flash success">部门经理：仅可管理本部门（{{ current_user.dept.name if current_user.dept else '—' }}）账号；能否增删改由权限矩阵「部门与账号 · 编辑」决定。角色与权限矩阵仅超级管理员可修改。</div>
+
 {% endif %}
 
 <div class="card">
   <div class="card-titlerow">
-    <h2>账号清单 <span class="muted small">工号删除后可复用，历史记录保留姓名</span></h2>
+    <h2>账号清单 </h2>
     <div class="card-tools">
       <input type="search" data-card-search="userTable" placeholder="搜索工号 / 姓名 / 部门 / 角色" aria-label="搜索账号">
       <button class="btn ghost sm" type="button" data-card-toggle="userTable" aria-expanded="false">展开全部（{{ users|length }}）</button>
@@ -81,7 +81,7 @@
 
 <div class="card">
   <div class="card-titlerow">
-    <h2>部门管理 <span class="muted small">有业务引用的部门只能停用，不能删除</span></h2>
+    <h2>部门管理 </h2>
     <div class="card-tools">
       <input type="search" data-card-search="deptTable" placeholder="搜索部门 / 负责人" aria-label="搜索部门">
       <button class="btn ghost sm" type="button" data-card-toggle="deptTable" aria-expanded="false">展开全部（{{ depts|length }}）</button>
@@ -128,7 +128,7 @@
       <input name="sort" type="number" placeholder="排序" value="99" style="width:90px">
       <button class="btn sm" type="submit">新增部门</button>
     </form>
-    <p class="muted small mt8">新增部门会按所选类型自动套用权限模板，无需逐格勾选；后续可在权限设置页微调。</p>
+    
   </details>
   {% endif %}
 </div>
@@ -142,30 +142,25 @@
 {% if is_super %}
 <div class="card">
   <div class="card-titlerow">
-    <h2>权限设置 <span class="muted small">部门 × 模块 × 动作，独立页面编辑</span></h2>
+    <h2>权限设置 </h2>
     <a class="btn sm" href="{{ url_for('admin.permissions_page') }}">编辑权限</a>
   </div>
-  <p class="muted small" style="margin:-4px 0 0">
-    按部门授权，部门内成员继承本部门权限；超级管理员不受限制。勾选在独立页面进行，日常停留在本页不会误触。
-  </p>
+  
 </div>
 
 {% if is_super and grants_nav_home %}
 <div class="card">
   <div class="card-titlerow">
-    <h2>授权点下发 <span class="muted small">部门矩阵之上，按人追加/收回动作权限，可设有效期</span></h2>
+    <h2>授权点下发 </h2>
     <a class="btn sm" href="{{ grants_nav_home }}">下发授权点</a>
   </div>
-  <p class="muted small" style="margin:-4px 0 0">
-    部门矩阵决定"这个部门能用哪些模块"，授权点决定"某个人此刻的动作范围"（如导出客户、跨部门移交、审批认领）。
-    只有超级管理员可下发；每次授予与撤销都写入操作日志。
-  </p>
+  
 </div>
 {% endif %}
 
 <div class="card">
   <div class="card-titlerow">
-    <h2>基础字典 <span class="muted small">修改后即时生效</span></h2>
+    <h2>基础字典 </h2>
   </div>
   {% for cat_key, cat_label in dict_categories.items() %}
     {% set group = dict_items | selectattr('category', 'equalto', cat_key) | list | sort(attribute='sort') %}

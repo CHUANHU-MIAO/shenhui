@@ -12,11 +12,7 @@
   <div class="page-head">
     <div>
       <h1>客户分布地图</h1>
-      <div class="sub">
-        数据范围：<b id="sumActiveTitle">{{ initial_data.scope_label }}</b> ·
-        按省市聚合客户密度与空白市场，点击省份或列表可下钻到城市、部门与主负责人
-        <span id="crmMapStatus" class="muted small" style="margin-left:8px"></span>
-      </div>
+      
     </div>
     <div class="act">
       <a class="btn ghost" href="{{ url_for('crm.board') }}">返回进展看板</a>
@@ -73,12 +69,12 @@
     <div class="stat">
       <div class="top"><span class="label">可见私有客户</span></div>
       <div class="num" id="sumTotal">{{ initial_data.summary.total }}</div>
-      <div class="sub">当前筛选口径下的可见客户</div>
+      
     </div>
     <div class="stat v-ok">
       <div class="top"><span class="label">已定位省市</span></div>
       <div class="num" id="sumMapped">{{ initial_data.summary.mapped }}</div>
-      <div class="sub">自动匹配全国行政区划</div>
+      
     </div>
     <div class="stat v-gold">
       <div class="top"><span class="label">省级区域覆盖</span></div>
@@ -96,7 +92,7 @@
           其他 <b id="sumUnmatched">{{ initial_data.summary.unmatched }}</b>
         </button>
       </div>
-      <div class="sub">点击数字可直接定位明细</div>
+      
     </div>
   </div>
 

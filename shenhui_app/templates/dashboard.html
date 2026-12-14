@@ -20,7 +20,7 @@
 <div class="page-head">
   <div>
     <h1>今日概览</h1>
-    <div class="sub">{{ today.strftime('%Y 年 %m 月 %d 日') }} · 共 <b>{{ todos|length }}</b> 条事项进入提醒窗口</div>
+    
   </div>
   <div class="act">
     {% if current_user.has_permission('contract','view') and module_enabled('file_library') %}
@@ -41,7 +41,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg></span>
     </div>
     <div class="num">{{ total_contracts }}<span class="unit">份</span></div>
-    <div class="sub">本月新登记 <b>{{ month_contracts }}</b> 份 · 累计 <b class="money-inline">{{ '{:,.1f}'.format(contract_amount_wan) }}</b> 万</div>
+    
   </div>
   <div class="stat v-warn">
     <div class="top">
@@ -49,7 +49,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
     </div>
     <div class="num">{{ todos|selectattr('type','equalto','合同')|list|length }}<span class="unit">条</span></div>
-    <div class="sub">其中已过期 <b class="up">{{ ns.c_over }}</b> 条</div>
+    
   </div>
   {% endif %}
   {% if module_enabled('expiry') %}
@@ -59,7 +59,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/></svg></span>
     </div>
     <div class="num">{{ total_expiry }}<span class="unit">份</span></div>
-    <div class="sub">紧急 <b>{{ ns.d3 }}</b> · 预警 <b>{{ ns.d10 }}</b></div>
+    
   </div>
   {% endif %}
   <div class="stat v-gold">
@@ -68,13 +68,13 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/></svg></span>
     </div>
     <div class="num">{{ total_customers }}<span class="unit">家</span></div>
-    <div class="sub">本月新增 <b>{{ month_customers }}</b> 家</div>
+    
   </div>
 </div>
 
 <div class="two-col wide">
   <div class="card">
-    <h2>待办卷宗 <span class="muted small">共 {{ todos|length }} 条，按到期日排序{% if todos|length > 16 %}，此处显示最紧急的 16 条{% endif %}</span></h2>
+    <h2>待办卷宗 </h2>
     {% if todos %}
       {% for gtype in ['时效文件', '合同', '客户跟进', '客户资料', '供应商资料', '合同快照'] %}
         {% set items = todos|selectattr('type','equalto',gtype)|list %}
@@ -140,12 +140,12 @@
         <div class="barhead"><span>30 天内</span><b class="num ac">{{ ns.d30 }}</b></div>
         <div class="bar"><i class="gold" style="width:{{ (ns.d30 / mx * 100)|round|int }}%"></i></div>
       </div>
-      <div class="card-foot-note">分级口径：临期 30 天 / 预警 10 天 / 紧急 3 天，可在系统设置中调整。</div>
+      
     </div>
 
     {% if recent_months %}
     <div class="card">
-      <h2>近 6 个月签约额 <span class="muted small">按签订日归集</span></h2>
+      <h2>近 6 个月签约额 </h2>
       <div class="mini">
         {% for m in recent_months %}
         <div title="{{ m.label }}　¥ {{ '{:,.2f}'.format(m.amount) }}"><i class="{{ 'on' if m.current }}" style="height:{{ m.pct }}%"></i><span>{{ m.label }}</span></div>
@@ -183,6 +183,6 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l3.5-4 3 2.5L18 7"/></svg>应收账款</a>
     {% endif %}
   </div>
-  <div class="card-foot-note">内网专机 · 数据本地留存 · 附件占用 {{ usage_mb }} MB</div>
+  
 </div>
 {% endblock %}

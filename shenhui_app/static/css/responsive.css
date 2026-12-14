@@ -377,9 +377,9 @@
 @media (max-width: 768px) {
   .brand { align-items: center; padding: 16px 18px 14px; }
   .brand .brand-logo,
-  html.fold .brand .brand-logo { display: block !important; }
+  html.fold .brand .brand-logo { display: block; }
   .brand .brand-tx,
-  html.fold .brand .brand-tx { display: block !important; }
+  html.fold .brand .brand-tx { display: block; }
   .brand .brand-logo-s,
-  html.fold .brand .brand-logo-s { display: none !important; }
+  html.fold .brand .brand-logo-s { display: none; }
 }

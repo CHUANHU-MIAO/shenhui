@@ -19,7 +19,7 @@ from flask import Blueprint, abort, flash, redirect, request, url_for
 from flask_login import current_user, login_required
 
 from extensions import db
-from models import Attachment, Contract, Customer, ExpiryItem
+from models import Archive, Attachment, Contract, Customer, ExpiryItem
 from utils.attachments import (download_attachment, preview_attachment,
                                soft_delete_attachment)
 from utils.audit import write_log
@@ -41,6 +41,15 @@ def attachment_guard(att, action="view"):
             abort(403)
         follow = db.session.get(CustomerFollowup, att.biz_id) or abort(404)
         get_scoped_or_404(Customer, follow.customer_id)
+        return att
+    if att.biz_type == "archive":
+        from services import archive_service
+        archive = db.session.get(Archive, att.biz_id) or abort(404)
+        if action == "edit":
+            if not archive_service.can_manage(archive, current_user):
+                abort(403)
+        elif not archive_service.can_view(archive, current_user):
+            abort(403)
         return att
     biz_model = BIZ_MODELS.get(att.biz_type)
     if biz_model is None or not current_user.has_permission(att.biz_type, action):

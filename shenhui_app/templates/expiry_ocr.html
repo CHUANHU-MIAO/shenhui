@@ -7,7 +7,7 @@
 <div class="page-head">
   <div>
     <h1>{{ '证书 / 专利 AI 识别' if item else 'AI 识别时效文件' }}</h1>
-    <div class="sub">{{ item.item_no ~ ' · ' ~ item.name if item else '上传证书 / 专利扫描件，OCR 取文字、模型归纳字段，人工核对后建档' }}</div>
+    
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('expiry.expiry_detail', iid=item.id) if item else url_for('expiry.list_expiry') }}">返回</a></div>
 </div>
@@ -15,7 +15,7 @@
 {% if not ai_status.ready %}
 <div class="card">
   <h2>OCR 识别尚未就绪</h2>
-  <p class="muted">证书/专利识别分两段：OCR 取文字（固定 DeepSeek 接口），对话模型归纳字段。需要配置：</p>
+  
   <ul style="line-height:1.9;margin:10px 0 14px">
     <li>启用开关：{{ '已开启' if ai_status.enabled else '未开启' }}</li>
     <li>对话 API Key：{{ '已填' if ai_status.chat_key else '未填 —— 「对话 API」可填任意大模型' }}</li>
@@ -23,7 +23,7 @@
   </ul>
   {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
   <a class="btn" href="{{ url_for('settings.ai_settings') }}">去系统设置配置</a>
-  {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
+  {% else %}{% endif %}
 </div>
 {% else %}
 
@@ -75,7 +75,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="card">
       <h2>识别结果（请人工核对后保存）</h2>
-      <p class="muted small">AI 只给出建议字段，不会自动建档案或覆盖已有档案；确认无误再点保存。</p>
+      
       <div class="form-grid cols-2">
         {% if not item %}
         <div class="field"><label>文件类别 *</label>

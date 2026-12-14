@@ -7,7 +7,7 @@
 <div class="page-head">
   <div>
     <h1>{{ '编辑客户' if customer else '新建客户' }}</h1>
-    <div class="sub">带 <span class="req">*</span> 为必填。客户档案是主数据唯一来源，合同上的名称写法另存于合同本身，改名不会回写历史合同。</div>
+    
   </div>
 </div>
 
@@ -36,12 +36,12 @@
   {% if coowner_mode %}
   <div class="fsec" style="border-color:var(--warn)">
     <div class="fsh"><span class="n">!</span>协办人编辑·
-      <span class="hint">你以协办人身份编辑本客户，只能修改业务字段（行业 / 地区 / 地区编码 / 客户类型 / 地址 / 备注），其余字段只读；服务端同样强制，越界整次拒绝。</span></div>
+      </div>
   </div>
   {% endif %}
 
   <div class="fsec">
-    <div class="fsh"><span class="n">1</span>基本资料<span class="hint">编号留空时保存自动生成</span></div>
+    <div class="fsh"><span class="n">1</span>基本资料</div>
     <div class="form-grid cols-3">
       <div class="field"><label>客户编号</label><input name="customer_no" value="{{ get('customer_no', default_no) }}" {{ ro }} title="{{ ro_title }}"></div>
       <div class="field"><label>客户名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" data-dup-check="name" {{ ro }} title="{{ ro_title }}"{% if not coowner_mode %} required{% endif %}></div>
@@ -88,7 +88,7 @@
   </div>
 
   <div class="fsec">
-    <div class="fsh"><span class="n">2</span>联系与归属<span class="hint">地区支持输入省/市/区县模糊搜索，也可手填；归属变更请走「移交」</span></div>
+    <div class="fsh"><span class="n">2</span>联系与归属</div>
     <div class="form-grid cols-3">
       <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
       <div class="field"><label>地区编码</label><input name="region_code" value="{{ get('region_code') }}" class="mono" placeholder="行政区划代码，如 130400，选填"></div>
@@ -107,7 +107,7 @@
       {% set selected_owner = get('owner_id') or current_user.id %}
       <div class="field"><label>责任人</label><select name="owner_id" data-searchable data-ss-placeholder="筛选责任人">
         {% for u in owner_users %}<option value="{{ u.id }}" {{ 'selected' if selected_owner|string==u.id|string }}>{{ u.real_name }}</option>{% endfor %}</select>
-        <div class="muted small" style="margin-top:4px">员工只能选择本人；部门经理限本部门及子部门；总经理/超管可选择全部在职员工</div>
+        
       </div>
       <div class="field"><label>归属部门</label>
         <input value="保存时按责任人所在部门自动确定" disabled
@@ -119,7 +119,7 @@
           <input type="checkbox" name="also_supplier" value="1" {{ 'checked' if also_supplier_checked }}> 同时作为供应商
         </label>
         {% if linked_supplier %}
-        <div class="muted small" style="margin-top:4px">已关联供应商档案 {{ linked_supplier.supplier_no }}；取消勾选只解除关联，档案保留</div>
+        
         {% endif %}
       </div>
       <div class="field full"><label>地址</label><input name="address" value="{{ get('address') }}"></div>
@@ -129,7 +129,7 @@
   {% set has_cf = cf_fields|length > 0 %}
   {% if has_cf and not coowner_mode %}
   <div class="fsec">
-    <div class="fsh"><span class="n">3</span>扩展信息<span class="hint">字段由「字段设置」维护，可按需增删</span></div>
+    <div class="fsh"><span class="n">3</span>扩展信息</div>
     <div class="form-grid cols-3">
       {% for f in cf_fields %}
       {% set val = request.form.get(f.field_key, cf_values.get(f.field_key, '')) %}
@@ -183,7 +183,7 @@
          编辑表单不为其下发附件控件，避免"能选却存不上"的假入口。 #}
       <div class="field full">
         <label>客户资料 / 附件</label>
-        <div class="muted small">协办人编辑不含附件上传；如需上传附件请走客户详情页（主负责人与协办人均可）。</div>
+        
       </div>
       {% endif %}
       <div class="field full"><label>备注</label><textarea name="remark" placeholder="合作背景、开票偏好、对接人">{{ get('remark') }}</textarea></div>
@@ -193,7 +193,7 @@
   {% if form.get('duplicate_candidates') %}
   <div class="fsec" style="border-color:var(--danger, #c0392b)">
     <div class="fsh"><span class="n">!</span>疑似重复客户（已阻断保存）
-      <span class="hint">V1.3 表7-1：名称 / 税号 / 公共池与已删除档案命中即阻断，不能用关系说明放行</span></div>
+      </div>
     <ul class="muted small">
       {% for c in form.get('duplicate_candidates') %}
       <li>{{ c.name }}（{{ c.customer_no }}）｜命中：{{ c.dimension_label }}｜{{ c.region }}{% if c.is_deleted %}｜档案已删除，可申请恢复{% elif c.pool_status in ('public', 'locked') %}｜在公共客户池，可申请认领{% endif %}</li>
@@ -205,7 +205,7 @@
   {% if form.get('duplicate_warnings') %}
   <div class="fsec" style="border-color:var(--warn)">
     <div class="fsh"><span class="n">!</span>疑似重复提示（需填写主体关系说明）
-      <span class="hint">V1.3 R4-3：命中相似特征时，填写主体关系说明后方可保存；说明会写入备注，可在详情页查看</span></div>
+      </div>
     <ul class="muted small">
       {% for w in form.get('duplicate_warnings') %}
       <li>{{ w.name }}（{{ w.customer_no }}）｜命中：{{ w.dimension_label }}{% if w.detail %}（{{ w.detail }}）{% endif %}｜{{ w.region }}</li>
@@ -220,7 +220,7 @@
   {% if confirm_key_change %}
   <div class="fsec" style="border-color:var(--warn)">
     <div class="fsh"><span class="n">!</span>关键字段变更需二次确认
-      <span class="hint">名称 / 税号 / 统一社会信用代码属于关键字段，确认后会写入操作日志（含操作人与前后值）。归属不在此列：归属变更只能走「移交」</span></div>
+      </div>
     <label class="check-line">
       <input type="checkbox" name="confirm" value="1" required>
       我已确认修改上述关键字段，保存并留痕
@@ -232,7 +232,7 @@
     <button class="btn" type="submit">保存客户</button>
     <a class="btn ghost" href="{{ url_for('customers.list_customers') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
     <div class="grow"></div>
-    <span class="muted small">保存后可在详情页补充跟进记录与联系人</span>
+    
   </div>
 </form>
 
@@ -264,17 +264,14 @@
 {% if customer and relation_entry %}
 <div class="card" id="relationSection">
   <h2>关联客户 <span class="muted small">{{ relation_count }} / {{ relation_max }} 条</span></h2>
-  <p class="muted small" style="margin:-6px 0 12px">
-    V1.3 §13：一条记录双向生效，双方详情页右下角都能看到对方；关系描述必填、上限 50 字，
-    保存前需预览确认。关联不改变归属、不计业绩、不进回收与健康度统计。
-  </p>
+  
   {% if relation_error %}<div class="flash error" style="margin-bottom:12px">{{ relation_error }}</div>{% endif %}
 
   {% if relation_preview %}
   {# 服务端预览（无 JS 也能走完 F7-2）：确认才写入，取消即离开、不落库 #}
   <div class="fsec" style="border-color:var(--warn);margin-bottom:14px">
     <div class="fsh"><span class="n">!</span>关联预览
-      <span class="hint">确认后才写入；取消不落库（V1.3 F7-2）</span></div>
+      </div>
     <div style="font-size:15px;line-height:2;padding:4px 0">
       <b>{{ relation_preview.self_name }}</b>
       <span class="muted">— 关系 —</span>
@@ -313,10 +310,7 @@
       </div>
     </div>
     <button class="btn sm mt8" type="button" id="relationPreviewBtn">预览并保存</button>
-    <span class="muted small" style="margin-left:8px">
-      当前上限 {{ relation_max }} 条（V1.3 R7-6，可在系统设置里调整）；已有
-      {{ relation_count }} 条。
-    </span>
+    
 
     <div id="relationPreviewMask"
          style="display:none;position:fixed;inset:0;background:rgba(20,18,14,.38);z-index:80;align-items:center;justify-content:center">
@@ -328,9 +322,7 @@
           <b id="relPrevOther"></b>
           <div class="muted small" id="relPrevDesc" style="margin-top:6px"></div>
         </div>
-        <div class="muted small" style="margin-bottom:10px">
-          确认后写入一条双向记录，双方卡片互见；取消不落库。
-        </div>
+        
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button class="btn ghost sm" type="button" id="relationCancelBtn">取消</button>
           <button class="btn sm" type="button" id="relationConfirmBtn">确认保存</button>

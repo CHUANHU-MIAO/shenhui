@@ -1,0 +1,128 @@
+"""档案管理工作台表现层：列表、上传、下载、分享链接与公开下载。"""
+from flask import (
+    Blueprint, abort, flash, redirect, render_template, request, url_for, send_file,
+)
+from flask_login import current_user, login_required
+
+from extensions import db
+from models import Attachment, FileShare
+from services import archive_service as svc
+from services import file_library_service as share_svc
+from utils.attachments import download_attachment, resolve_path
+
+bp = Blueprint("archives", __name__)
+
+
+def _render_index(category="", keyword="", page=1):
+    rows, total, page, pages = svc.list_archives(
+        current_user, category=category, keyword=keyword, page=page
+    )
+    attachments = {a.id: svc.active_attachment(a) for a in rows}
+    return render_template(
+        "archives.html",
+        archives=rows,
+        attachments=attachments,
+        categories=svc.enabled_categories(),
+        category_label=svc.category_label,
+        shares=svc.list_shares(current_user),
+        category=category,
+        keyword=keyword,
+        total=total,
+        page=page,
+        pages=pages,
+    )
+
+
+@bp.route("/archives")
+@login_required
+def index():
+    category = (request.args.get("category") or "").strip()
+    keyword = (request.args.get("q") or "").strip()
+    page = request.args.get("page", 1, type=int) or 1
+    return _render_index(category, keyword, page)
+
+
+@bp.route("/archives/upload", methods=["POST"])
+@login_required
+def upload():
+    try:
+        archive = svc.create_archive(request.form, request.files.get("file"), current_user)
+    except svc.ArchiveError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"档案 {archive.archive_no}「{archive.title}」已上传", "success")
+    return redirect(url_for("archives.index"))
+
+
+@bp.route("/archives/<int:aid>/download")
+@login_required
+def download(aid):
+    try:
+        archive = svc.get_or_403(aid, current_user)
+    except svc.ArchiveError:
+        abort(403)
+    att = svc.active_attachment(archive)
+    if att is None:
+        abort(404)
+    return download_attachment(att)
+
+
+@bp.route("/archives/<int:aid>/delete", methods=["POST"])
+@login_required
+def delete(aid):
+    try:
+        svc.delete_archive(aid, current_user)
+    except svc.ArchivePermissionError:
+        abort(403)
+    except svc.ArchiveError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("档案已作废", "success")
+    return redirect(url_for("archives.index"))
+
+
+@bp.route("/archives/<int:aid>/share", methods=["POST"])
+@login_required
+def create_share(aid):
+    try:
+        share = svc.create_share(
+            aid, request.form.get("hours"), request.form.get("passcode"), current_user
+        )
+    except svc.ArchivePermissionError:
+        abort(403)
+    except svc.ArchiveError as exc:
+        flash(str(exc), "error")
+    else:
+        url = url_for("archives.public_file", token=share.token, _external=True)
+        flash(f"下载链接已生成：{url}", "success")
+    return redirect(url_for("archives.index"))
+
+
+@bp.route("/archives/shares/<int:sid>/revoke", methods=["POST"])
+@login_required
+def revoke_share(sid):
+    try:
+        svc.revoke_share(sid, current_user)
+    except svc.ArchivePermissionError:
+        abort(403)
+    except svc.ArchiveError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("分享链接已失效", "success")
+    return redirect(url_for("archives.index"))
+
+
+@bp.route("/a/<token>", methods=["GET", "POST"])
+def public_file(token):
+    """公开下载：凭分享 token + 可选提取码下载，无需登录。"""
+    code = request.args.get("code") or request.form.get("code")
+    share, error = share_svc.validate_share(token, code)
+    if error:
+        return render_template("archive_share_access.html", error=error, token=token), 403
+    att = db.session.get(Attachment, share.attachment_id)
+    if att is None:
+        abort(404)
+    path = resolve_path(att)
+    if not path.exists():
+        abort(404)
+    return send_file(path, as_attachment=True, download_name=att.original_name)

@@ -11,12 +11,9 @@
 {% set leader_origin_endpoint = leader_origin | default('admin.admin_home') %}
 <div class="card" id="deptLeaders">
   <div class="card-titlerow">
-    <h2>部门负责人 <span class="muted small">一个部门一个负责人 · 决定「我负责的部门及子部门」数据范围</span></h2>
+    <h2>部门负责人</h2>
   </div>
-  <p class="muted small" style="margin:-4px 0 0">
-    负责人只能从「启用」账号中指派（冻结/停用账号不可担任）；留空 = 未指派（该部门不进入任何人的「我负责的部门」范围）。
-    仅总经理与超级管理员可修改；每次变更写入操作日志（操作日志页可查）。子系统/子部门范围由部门树按负责人推导。
-  </p>
+  
   <div class="tbl-wrap">
     <table>
       <thead><tr>
@@ -40,8 +37,8 @@
               <input type="hidden" name="origin" value="{{ leader_origin_endpoint }}">
               <select name="leader_id" style="min-width:180px" data-searchable data-ss-placeholder="筛选姓名/工号">
                 <option value="">— 未指派 —</option>
-                {% for u in leader_candidates %}
-                <option value="{{ u.id }}" {{ 'selected' if u.id == d.leader_id }}>{{ u.real_name }}（{{ u.username }}）</option>
+                {% for u in leader_candidates if u.dept_id == d.id or u.id == d.leader_id %}
+                <option value="{{ u.id }}" {{ 'selected' if u.id == d.leader_id }}>{{ u.real_name }}（{{ u.username }}）{% if u.role %} · {{ u.role.name }}{% endif %}</option>
                 {% endfor %}
               </select>
               <button class="btn sm" type="submit">保存</button>

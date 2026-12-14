@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>人员交接</h1>
-    <div class="sub">离职 / 转岗时把名下合同、客户、时效文件、跟进记录整批转给他人 · 操作写入操作日志</div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回账号管理</a>
@@ -51,7 +51,7 @@
   <div class="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16 11.5h5M18.5 9v5"/></svg>
     <p>先选择要交接的离任人</p>
-    <span>选好后会列出该账号名下的合同、客户、时效文件与跟进记录，再勾选要转交的部分</span>
+    
   </div>
 </div>
 {% endif %}
@@ -60,17 +60,17 @@
 {# 名下无记录时不必进入选择接收人，直接告知可以停用/删除 #}
 {% if not total %}
 <div class="card">
-  <h2>第二步：确认要转交的记录 <span class="muted small">{{ source.real_name }} 名下共 0 条</span></h2>
+  <h2>第二步：确认要转交的记录 </h2>
   <div class="empty">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
     <p>{{ source.real_name }} 名下没有需要转交的记录</p>
-    <span>可以直接在账号管理中停用或删除该账号</span>
+    
     <a class="btn sm ghost" href="{{ url_for('admin.admin_home') }}">去账号管理</a>
   </div>
 </div>
 {% else %}
 <div class="card">
-  <h2>第二步：确认要转交的记录 <span class="muted small">{{ source.real_name }} 名下共 {{ total }} 条</span></h2>
+  <h2>第二步：确认要转交的记录 </h2>
   <form method="post" id="hoForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="from_user_id" value="{{ source.id }}">
@@ -114,7 +114,7 @@
     <div class="fcatch" style="margin:16px -20px -18px">
       <button class="btn" type="submit" onclick="return confirm('确认把 {{ source.real_name }} 勾选的记录转交给接收人？转交后原账号名下将清空。')">执行转交</button>
       <div class="grow"></div>
-      <span class="muted small">接收人所在部门会一并写入记录，保证其能看到转交后的数据</span>
+      
     </div>
   </form>
 </div>

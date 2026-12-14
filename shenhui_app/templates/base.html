@@ -33,8 +33,8 @@
   <input type="checkbox" id="navtoggle" class="navtoggle" aria-hidden="true" tabindex="-1">
   <aside class="sidebar">
     <div class="brand">
-      <img class="brand-logo" src="{{ url_for('static', filename='img/logo-hs.png') }}" alt="{{ unit_name }}">
-      <img class="brand-logo-s" src="{{ url_for('static', filename='img/logo-s.png') }}" alt="">
+      <img class="brand-logo" src="{{ asset_url('img/logo-hs.png') }}" alt="{{ unit_name }}">
+      <img class="brand-logo-s" src="{{ asset_url('img/logo-s.png') }}" alt="">
       <span class="brand-tx"><b>{{ unit_name }}</b><i>{{ system_name }}</i></span>
     </div>
     <nav>
@@ -67,6 +67,11 @@
       <a href="{{ url_for('workbench.index') }}" class="{{ 'active' if _workbench_active }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="M7.5 14h3M7.5 17h6"/></svg></span>
         <span class="tx">工作台</span>
+      </a>
+
+      <a href="{{ url_for('archives.index') }}" class="{{ 'active' if request.path.startswith('/archives') }}">
+        <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v13H4z"/><path d="M4 7l2-3h12l2 3"/><path d="M9 12h6"/></svg></span>
+        <span class="tx">档案管理</span>
       </a>
 
       {% if _customer_visible %}

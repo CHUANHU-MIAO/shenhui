@@ -1,0 +1,274 @@
+"""档案管理工作台 + 部门经理/负责人联动测试。
+
+覆盖：
+1. 档案上传（复用字典维护的 archive_category）、列表、下载、生成下载链接与公开下载；
+2. 数据范围：员工只看自己的、部门经理看本部门、总经理/超管看全部；越权下载 403；
+3. 档案管理对全部部门开放（非销售部门员工也能访问/上传）；
+4. 直接访问通用附件下载端点也按档案权限拦截；
+5. 部门经理账号自动成为所属部门负责人；角色变更/停用自动解除；负责人页面指派同步角色。
+"""
+import io
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _env import setup_env  # noqa: E402
+
+setup_env("runtime_archives")
+sys.path.insert(0, str(ROOT / "shenhui_app"))
+
+from app import create_app, init_db  # noqa: E402
+from config import DEPT_MANAGER, STAFF, SUPER_ADMIN  # noqa: E402
+from extensions import db  # noqa: E402
+from models import (Archive, Attachment, Dept, FileShare, Role, User)  # noqa: E402
+from services import archive_service as archive_svc  # noqa: E402
+from services import dept_leader_service as leader_svc  # noqa: E402
+
+
+class ArchiveBase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app()
+        cls.app.config["WTF_CSRF_ENABLED"] = False
+        cls.app.config["TESTING"] = True
+        cls._ctx = cls.app.app_context()
+        cls._ctx.push()
+        init_db()
+        cls._seed()
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls._cleanup()
+            db.session.commit()
+        finally:
+            db.session.remove()
+            cls._ctx.pop()
+
+    @classmethod
+    def _seed(cls):
+        cls.roles = {r.name: r for r in Role.query.all()}
+        def dept(name):
+            row = Dept.query.filter_by(name=name).first()
+            if row is None:
+                row = Dept(name=name, sort=50, status="启用")
+                db.session.add(row); db.session.commit()
+            return row
+        cls.d1 = dept("ARC销售一部")
+        cls.d2 = dept("ARC技术部")
+        def user(username, name, role_name, dept_row):
+            row = User.query.filter_by(username=username).first()
+            if row is None:
+                row = User(username=username, real_name=name, dept_id=dept_row.id,
+                           role_id=cls.roles[role_name].id, password_hash="x",
+                           status="启用", must_change_password=False)
+                db.session.add(row)
+            row.role_id = cls.roles[role_name].id
+            row.dept_id = dept_row.id
+            row.status = "启用"
+            row.must_change_password = False
+            db.session.commit()
+            return row
+        cls.staff_a = user("arc_staff_a", "档案员工甲", STAFF, cls.d1)
+        cls.staff_b = user("arc_staff_b", "档案员工乙", STAFF, cls.d1)
+        cls.staff_d2 = user("arc_staff_c", "技术部员工", STAFF, cls.d2)
+        cls.mgr1 = user("arc_mgr1", "档案一部经理", DEPT_MANAGER, cls.d1)
+        cls.mgr2 = user("arc_mgr2", "档案二部经理", DEPT_MANAGER, cls.d2)
+        cls.gm = user("arc_gm", "档案总经理", "总经理", cls.d1)
+        cls.super_user = user("arc_super", "档案超管", SUPER_ADMIN, cls.d1)
+        leader_svc.sync_all_existing()
+        # 清理历史测试档案与关联附件/分享
+        cls._cleanup()
+        db.session.commit()
+
+    @classmethod
+    def _cleanup(cls):
+        names = ["arc_staff_a", "arc_staff_b", "arc_staff_c", "arc_mgr1", "arc_mgr2",
+                 "arc_gm", "arc_super"]
+        user_ids = [u.id for u in User.query.filter(User.username.in_(names)).all()]
+        archives = Archive.query.filter(Archive.owner_id.in_(user_ids)).all() if user_ids else []
+        aids = [a.id for a in archives]
+        if aids:
+            att_ids = [a.id for a in Attachment.query.filter(
+                Attachment.biz_type == "archive", Attachment.biz_id.in_(aids)).all()]
+            if att_ids:
+                FileShare.query.filter(FileShare.attachment_id.in_(att_ids)).delete(
+                    synchronize_session=False)
+                Attachment.query.filter(Attachment.id.in_(att_ids)).delete(
+                    synchronize_session=False)
+            Archive.query.filter(Archive.id.in_(aids)).delete(synchronize_session=False)
+
+    def setUp(self):
+        self._cleanup()
+        db.session.commit()
+
+    def login(self, user_id):
+        from flask import g
+        g.pop("_login_user", None)
+        client = self.app.test_client()
+        with client.session_transaction() as sess:
+            sess.clear()
+            sess["_user_id"] = str(user_id)
+            sess["_fresh"] = True
+        return client
+
+    def upload(self, client, title):
+        return client.post(
+            "/archives/upload",
+            data={
+                "title": title,
+                "category": "荣誉资质",
+                "file": (io.BytesIO(b"archive-content"), "test.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+
+    def archive_of(self, title):
+        return Archive.query.filter_by(title=title).order_by(Archive.id.desc()).first()
+
+
+class TestArchiveWorkbench(ArchiveBase):
+    def test_upload_download_share_public_link(self):
+        client = self.login(self.staff_a.id)
+        resp = self.upload(client, "员工甲档案")
+        self.assertEqual(resp.status_code, 302)
+        arc = self.archive_of("员工甲档案")
+        self.assertIsNotNone(arc)
+        self.assertEqual(arc.category, "荣誉资质")
+        self.assertTrue(arc.archive_no.startswith("DA-"))
+        att = archive_svc.active_attachment(arc)
+        self.assertIsNotNone(att)
+
+        body = client.get("/archives").get_data(as_text=True)
+        self.assertIn("员工甲档案", body)
+        self.assertIn("档案管理", body)
+
+        dl = client.get(f"/archives/{arc.id}/download")
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl.data, b"archive-content")
+
+        share = client.post(f"/archives/{arc.id}/share",
+                            data={"hours": "72", "passcode": "1234"})
+        self.assertEqual(share.status_code, 302)
+        row = FileShare.query.filter_by(attachment_id=att.id).first()
+        self.assertIsNotNone(row)
+        public = self.app.test_client().post(
+            f"/a/{row.token}", data={"code": "1234"})
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(public.data, b"archive-content")
+        wrong = self.app.test_client().post(
+            f"/a/{row.token}", data={"code": "0000"})
+        self.assertEqual(wrong.status_code, 403)
+
+    def test_scope_staff_own_manager_dept_gm_all(self):
+        self.upload(self.login(self.staff_a.id), "甲档案")
+        self.upload(self.login(self.staff_b.id), "乙档案")
+        self.upload(self.login(self.staff_d2.id), "技术部档案")
+        a = self.archive_of("甲档案")
+        b = self.archive_of("乙档案")
+        t = self.archive_of("技术部档案")
+
+        # 员工只看自己的
+        body_a = self.login(self.staff_a.id).get("/archives").get_data(as_text=True)
+        self.assertIn("甲档案", body_a)
+        self.assertNotIn("乙档案", body_a)
+        self.assertNotIn("技术部档案", body_a)
+        self.assertEqual(self.login(self.staff_b.id).get(f"/archives/{a.id}/download").status_code, 403)
+        att_a = archive_svc.active_attachment(a)
+        self.assertEqual(
+            self.login(self.staff_b.id).get(f"/attachment/{att_a.id}/download").status_code, 403)
+
+        # 部门经理看本部门，不看其他部门
+        body_m1 = self.login(self.mgr1.id).get("/archives").get_data(as_text=True)
+        self.assertIn("甲档案", body_m1)
+        self.assertIn("乙档案", body_m1)
+        self.assertNotIn("技术部档案", body_m1)
+        self.assertEqual(self.login(self.mgr2.id).get(f"/archives/{a.id}/download").status_code, 403)
+        self.assertEqual(self.login(self.mgr1.id).get(f"/archives/{t.id}/download").status_code, 403)
+        # 本部门经理可下载部门内他人档案
+        self.assertEqual(self.login(self.mgr1.id).get(f"/archives/{a.id}/download").status_code, 200)
+
+        # 总经理 / 超管看全部
+        for u in (self.gm, self.super_user):
+            body = self.login(u.id).get("/archives").get_data(as_text=True)
+            self.assertIn("甲档案", body)
+            self.assertIn("技术部档案", body)
+            self.assertEqual(self.login(u.id).get(f"/archives/{t.id}/download").status_code, 200)
+
+    def test_all_departments_open(self):
+        client = self.login(self.staff_d2.id)
+        body = client.get("/archives").get_data(as_text=True)
+        self.assertEqual(client.get("/archives").status_code, 200)
+        self.assertIn("上传档案", body)
+        resp = self.upload(client, "非销售部门档案")
+        self.assertEqual(resp.status_code, 302)
+        self.assertIsNotNone(self.archive_of("非销售部门档案"))
+
+    def test_invalid_category_and_delete(self):
+        client = self.login(self.staff_a.id)
+        bad = client.post("/archives/upload", data={
+            "title": "非法类别", "category": "不存在的类别",
+            "file": (io.BytesIO(b"x"), "x.pdf"),
+        }, content_type="multipart/form-data")
+        self.assertEqual(bad.status_code, 302)
+        self.assertIsNone(self.archive_of("非法类别"))
+        self.upload(client, "待作废档案")
+        arc = self.archive_of("待作废档案")
+        self.assertEqual(client.post(f"/archives/{arc.id}/delete").status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Archive, arc.id).status, "已作废")
+        self.assertNotIn("待作废档案",
+                         self.login(self.staff_a.id).get("/archives").get_data(as_text=True))
+
+    def test_dictionary_has_archive_category(self):
+        body = self.login(self.super_user.id).get("/admin").get_data(as_text=True)
+        self.assertIn("档案类别", body)
+
+
+class TestDeptLeaderLinkage(ArchiveBase):
+    def test_manager_role_syncs_dept_leader(self):
+        # 现有 mgr1 是部门经理且已由 init_db / 联动同步为负责人
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Dept, self.d1.id).leader_id, self.mgr1.id)
+        self.assertEqual(db.session.get(Dept, self.d2.id).leader_id, self.mgr2.id)
+
+        client = self.login(self.super_user.id)
+        # 新建部门经理账号 → 自动成为部门负责人
+        dept = Dept(name="ARC工程部", sort=60, status="启用")
+        db.session.add(dept); db.session.commit()
+        resp = client.post("/admin/users", data={
+            "username": "arc_newmgr", "real_name": "新经理", "password": "123456",
+            "dept_id": str(dept.id), "role_id": str(self.roles[DEPT_MANAGER].id),
+        })
+        self.assertEqual(resp.status_code, 302)
+        new_mgr = User.query.filter_by(username="arc_newmgr").one()
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Dept, dept.id).leader_id, new_mgr.id)
+
+        # 角色改为员工 → 自动解除负责人
+        client.post(f"/admin/users/{new_mgr.id}/edit", data={
+            "real_name": "新经理", "email": "", "role_id": str(self.roles[STAFF].id),
+            "dept_id": str(dept.id),
+        })
+        db.session.expire_all()
+        self.assertIsNone(db.session.get(Dept, dept.id).leader_id)
+
+        # 负责人页面指派员工 → 自动提升为部门经理
+        client.post(f"/admin/depts/{dept.id}/leader",
+                    data={"leader_id": str(self.staff_d2.id)})
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Dept, dept.id).leader_id, self.staff_d2.id)
+        self.assertEqual(db.session.get(User, self.staff_d2.id).role_id,
+                         self.roles[DEPT_MANAGER].id)
+        # 清理测试账号/部门
+        User.query.filter_by(username="arc_newmgr").delete()
+        db.session.get(User, self.staff_d2.id).role_id = self.roles[STAFF].id
+        dept.leader_id = None
+        db.session.delete(dept)
+        db.session.commit()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

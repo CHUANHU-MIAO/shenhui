@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}档案管理工作台{% endblock %}
+{% block crumb %}<span>档案管理</span><i>/</i><b>档案管理工作台</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>档案管理工作台</h1>
+  </div>
+</div>
+
+<div class="card">
+  <h2>上传档案</h2>
+  <form method="post" action="{{ url_for('archives.upload') }}" enctype="multipart/form-data" class="mt8">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid cols-4">
+      <div class="field">
+        <label>档案名称 <span class="req">*</span></label>
+        <input name="title" required maxlength="200" placeholder="请输入档案名称">
+      </div>
+      <div class="field">
+        <label>档案类别 <span class="req">*</span></label>
+        <select name="category" required>
+          <option value="">请选择档案类别</option>
+          {% for value, label in categories %}
+          <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>档案文件 <span class="req">*</span></label>
+        <input type="file" name="file" required>
+      </div>
+      <div class="field">
+        <label>备注</label>
+        <input name="remark" maxlength="500" placeholder="选填">
+      </div>
+    </div>
+    <button class="btn sm mt8" type="submit">上传档案</button>
+  </form>
+</div>
+
+<form method="get" class="fbar" role="search" aria-label="档案筛选">
+  <div class="fb-i">
+    <select name="category" aria-label="档案类别">
+      <option value="">全部类别</option>
+      {% for value, label in categories %}
+      <option value="{{ value }}" {{ 'selected' if category == value }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="fb-i grow">
+    <input name="q" value="{{ keyword }}" placeholder="档案名称 / 编号 / 上传人" aria-label="关键词">
+  </div>
+  <button class="btn sm" type="submit">筛选</button>
+  <a class="btn ghost sm" href="{{ url_for('archives.index') }}">重置</a>
+</form>
+
+<div class="card flush">
+  <div class="card-titlerow">
+    <h2>档案清单 <span class="muted small">共 {{ total }} 份</span></h2>
+  </div>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr>
+        <th style="width:130px">档案编号</th>
+        <th style="min-width:200px">档案名称</th>
+        <th style="width:110px">档案类别</th>
+        <th style="width:100px">所属部门</th>
+        <th style="width:100px">上传人</th>
+        <th style="width:140px">上传时间</th>
+        <th style="min-width:160px">文件</th>
+        <th style="width:220px">操作</th>
+      </tr></thead>
+      <tbody>
+      {% for a in archives %}
+        {% set att = attachments.get(a.id) %}
+        <tr>
+          <td class="mono nowrap">{{ a.archive_no }}</td>
+          <td>
+            <b>{{ a.title }}</b>
+            {% if a.remark %}<div class="sub2">{{ a.remark }}</div>{% endif %}
+          </td>
+          <td class="nowrap">{{ category_label(a.category) }}</td>
+          <td class="nowrap">{{ a.dept.name if a.dept else '—' }}</td>
+          <td class="nowrap">{{ a.owner_name or (a.owner.real_name if a.owner else '—') }}</td>
+          <td class="nowrap">{{ a.created_at.strftime('%Y-%m-%d %H:%M') if a.created_at else '—' }}</td>
+          <td>
+            {% if att %}
+            <a href="{{ url_for('archives.download', aid=a.id) }}" target="_blank">{{ att.original_name }}</a>
+            
+            {% else %}<span class="muted small">—</span>{% endif %}
+          </td>
+          <td class="actions nowrap">
+            {% if att %}
+            <a class="btn ghost sm" href="{{ url_for('archives.download', aid=a.id) }}">下载</a>
+            <details style="display:inline-block">
+              <summary class="btn ghost sm">生成下载链接</summary>
+              <form method="post" action="{{ url_for('archives.create_share', aid=a.id) }}" class="mt8">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="field"><label>有效期（小时，0=永久）</label><input name="hours" type="number" value="72" min="0"></div>
+                <div class="field"><label>提取码（可选）</label><input name="passcode" maxlength="16" placeholder="留空则无需提取码"></div>
+                <button class="btn sm mt8" type="submit">生成</button>
+              </form>
+            </details>
+            {% endif %}
+            <form method="post" action="{{ url_for('archives.delete', aid=a.id) }}" onsubmit="return confirm('确认作废档案 {{ a.archive_no }}？');" style="display:inline-block">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn link sm danger" type="submit">作废</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8" class="empty">暂无档案</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pager">
+    <span>第 {{ page }} / {{ pages }} 页 · 共 {{ total }} 份</span>
+    <span class="grow"></span>
+    {% if page > 1 %}
+    <a class="btn ghost sm" href="{{ url_for('archives.index', category=category, q=keyword, page=page-1) }}">上一页</a>
+    {% endif %}
+    {% if page < pages %}
+    <a class="btn ghost sm" href="{{ url_for('archives.index', category=category, q=keyword, page=page+1) }}">下一页</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mt16">
+  <h2>已生成的下载链接</h2>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr>
+        <th>档案文件</th>
+        <th>下载链接</th>
+        <th style="width:140px">有效期至</th>
+        <th style="width:80px">提取码</th>
+        <th style="width:80px">状态</th>
+        <th style="width:80px">操作</th>
+      </tr></thead>
+      <tbody>
+      {% for sh in shares %}
+        {% set att = sh.attachment %}
+        <tr>
+          <td>{{ att.original_name if att else '—' }}</td>
+          <td class="mono small">
+            <a href="{{ url_for('archives.public_file', token=sh.token) }}" target="_blank">{{ url_for('archives.public_file', token=sh.token, _external=True) }}</a>
+          </td>
+          <td class="nowrap">{{ sh.expires_at.strftime('%Y-%m-%d %H:%M') if sh.expires_at else '永久' }}</td>
+          <td>{{ sh.passcode or '无' }}</td>
+          <td><span class="badge {{ 'ok' if sh.status == '有效' else '' }}">{{ sh.status }}</span></td>
+          <td>
+            {% if sh.status == '有效' %}
+            <form method="post" action="{{ url_for('archives.revoke_share', sid=sh.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn ghost sm" type="submit">失效</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="empty">暂无下载链接</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

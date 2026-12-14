@@ -7,7 +7,7 @@
 <div class="page-head">
   <div>
     <h1>{{ '编辑时效文件' if item else '登记时效文件' }}</h1>
-    <div class="sub">带 <span class="req">*</span> 为必填。有效期留空视为长期有效；到期前 30 天进入提醒窗口，出现在首页待办。</div>
+    
   </div>
 </div>
 
@@ -16,7 +16,7 @@
   {% if request.args.get('embed') %}<input type="hidden" name="embed" value="1">{% endif %}
 
   <div class="fsec">
-    <div class="fsh"><span class="n">1</span>文件信息<span class="hint">编号留空时保存自动生成</span></div>
+    <div class="fsh"><span class="n">1</span>文件信息</div>
     <div class="form-grid cols-3">
       <div class="field"><label>编号</label><input name="item_no" value="{{ get('item_no', default_no) }}"></div>
       <div class="field"><label>文件名称 <span class="req">*</span></label><input name="name" value="{{ get('name') }}" required></div>
@@ -32,7 +32,7 @@
   </div>
 
   <div class="fsec">
-    <div class="fsh"><span class="n">2</span>有效期与保管<span class="hint">有效期至留空 = 长期有效</span></div>
+    <div class="fsh"><span class="n">2</span>有效期与保管</div>
     <div class="form-grid cols-3">
       <div class="field"><label>发证日</label><input type="date" name="issue_date" value="{{ get('issue_date') or '' }}"></div>
       <div class="field"><label>有效期至</label><input type="date" name="expiry_date" value="{{ get('expiry_date') or '' }}"></div>
@@ -49,7 +49,7 @@
     <div class="fsh"><span class="n">3</span>申报说明与附件</div>
     <div class="form-grid cols-3">
       <div class="field full">
-        <label>申报说明 <span class="muted small">换证 / 年审要求、经办备注；AI 辅助申报会读取此内容</span></label>
+        <label>申报说明 <span class="muted small"></span></label>
         <textarea name="apply_note" placeholder="例：有效期届满前 3 个月向发证机关提出换证申请，经营品种与范围不变，需附上一周期合规情况说明。">{{ get('apply_note') }}</textarea>
       </div>
       <div class="field full">
@@ -67,7 +67,7 @@
     <button class="btn" type="submit">保存</button>
     <a class="btn ghost" href="{{ url_for('expiry.list_expiry') }}" onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
     <div class="grow"></div>
-    <span class="muted small">到期后会出现在首页待办，不依赖人工盯表</span>
+    
   </div>
 </form>
 {% endblock %}

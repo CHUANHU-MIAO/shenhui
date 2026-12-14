@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>离职交接 · {{ leaving.real_name }}</h1>
-    <div class="sub">名下 <b>{{ owned|length }}</b> 家私有客户 · 可一键移交、一键释放，或勾选逐条分配</div>
+    
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('crm.board') }}">返回看板</a></div>
 </div>
@@ -62,7 +62,7 @@
     <div class="frow"><label style="display:inline-flex;align-items:center;gap:6px">
       <input type="checkbox" name="freeze" value="1"> 同时冻结该员工账号
     </label></div>
-    <p class="muted">不勾选任何客户 = 处理名下全部客户；勾选后仅处理所选客户。</p>
+    
   </div>
   <div class="fcatch"><button class="btn" type="submit" onclick="return confirm('确认执行交接？操作不可撤销。')">执行交接</button></div>
   </form>

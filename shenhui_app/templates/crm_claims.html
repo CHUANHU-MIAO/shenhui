@@ -7,8 +7,7 @@
 <div class="page-head">
   <div>
     <h1>认领审批</h1>
-    <div class="sub">员工申请按部门权限进入队列；经理看本部门，总经理与超管看全部。
-      审批通过后客户转私有，并为申请人生成“首次跟进”站内待办。</div>
+    
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a></div>
 </div>
@@ -16,9 +15,7 @@
 {% if my_release_rows %}
 <section class="card" aria-label="我的待审批释放申请">
   <h2>我的待审批释放申请</h2>
-  <p class="muted small" style="margin:-6px 0 12px">
-    释放申请提交后、经理审批前可随时撤回；撤回后客户归属保持不变。
-  </p>
+  
   <div class="tbl-wrap">
     <table class="tbl">
       <thead><tr><th>客户</th><th>释放原因</th><th>申请时间</th><th class="right">操作</th></tr></thead>
@@ -83,7 +80,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div>
         <b>批量处理</b>
-        <span class="muted small">勾选左侧多条后执行；驳回原因对本次勾选统一生效。</span>
+        
       </div>
       <input name="opinion" maxlength="500" placeholder="驳回原因（驳回时必填）">
       <button class="btn sm" type="submit" name="action" value="approve"
@@ -229,7 +226,7 @@
         <input type="hidden" name="opinion" value="同意认领">
         <button class="btn" type="submit">同意认领</button>
       </form>
-      <span class="muted small">驳回原因在左侧行内填写，便于逐条说明。</span>
+      
     </div>
     {% if snapshot.sla and snapshot.sla.overdue %}
     <details class="reject-pop" open>

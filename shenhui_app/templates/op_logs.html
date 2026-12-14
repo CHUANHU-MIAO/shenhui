@@ -1,5 +1,4 @@
 {% extends "settings_base.html" %}
-{% block page_sub %}全平台操作留痕，按时间倒序 · 仅展示最近 300 条 · 审计口径以数据库为准，不受本页条数限制{% endblock %}
 {% block settings_body %}
 <div class="card flush">
   <div class="tbl-wrap tbl-scroll">
@@ -27,7 +26,7 @@
       <div class="empty">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h4"/></svg>
         <p>暂无操作记录</p>
-        <span>登录、登记、修改、作废等动作都会自动留痕</span>
+        
       </div>
     </td></tr>{% endfor %}</tbody>
   </table>

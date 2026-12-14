@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>供应商维护</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家供应商{% if filters.get('q') or filters.get('status') %} · 已按筛选条件过滤{% endif %} · 采购合同的对方主体，与客户档案同为主数据唯一来源</div>
+    
   </div>
   <div class="act">
     {% if current_user.has_permission('supplier','edit') %}
@@ -70,7 +70,7 @@
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8h11v8H3z"/><path d="M14 11h4l3 3v2h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg>
           <p>没有符合条件的供应商</p>
-          <span>{% if filters.get('q') or filters.get('status') %}换个关键词，或清除筛选看全部 {{ total }} 家{% else %}登记采购合同时填写对方单位会自动建档，也可以在这里手动新建{% endif %}</span>
+
           {% if filters.get('q') or filters.get('status') %}<a class="btn sm ghost" href="{{ url_for('suppliers.list_suppliers') }}">清除筛选</a>{% endif %}
         </div>
       </td></tr>

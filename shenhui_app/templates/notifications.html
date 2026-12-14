@@ -7,10 +7,7 @@
 <div class="page-head">
   <div>
     <h1>站内待办</h1>
-    <div class="sub">
-      共 <b>{{ total }}</b> 条记录 · 未读 <b>{{ pending_count }}</b> 条
-      · 仅展示当前登录人的通知
-    </div>
+    
   </div>
   <div class="act">
     {% if pending_count %}
@@ -131,7 +128,7 @@
           <a class="btn sm ghost" href="{{ url_for('notifications.inbox') }}">清除筛选</a>
           {% else %}
           <p>暂无待办通知</p>
-          <span>协办变更、回收候选、智能体生成的待办会显示在这里</span>
+          
           {% endif %}
         </div>
       </td></tr>

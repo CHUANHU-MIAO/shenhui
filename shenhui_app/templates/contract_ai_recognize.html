@@ -9,7 +9,7 @@
 <div class="page-head">
   <div>
     <h1>AI 识别合同</h1>
-    {% if c %}<div class="sub">{{ c.contract_no }} · {{ c.name }}</div>{% endif %}
+    {% if c %}{% endif %}
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ back_url }}">返回</a>
@@ -19,7 +19,7 @@
 {% if not ai_ready %}
 <div class="card">
   <h2>AI 识别尚未就绪</h2>
-  <p class="muted">合同识别分两段：OCR 把扫描件变成文字（固定 DeepSeek 接口），再由对话模型归纳成标准字段。两段都需要配置：</p>
+  
   <ul style="line-height:1.9;margin:10px 0 14px">
     <li>启用开关：{{ '已开启' if ai_status.enabled else '未开启 —— 需在设置中启用 AI 识别' }}</li>
     <li>对话 API Key：{{ '已填' if ai_status.chat_key else '未填 —— 需在「对话 API」填写，可填任意大模型' }}</li>
@@ -28,7 +28,7 @@
   {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
   <a class="btn" href="{{ url_for('settings.ai_settings') }}">去系统设置配置</a>
   {% else %}
-  <p class="muted small">请联系超级管理员配置，配置刷新后本页会自动生效。</p>
+  
   {% endif %}
 </div>
 {% else %}
@@ -130,7 +130,6 @@
             <div class="field full">
               <label style="display:flex;align-items:center;gap:7px;font-weight:400;color:var(--ink-2)">
                 <input type="checkbox" name="auto_create_party" value="1" checked>
-                未匹配到档案时自动建档（销售→客户，采购→供应商；信息不全的会进首页待办提醒补全）
               </label>
               <div class="muted small" id="partyHint" style="margin-top:6px"></div>
             </div>

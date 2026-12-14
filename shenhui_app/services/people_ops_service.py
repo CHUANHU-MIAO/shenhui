@@ -155,7 +155,13 @@ def freeze_user(user, actor, reason="", snapshot=True):
         user.frozen_dept_id = user.dept_id
         user.frozen_grants = json.dumps(_user_grant_codes(user.id), ensure_ascii=False)
         user.frozen_at = datetime.now()
+    old_status = user.status
     user.status = USER_STATUS_FROZEN
+    from services import dept_leader_service as leader_svc
+    leader_svc.sync_user_leader(
+        user, previous_dept_id=user.dept_id, previous_role_id=user.role_id,
+        previous_status=old_status,
+    )
     write_log("冻结账号", "用户", user.username,
               reason or "离职/移除冻结，会话立即失效", operator=actor, ip="本机")
     db.session.commit()
@@ -202,7 +208,13 @@ def restore_user(user, actor, reason=""):
     user.frozen_dept_id = None
     user.frozen_grants = None
     user.frozen_at = None
+    old_status = user.status
     user.status = USER_STATUS_ACTIVE
+    from services import dept_leader_service as leader_svc
+    leader_svc.sync_user_leader(
+        user, previous_dept_id=user.dept_id, previous_role_id=user.role_id,
+        previous_status=old_status,
+    )
     write_log("恢复冻结账号", "用户", user.username,
               reason or "复核恢复，角色与授权按原配置复原", operator=actor, ip="本机")
     db.session.commit()
@@ -213,7 +225,13 @@ def disable_user(user, actor, reason=""):
     """停用账号（终态）：禁止登录、会话立即失效。"""
     if user is None:
         raise ValidationError("账号不存在")
+    old_status = user.status
     user.status = USER_STATUS_DISABLED
+    from services import dept_leader_service as leader_svc
+    leader_svc.sync_user_leader(
+        user, previous_dept_id=user.dept_id, previous_role_id=user.role_id,
+        previous_status=old_status,
+    )
     write_log("停用账号", "用户", user.username,
               reason or "账号停用，会话立即失效", operator=actor, ip="本机")
     db.session.commit()

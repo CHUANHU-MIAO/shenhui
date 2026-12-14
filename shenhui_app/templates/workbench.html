@@ -7,9 +7,7 @@
 <div class="page-head">
   <div>
     <h1>{% if tab == 'approvals' %}审批中心{% else %}今日工作台{% endif %}</h1>
-    <div class="sub">
-      待跟进、待审批、待处理、提醒集中在一页；所有操作均在服务端复查权限。
-    </div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('notifications.inbox') }}">站内待办</a>
@@ -25,7 +23,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
     </div>
     <div class="num">{{ followup_count }}<span class="unit">条</span></div>
-    <div class="sub">到期/超期的跟进计划（含旧 next_at 跟进）</div>
+    
   </a>
   <a class="stat v-warn" id="wb-card-approvals" data-count="{{ approval_count }}"
      href="{{ url_for('workbench.index', tab='approvals') }}">
@@ -34,7 +32,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 9h8M8 13h6"/><path d="M15.5 16.5l1.5 1.5 3-3"/></svg></span>
     </div>
     <div class="num">{{ approval_count }}<span class="unit">条</span></div>
-    <div class="sub">认领 {{ approval_kind_counts.claim }} · 释放 {{ approval_kind_counts.release }} · 移交 {{ approval_kind_counts.transfer }}</div>
+    
   </a>
   <a class="stat" id="wb-card-unread" data-count="{{ unread_count }}"
      href="{{ url_for('workbench.index', tab='todo') }}">
@@ -43,7 +41,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 4h12v16l-6-3-6 3z"/><path d="M9 9h6M9 12h4"/></svg></span>
     </div>
     <div class="num">{{ unread_count }}<span class="unit">条</span></div>
-    <div class="sub">仅本人站内未读通知</div>
+    
   </a>
   <a class="stat v-danger" id="wb-card-stale" data-count="{{ stale_count }}"
      href="{{ url_for('workbench.index', tab='reminders') }}">
@@ -52,7 +50,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5M4 19h16"/><path d="M7 15l3.5-4 3 2.5L18 7"/></svg></span>
     </div>
     <div class="num">{{ stale_count }}<span class="unit">家</span></div>
-    <div class="sub">超过 {{ stale_days }} 天未跟进（阈值可配置）</div>
+    
   </a>
 </div>
 
@@ -96,11 +94,7 @@
 {# ------------------------------------------------------------ 待跟进 #}
 {% if tab == 'followups' %}
 <section class="wb-panel" aria-labelledby="wb-tab-followups">
-  <div class="card wb-note">
-    <b>口径说明：</b>每位客户只取最新一条有效跟进记录（<code>status=active</code>），
-    优先显示 <code>planned</code> 的跟进计划；旧数据回退到 <code>next_at/next_date</code> 已到期或超期的记录。
-    没有下次跟进计划的客户不在这里重复出现，而是归入「提醒」的停滞与缺字段清单。
-  </div>
+  
   <div class="card flush">
     <div class="tbl-wrap tbl-scroll">
       <table>
@@ -156,19 +150,11 @@
   </nav>
 
   {% if approval_scope == 'mine' %}
-  <div class="card wb-note">
-    <b>待我处理：</b>本页只做待办提醒，不提供行内审批。点击「去审批」进入对应的审批工作台，
-    先查看客户快照、认领理由/申请说明与风险提示，再决定同意或驳回。服务端仍会逐条复查权限与状态。
-  </div>
+  
   {% elif approval_scope == 'submitted' %}
-  <div class="card wb-note">
-    <b>我发起的：</b>只展示当前账号本人提交、仍处于 pending 的认领、释放、移交申请。
-  </div>
+  
   {% else %}
-  <div class="card wb-note">
-    <b>历史：</b>按当前账号的审批可见范围，合并展示已处理认领、释放、移交，
-    按处理时间倒序取最近 100 条。
-  </div>
+  
   {% endif %}
 
   <div class="card flush" id="wb-approval-table">
@@ -276,7 +262,7 @@
         </tbody>
       </table>
     </div>
-    <div class="card-foot-note">回收候选的释放/延长/改派在「回收复核」页完成，本页只做集中提醒。</div>
+    
   </div>
   {% endif %}
 </section>
@@ -340,11 +326,7 @@
 {# ------------------------------------------------------------ 提醒 #}
 {% if tab == 'reminders' %}
 <section class="wb-panel" aria-labelledby="wb-tab-reminders">
-  <div class="card wb-note">
-    <b>提醒口径：</b>停滞客户 = 私有客户最近一次跟进时间早于阈值（当前 {{ stale_days }} 天，
-    可在系统设置调整；从未跟进也计入）。缺关键字段 = 税号或地区编码为空，需补齐主数据。
-    这两类是“没有跟进计划”时的兜底提醒，不与「待跟进」重复计数。
-  </div>
+  
 
   <div class="card flush">
     <div class="card-titlerow">

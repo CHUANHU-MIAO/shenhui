@@ -13,7 +13,7 @@
     <div class="meta">
       <span class="mono" style="font-family:var(--fm)">{{ contract.contract_no }}</span>
       <span class="sep"></span>
-      <span>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer_id) }}" style="color:inherit">{{ contract.customer.name }}</a><span class="muted small"> · 客户</span>{% elif contract.supplier %}<a href="{{ url_for('suppliers.supplier_detail', sid=contract.supplier_id) }}" style="color:inherit">{{ contract.supplier.name }}</a><span class="muted small"> · 供应商</span>{% else %}{{ contract.counterparty or '—' }}<span class="muted small"> · 未关联档案</span>{% endif %}</span>
+      <span>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer_id) }}" style="color:inherit">{{ contract.customer.name }}</a><span class="muted small"> · 客户</span>{% elif contract.supplier %}<a href="{{ url_for('suppliers.supplier_detail', sid=contract.supplier_id) }}" style="color:inherit">{{ contract.supplier.name }}</a>{% else %}{{ contract.counterparty or '—' }}<span class="muted small"> · 未关联档案</span>{% endif %}</span>
       <span class="sep"></span>
       <span>¥ {{ '{:,.2f}'.format(contract.amount or 0) }}</span>
       <span class="sep"></span>
@@ -37,7 +37,7 @@
 <div class="two-col wide">
   <div>
     <div class="card">
-      <h2>状态流转 <span class="muted small">当前：{{ contract.display_status }}</span></h2>
+      <h2>状态流转 <span class="muted small"></span></h2>
       <div class="steps">
         <div class="step {{ 'done' if idx > 0 else 'now' }}">
           <span class="b"><svg viewBox="0 0 12 12"><path d="M2 6.2l2.6 2.6L10 3.4"/></svg><span>1</span></span>待签署
@@ -84,10 +84,10 @@
         <dt>到期日期</dt><dd class="num">{{ contract.end_date or '长期' }}</dd>
         <dt>业务地区</dt><dd>{{ contract.region or '—' }}</dd>
         <dt>归属部门</dt><dd>{{ contract.dept.name if contract.dept else '—' }}</dd>
-        <dt>对方主体</dt><dd>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer.id) }}" style="color:var(--accent);font-weight:600">{{ contract.customer.name }}</a><span class="muted small"> · 客户档案</span>{% elif contract.supplier %}<a href="{{ url_for('suppliers.supplier_detail', sid=contract.supplier_id) }}" style="color:var(--accent);font-weight:600">{{ contract.supplier.name }}</a><span class="muted small"> · 供应商档案</span>{% else %}{{ contract.counterparty or '—' }}<span class="muted small"> · 未关联档案</span>{% endif %}</dd>
+        <dt>对方主体</dt><dd>{% if contract.customer %}<a href="{{ url_for('customers.customer_detail', cid=contract.customer.id) }}" style="color:var(--accent);font-weight:600">{{ contract.customer.name }}</a><span class="muted small"> · 客户档案</span>{% elif contract.supplier %}<a href="{{ url_for('suppliers.supplier_detail', sid=contract.supplier_id) }}" style="color:var(--accent);font-weight:600">{{ contract.supplier.name }}</a>{% else %}{{ contract.counterparty or '—' }}<span class="muted small"> · 未关联档案</span>{% endif %}</dd>
         {% set party_name = contract.customer.name if contract.customer else (contract.supplier.name if contract.supplier else '') %}
         {% if party_name and contract.counterparty and contract.counterparty != party_name %}
-        <dt>合同文本写法</dt><dd>{{ contract.counterparty }}<span class="muted small"> · 与档案名称不同，以合同文本为准</span></dd>
+        <dt>合同文本写法</dt><dd>{{ contract.counterparty }}</dd>
         {% endif %}
         <dt>扫描件</dt><dd>{{ attachments|length }} 份</dd>
         <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ contract.remark or '—' }}</dd>
@@ -134,16 +134,16 @@
           <span>{{ contract.start_date }} 生效</span><span>{{ contract.end_date }} 到期</span>
         </div>
       {% else %}
-        <div class="muted small" style="line-height:1.9">未填写生效日或到期日，无法计算履约进度。{% if rd is not none %}<br>距到期还有 <b class="num">{{ rd }}</b> 天。{% endif %}</div>
+        
       {% endif %}
     </div>
 
     <div class="card">
-      <h2>签约快照 <span class="muted small">签约时冻结的对方主体信息，主数据后续变更不回写这里</span></h2>
+      <h2>签约快照 </h2>
       {% if snapshot %}
         {% if contract.snapshot_stale %}
         <div style="margin-bottom:10px"><span class="badge danger">主数据已变更</span>
-          <span class="muted small" style="margin-left:6px">客户/供应商改名或改信用代码，请核对是否需补签补充协议</span></div>
+          </div>
         {% endif %}
         <dl class="dl">
           <dt>签约主体</dt><dd>{{ snapshot.get('name') or '—' }}</dd>
@@ -153,7 +153,7 @@
           <dt>快照时间</dt><dd class="num">{{ snapshot.get('captured_at') or (contract.snapshot_at.strftime('%Y-%m-%d %H:%M') if contract.snapshot_at else '—') }}</dd>
         </dl>
       {% else %}
-        <div class="muted small">尚未生成快照（合同还未关联客户或供应商档案）。</div>
+        
       {% endif %}
     </div>
 

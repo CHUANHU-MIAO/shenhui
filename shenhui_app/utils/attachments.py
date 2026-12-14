@@ -18,6 +18,7 @@ CATEGORY_FOLDER = {
     "customer": "客户资料",
     "followup": "客户跟进",
     "contribution": "贡献文件",
+    "archive": "档案文件",
 }
 
 

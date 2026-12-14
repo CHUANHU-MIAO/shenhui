@@ -107,13 +107,14 @@ def create_app(config_class=Config):
     from blueprints.notifications import bp as notifications_bp
     # 今日工作台 / 审批中心：聚合待跟进、待审批、待处理、提醒，行内动作复用现有服务
     from blueprints.workbench import bp as workbench_bp
+    from blueprints.archives import bp as archives_bp
 
     for bp in (
         auth_bp, dashboard_bp, contracts_bp, expiry_bp,
         customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
         employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
         custom_fields_bp, crm_bp, crm_export_bp, samples_bp, grants_bp,
-        attachments_bp, notifications_bp, workbench_bp, dupcheck_bp,
+        attachments_bp, notifications_bp, workbench_bp, archives_bp, dupcheck_bp,
     ):
         app.register_blueprint(bp)
 

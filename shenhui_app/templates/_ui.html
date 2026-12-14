@@ -8,6 +8,6 @@
     <span class="upload-name is-empty" data-empty="{{ empty }}">{{ empty }}</span>
     {% if caller is defined %}{{ caller() }}{% endif %}
   </div>
-  {% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
+  {% if hint %}{% endif %}
 </div>
 {% endmacro %}

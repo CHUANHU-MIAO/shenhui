@@ -6,7 +6,7 @@
 <h1 class="mb16">合同 CSV 导入</h1>
 <div class="card">
   <h2>选择文件 <span class="muted small">CSV · 首行为表头</span></h2>
-  <p class="muted small" style="line-height:1.9">支持列名：编号、合同名称、对方单位、类型、金额、签订日、起始日、到期日、状态、地区、责任人、备注。日期支持 2026-01-15 / 2026/1/15 / 2026年1月15日 / Excel 序列号。</p>
+  
   <form method="post" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% call file_upload('file', 'csvFile', accept='.csv', required=True, empty='未选择 CSV 文件') %}

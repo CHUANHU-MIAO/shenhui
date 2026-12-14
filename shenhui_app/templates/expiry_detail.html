@@ -85,7 +85,7 @@
           <span>{{ item.issue_date }} 发证</span><span>{{ item.expiry_date }} 到期</span>
         </div>
       {% else %}
-        <div class="muted small" style="line-height:1.9">该文件为长期有效或未填写有效期，不参与到期预警。</div>
+        
       {% endif %}
     </div>
 
@@ -123,16 +123,7 @@
       {% endif %}
     </div>
 
-    <div class="card">
-      <h2>提醒口径 <span class="muted small">按到期日自动分级，不用人工盯表</span></h2>
-      <ul class="hint-list">
-        <li><span class="badge danger">已过期</span> 到期日已过，出现在首页待办首位</li>
-        <li><span class="badge danger">紧急</span> 距到期 ≤ 3 天</li>
-        <li><span class="badge warn">预警</span> 距到期 ≤ 10 天</li>
-        <li><span class="badge gold">临期</span> 距到期 ≤ 30 天</li>
-        <li><span class="badge ok">正常</span> 距到期 &gt; 30 天；无有效期记为长期</li>
-      </ul>
-    </div>
+    
   </div>
 </div>
 {% endblock %}

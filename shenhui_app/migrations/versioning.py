@@ -64,7 +64,8 @@ CLAIM_REASON_RELEASE_TIME_REVISION = "0021_claim_reason_release_time"
 CUSTOMER_HEALTH_SCORES_REVISION = "0022_customer_health_scores"
 CUSTOMER_IMPORT_JOBS_REVISION = "0023_customer_import_jobs"
 USER_LOGIN_LOCK_REVISION = "0024_user_login_lock"
-HEAD_REVISION = USER_LOGIN_LOCK_REVISION
+ARCHIVE_MANAGEMENT_REVISION = "0025_archive_management"
+HEAD_REVISION = ARCHIVE_MANAGEMENT_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -109,6 +110,7 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     CUSTOMER_HEALTH_SCORES_REVISION,  # 0022_customer_health_scores
     CUSTOMER_IMPORT_JOBS_REVISION,  # 0023_customer_import_jobs
     USER_LOGIN_LOCK_REVISION,  # 0024_user_login_lock
+    ARCHIVE_MANAGEMENT_REVISION,  # 0025_archive_management
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -473,6 +475,12 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "upgrade",
                     "库停在 0023，执行 0024 的用户连续登录失败计数与临时锁定"
                     "截止时间（原生 PostgreSQL 幂等加列）",
+                )
+            if probe.revision == USER_LOGIN_LOCK_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0024，执行 0025 的档案管理工作台表 archives"
+                    "（幂等建表/索引）并按启用部门经理账号回填 depts.leader_id",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

@@ -10,7 +10,7 @@
 <div class="page-head">
   <div>
     <h1>应收账款</h1>
-    <div class="sub">应收余额 = 合同额 − 有效收款，从明细实时计算，不存冗余字段 · 开票与收款分别登记，互不替代 · 未收合计 <b class="money-inline" style="color:var(--gold)">¥ {{ '{:,.2f}'.format(total_balance) }}</b></div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('receivables.invoice_ocr_page') }}" title="上传发票扫描件，OCR 识别后自动填表">OCR 识别发票</a>
@@ -27,7 +27,7 @@
       <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 18V9M9.5 18V5M15 18v-6M20.5 18v-9"/></svg></span>
     </div>
     <div class="num" style="font-size:19px">{% if amount %}{{ '{:,.2f}'.format(amount) }}{% else %}<span style="color:var(--ink-4)">0.00</span>{% endif %}</div>
-    <div class="sub">{% if bucket == '未逾期' and no_due %}应收余额（另有 {{ '{:,.2f}'.format(no_due) }} 无到期日）{% else %}应收余额（元）{% endif %}</div>
+    
   </div>
   {% endfor %}
 </div>
@@ -65,7 +65,7 @@
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 18V9M9.5 18V5M15 18v-6M20.5 18v-9"/></svg>
           <p>还没有可统计的合同</p>
-          <span>登记合同并录入收款后，这里按到期日自动分桶</span>
+
         </div>
       </td></tr>
     {% endfor %}

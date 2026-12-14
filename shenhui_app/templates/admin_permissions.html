@@ -8,7 +8,7 @@
 <div class="page-head">
   <div>
     <h1>权限设置</h1>
-    <div class="sub">部门 × 模块 × 动作 · 进页即可编辑，改完点底部「保存权限」生效</div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回部门与账号</a>
@@ -17,7 +17,7 @@
 
 <div class="card">
   <div class="card-titlerow">
-    <h2>部门类型模板 <span class="muted small">选类型 → 自动套用，取代逐格勾选</span></h2>
+    <h2>部门类型模板 </h2>
     <button class="btn ghost sm" type="button" id="tplAll">全部按类型套用</button>
   </div>
   <div class="tpl-grid">
@@ -29,15 +29,12 @@
     </div>
     {% endfor %}
   </div>
-  <p class="muted small" style="margin:10px 0 0">
-    模板只决定默认勾选：套用后仍可逐格微调。部门行显示「已微调 N 处」表示与模板不一致。
-    套用先只改页面，「保存权限」才写库；需要一次性覆盖全部部门时用底部第二个按钮。
-  </p>
+  
 </div>
 
 <div class="card">
   <div class="card-titlerow">
-    <h2>权限矩阵 <span class="muted small">查看未开时，同模块的编辑自动关闭并锁定</span></h2>
+    <h2>权限矩阵 </h2>
     <div class="card-tools"><button class="btn ghost sm" type="button" data-card-toggle="permTable">展开全部</button><button class="btn ghost sm" type="button" id="resetAll">恢复为已保存</button></div>
   </div>
   <form id="permForm" method="post" action="{{ url_for('admin.save_permissions') }}">
@@ -96,7 +93,7 @@
               onclick="return confirm('按各部门当前类型覆盖全部权限并立即保存？这会丢掉手工微调。');">
         按类型套用并立即保存
       </button>
-      <span class="muted small">「取消修改」恢复成进入本页时的状态；矩阵只影响非超管账号</span>
+      
     </div>
   </form>
 

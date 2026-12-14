@@ -7,7 +7,7 @@
 <div class="page-head">
   <div>
     <h1>客户维护</h1>
-    <div class="sub">共 <b>{{ total }}</b> 家客户{% if has_filter %} · 已按筛选条件过滤{% endif %} · 客户与供应商是主数据唯一来源，合同只存外键与签约快照</div>
+    <div class="sub">共 <b>{{ total }}</b> 家客户{% if has_filter %} · 已按筛选条件过滤{% endif %}</div>
   </div>
   <div class="act">
     {% if current_user.has_permission('customer','edit') %}
@@ -241,7 +241,7 @@
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="8" r="3.4"/><path d="M3.5 19c.5-3.2 2.8-5 5.5-5s5 1.8 5.5 5"/><path d="M16.5 8.5h4M18.5 6.5v4"/></svg>
           <p>没有符合条件的客户</p>
-          <span>{% if has_filter %}换个关键词、范围或阶段，也可以清除筛选{% else %}登记合同时填写对方单位会自动建档，也可以在这里手动新建{% endif %}</span>
+
           {% if has_filter %}<a class="btn sm ghost" href="{{ url_for('customers.list_customers') }}">清除筛选</a>{% endif %}
         </div>
       </td></tr>

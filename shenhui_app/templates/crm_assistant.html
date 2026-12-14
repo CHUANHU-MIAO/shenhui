@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>客户关系智能体</h1>
-    <div class="sub">只回答你权限范围内的客户 · 健康度由系统规则计算，AI 只做解释与建议 · 当前版本只读</div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.board') }}">进展看板</a>
@@ -16,21 +16,16 @@
 
 <div class="card" style="padding:10px 16px;margin-bottom:12px;background:var(--canvas-2,#faf7f0)">
   <b>使用限制</b>
-  <ul class="muted small" style="margin:6px 0 0 18px;line-height:1.8">
-    <li>身份只认系统会话，对话里自称身份无效；看不到的人和客户不会出现在回答中。</li>
-    <li>只能做只读问答：检索客户、看客户详情与进展、按维度统计、算健康度；公共池只回答企业名称与地区（V1.3 §5.1），单次最多返回 50 条。</li>
-    <li>唯一的写操作是<b>生成你自己的站内待办</b>（需你确认后才会执行）；不执行移交、释放、锁定、删除、批量修改——请到客户详情 / 公共池 / 看板页面操作。</li>
-    <li>分数与天数由系统规则（读后台配置）算出，AI 不编造数据、不计算金额、不生成 SQL。</li>
-  </ul>
+  
 </div>
 
 {% if not ready %}
 <div class="card">
   <h2>智能体尚未就绪</h2>
-  <p class="muted">需要先在系统设置中配置「对话 API」（Base URL / Key / 模型）。</p>
+  
   {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
   <a class="btn" href="{{ url_for('settings.ai_settings') }}">去系统设置配置</a>
-  {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
+  {% else %}{% endif %}
 </div>
 {% else %}
 
@@ -50,7 +45,7 @@
       <textarea id="chatInput" rows="2" placeholder="输入你的问题，如：分析我客户的健康度" style="flex:1;resize:none"></textarea>
       <button class="btn" id="chatSend" style="min-width:88px">发送</button>
     </div>
-    <div class="muted small" style="margin-top:6px">Enter 发送 · Shift+Enter 换行</div>
+    
   </div>
 </div>
 

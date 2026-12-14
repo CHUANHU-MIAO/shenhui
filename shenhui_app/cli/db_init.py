@@ -451,6 +451,9 @@ def init_db():
             db.session.add(Role(name=name, remark=remark))
     db.session.flush()
     normalize_roles()
+    from services import dept_leader_service as leader_svc
+    leader_svc.sync_all_existing()
+    db.session.flush()
 
     # 字典默认项：只补不存在的，不覆盖企业已经改过的显示名/排序/状态
     for category, values in DICT_DEFAULTS.items():

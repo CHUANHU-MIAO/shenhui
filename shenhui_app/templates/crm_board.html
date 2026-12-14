@@ -6,10 +6,7 @@
 <div class="page-head">
   <div>
     <h1>客户维护看板</h1>
-    <div class="sub">
-      共 <b>{{ total }}</b> 家可见客户 · 超过 <b>{{ stale_days }}</b> 天无进展视为停滞 ·
-      数据范围：{{ scope_label }} · 本期口径 {{ overview.period_days }} 天
-    </div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.map_page') }}">客户分布地图</a>
@@ -23,22 +20,22 @@
   <div class="stat">
     <div class="label">可见客户</div>
     <div class="num">{{ total }}</div>
-    <div class="sub">本期新增 <b>{{ overview.new_in_period }}</b> 家</div>
+    
   </div>
   <div class="stat v-danger">
     <div class="label">进展停滞</div>
     <div class="num">{{ stale_count }}</div>
-    <div class="sub">阈值 {{ stale_days }} 天（可在系统设置调整）</div>
+    
   </div>
   <div class="stat v-ok">
     <div class="label">维护正常</div>
     <div class="num">{{ healthy_count }}</div>
-    <div class="sub">含近期有进展或未超阈值</div>
+    
   </div>
   <div class="stat v-gold">
     <div class="label">本期释放</div>
     <div class="num">{{ releases.count }}</div>
-    <div class="sub">按释放时点原部门统计（C5）</div>
+    
   </div>
 </div>
 
@@ -47,21 +44,11 @@
 <div class="card" id="health-rules" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
     <b>健康度规则</b>
-    <span class="muted" style="margin-left:8px">
-      维度可增删、改名、启停并独立配置参数；当前 {{ health_dimensions|length }} 条
-    </span>
+    
   </div>
   <div style="padding:14px 16px 4px">
-    <p class="muted small" style="margin-top:0">
-      每条启用维度按权重计分，单条权重 0～100；总分最高 100，四级边界为
-      健康 ≥ <b>{{ health_config.levels[0]|int }}</b>、关注 ≥
-      <b>{{ health_config.levels[1]|int }}</b>、预警 ≥
-      <b>{{ health_config.levels[2]|int }}</b>，低于预警为停滞。
-    </p>
-    <div class="muted small" style="margin:0 0 8px;display:grid;grid-template-columns:1.1fr 150px 72px 90px minmax(300px,2fr) 56px 56px minmax(100px,.8fr);gap:10px">
-      <span>名称</span><span>指标</span><span>权重</span><span>排序</span>
-      <span>参数</span><span>启用</span><span>删除</span><span></span>
-    </div>
+    
+    
 
     {% for dim in health_dimensions %}
     <form method="post" action="{{ url_for('crm.health_dimension_save') }}"
@@ -197,7 +184,7 @@
 <div class="two-col">
   <div class="card">
     <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-      <b>客户总量与新增</b><span class="muted" style="margin-left:8px">按阶段 / 部门 / 时间段</span>
+      <b>客户总量与新增</b>
     </div>
     <div style="padding:14px 16px">
       <div class="bar-row"><span>客户总量</span><div class="bar"><i style="width:100%"></i></div><div class="right"><b>{{ overview.total }}</b></div></div>
@@ -234,7 +221,7 @@
 {# ---------------------------------------------------------- 板块对比 #}
 <div class="card flush" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-    <b>板块对比</b><span class="muted" style="margin-left:8px">国内 / 国外并列；未分类单列，不参与对比（C1）</span>
+    <b>板块对比</b>
   </div>
   <div class="tbl-wrap">
     <table>
@@ -264,7 +251,7 @@
 {# ---------------------------------------------------------- 阶段分布 #}
 <div class="card" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-    <b>阶段分布</b><span class="muted" style="margin-left:8px">六阶段占比（R1-5）</span>
+    <b>阶段分布</b>
   </div>
   <div style="padding:14px 16px">
     {% for st in stages %}
@@ -280,7 +267,7 @@
 {# ---------------------------------------------------------- 跟进频次 #}
 <div class="card" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-    <b>跟进频次</b><span class="muted" style="margin-left:8px">只算有效进展；分母为当前有归属客户（C4）</span>
+    <b>跟进频次</b>
   </div>
   <div style="padding:14px 16px">
     <div class="bar-row">
@@ -293,12 +280,7 @@
       覆盖 {{ followups.customers }} 家有归属客户 / {{ followups.owners }} 名主负责人 ·
       有效进展累计 {{ followups.valid_records }} 条
     </div>
-    <div class="muted" style="margin-top:8px">
-      单客户平均跟进间隔：
-      <b>{{ followups.avg_interval_days if followups.avg_interval_days is not none else '—' }}</b>
-      {% if followups.avg_interval_days is not none %}天{% endif %}
-      （{{ followups.interval_customers }} 家有 2 条以上进展参与计算）
-    </div>
+    
   </div>
 </div>
 
@@ -306,7 +288,7 @@
 <div class="two-col" style="margin-top:14px">
   <div class="card">
     <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-      <b>本期释放</b><span class="muted" style="margin-left:8px">原因分布（本期 {{ releases.period_days }} 天）</span>
+      <b>本期释放</b>
     </div>
     <div style="padding:14px 16px">
       {% set max_reason = releases.by_reason | map(attribute='count') | max if releases.by_reason else 0 %}
@@ -317,7 +299,7 @@
         <div class="right"><b>{{ r.count }}</b></div>
       </div>
       {% else %}
-      <p class="muted">本期没有释放记录</p>
+      
       {% endfor %}
     </div>
   </div>
@@ -348,7 +330,7 @@
 {# ---------------------------------------------------------- 认领转化 #}
 <div class="card" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-    <b>认领转化</b><span class="muted" style="margin-left:8px">分母＝审批通过的认领单（C3）</span>
+    <b>认领转化</b>
   </div>
   <div style="padding:12px 16px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
     <form method="get" action="{{ url_for('crm.board') }}" style="display:flex;align-items:center;gap:8px">
@@ -361,10 +343,7 @@
       </select>
       <noscript><button class="btn ghost" type="submit">应用筛选</button></noscript>
     </form>
-    <span class="muted small">
-      当前：<b>{{ claim_window ~ ' 天内成交' if claim_window else '不限时间窗' }}</b>
-      （只影响下方的「认领后成交率」，分母仍是审批通过的认领单）
-    </span>
+    <span class="muted small">当前：<b>{{ claim_window ~ ' 天内成交' if claim_window else '不限时间窗' }}</b></span>
   </div>
   <div class="stats" style="grid-template-columns:repeat(5,minmax(0,1fr));padding:14px 16px">
     <div class="stat"><div class="label">本期认领数</div><div class="num">{{ claims.count }}</div></div>
@@ -374,7 +353,7 @@
     <div class="stat">
       <div class="label">审批通过率</div>
       <div class="num">{{ claims.approval_rate if claims.approval_rate is not none else '—' }}{% if claims.approval_rate is not none %}<small>%</small>{% endif %}</div>
-      <div class="sub">已出结论单数 {{ claims.approved + claims.rejected }}</div>
+      
     </div>
   </div>
   <div style="padding:0 16px 14px">
@@ -385,7 +364,7 @@
         <b>{{ claims.conversion_rate if claims.conversion_rate is not none else '—' }}{% if claims.conversion_rate is not none %}%{% endif %}</b>
       </div>
     </div>
-    <div class="muted">审批通过 {{ claims.approved }} 单中，认领后{% if claims.deal_window_days %}{{ claims.deal_window_days }} 天内{% else %}（不限时间窗）{% endif %}阶段变为成交 {{ claims.conversion_deals }} 单</div>
+    
   </div>
 </div>
 
@@ -418,10 +397,7 @@
   </div>
 </div>
 
-<div class="muted" style="margin-top:12px">
-  需要按地域查看客户分布？<a href="{{ url_for('crm.map_page') }}">查看客户地图</a>。
-  本页所有数字由服务层按登录人数据范围聚合，页面不重复计算口径（AGENTS §2.4 / R5-6）。
-</div>
+
 
 {% if health_dimensions is defined %}
 <script>

@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>授权点下发</h1>
-    <div class="sub">个人 / 角色 / 部门三层授权 · 个人优先于角色，角色优先于部门 · 每次授予/撤销与安全拒绝都写入操作日志</div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="#roles">按角色</a>
@@ -15,16 +15,11 @@
   </div>
 </div>
 
-<div class="flash success">
-  权限判定的依据是<strong>授权点编码</strong>（共 {{ total_codes }} 项）。同一编码按
-  <strong>个人 &gt; 角色 &gt; 部门</strong>取最高层的显式状态：上层撤销会压过下层授予，
-  上层已过期则继续看下层。部门矩阵决定"能用哪些模块"，授权点在矩阵之上决定动作范围。
-  仅超级管理员可写入，服务端同时校验自授、越权授权与数据范围。
-</div>
+
 
 <div class="card" id="roles">
   <div class="card-titlerow">
-    <h2>按角色 <span class="muted small">共 {{ roles|length }} 个角色</span></h2>
+    <h2>按角色 </h2>
   </div>
   <div class="tbl-wrap"><table>
     <thead><tr>
@@ -33,7 +28,7 @@
     </tr></thead>
     <tbody>
       {% for role in roles %}<tr>
-        <td><b>{{ role.name }}</b><div class="muted small">{{ role.remark or '角色授权点作用于该角色全部账号' }}</div></td>
+        <td><b>{{ role.name }}</b></td>
         <td class="num">{{ role_users.get(role.id, 0) }}</td>
         <td class="num">{{ role_counts.get(role.id, 0) }}</td>
         <td class="actions nowrap"><a class="btn link sm" href="{{ url_for('grants.role_detail', rid=role.id) }}">配置角色授权点</a></td>
@@ -44,7 +39,7 @@
 
 <div class="card" id="departments">
   <div class="card-titlerow">
-    <h2>按部门 <span class="muted small">共 {{ depts|length }} 个部门</span></h2>
+    <h2>按部门 </h2>
   </div>
   <div class="tbl-wrap"><table>
     <thead><tr>
@@ -53,7 +48,7 @@
     </tr></thead>
     <tbody>
       {% for dept in depts %}<tr>
-        <td><b>{{ dept.name }}</b><div class="muted small">部门授权点作用于当前归属该部门的账号</div></td>
+        <td><b>{{ dept.name }}</b></td>
         <td>{{ dept.dept_type or '—' }}</td>
         <td class="num">{{ dept_counts.get(dept.id, 0) }}</td>
         <td class="actions nowrap"><a class="btn link sm" href="{{ url_for('grants.dept_detail', did=dept.id) }}">配置部门授权点</a></td>
@@ -64,7 +59,7 @@
 
 <div class="card">
   <div class="card-titlerow">
-    <h2>按个人 <span class="muted small">共 {{ users|length }} 个账号</span></h2>
+    <h2>按个人 </h2>
   </div>
   <div class="tbl-wrap"><table>
     <thead><tr>
@@ -85,10 +80,6 @@
       </tr>{% else %}<tr><td colspan="7" class="muted small">暂无账号</td></tr>{% endfor %}
     </tbody>
   </table></div>
-  <p class="muted small mt8">
-    此处“生效授权点”是各层台账中已启用且未过期的数量，不等于员工最终权限；
-    最终权限由 <code>utils/context_factory.py</code> 按个人 &gt; 角色 &gt; 部门逐码解释。
-    负责人离职冻结时系统会记录授权快照，「复核恢复」按冻结前的配置原样复原。
-  </p>
+  
 </div>
 {% endblock %}

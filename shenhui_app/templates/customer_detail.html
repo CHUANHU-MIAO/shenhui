@@ -152,9 +152,9 @@
       <span>{{ health_trend[-1].date.isoformat() }}</span>
     </div>
     {% else %}
-    <div class="muted small">暂无每日快照；明天凌晨（04:00）任务运行后显示趋势。</div>
+    
     {% endif %}
-    <div class="muted small" style="margin-top:8px">每日 04:00 留档，改配置不影响历史。</div>
+    
   </div>
 
   <div class="c360-grid">
@@ -182,7 +182,7 @@
           {% endfor %}
         </ol>
         {% else %}
-        <div class="c360-empty">暂无客户历程。建档、跟进、阶段或归属变化后会自动汇入这里。</div>
+        <div class="c360-empty">暂无客户历程</div>
         {% endif %}
       </div>
 
@@ -200,7 +200,7 @@
         <div class="card mt16" style="border-color:var(--warn)">
           <b style="color:var(--warn)">是否升级为意向阶段？（V1.3 R5-4）</b>
           <div class="muted small" style="margin-top:4px">{{ upgrade_message }}</div>
-          <div class="muted small" style="margin-top:6px">待保存进展：{{ upgrade_prompt.way }} · {{ upgrade_prompt.content }} · 下次跟进 {{ upgrade_prompt.next_at }}</div>
+          
           <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" class="mt8" style="display:flex;gap:8px;flex-wrap:wrap">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="way" value="{{ upgrade_prompt.way }}">
@@ -235,10 +235,7 @@
                 更正原因：{{ f.correction_reason or '—' }}
               </span>
               {% if origin %}
-              <div class="muted small" style="margin-top:3px">
-                原内容（保留）：{{ origin.content or '—' }}
-                <span class="muted">（{{ origin.way or '—' }}，填写人 {{ origin.owner_name or '—' }}）</span>
-              </div>
+              
               {% endif %}
             </div>
             {% endif %}
@@ -279,7 +276,7 @@
                 <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">作废</button>
               </form>
               {% else %}
-              <span class="muted small" style="font-size:11.5px">由 {{ f.owner_name or '他人' }} 录入，仅本人/客户责任人可更正或作废</span>
+              
               {% endif %}
             </div>
             {% elif atts %}
@@ -355,8 +352,8 @@
           <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
             {% if linked_supplier %}
             同一单位也是供应商：<a href="{{ url_for('suppliers.supplier_detail', sid=linked_supplier.id) }}" style="color:var(--accent);font-weight:600">{{ linked_supplier.name }}</a>
-            <span class="muted small">（{{ linked_supplier.supplier_no }}，名称/信用代码/地址/地区双向同步）</span>
-            {% else %}<span class="muted">仅客户档案</span>{% endif %}
+            
+            {% else %}{% endif %}
           </dd>
           <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ customer.remark or '—' }}</dd>
         </dl>
@@ -436,11 +433,9 @@
           </div>
         </details>
         {% endif %}
-        <div class="muted small mt8">
-          关联为双向单条记录，不改变归属、不计业绩、不进回收与健康度统计；查看详情会再次校验对方客户的数据范围。
-        </div>
+        
         {% else %}
-        <div class="muted small">暂无关联客户。可在客户编辑页的「关联客户」区按名称 / 税号检索建立。</div>
+        
         {% endif %}
       </div>
 
@@ -505,7 +500,7 @@
           <span class="badge {{ 'ok' if s.approval_status=='已通过' else 'warn' if s.approval_status=='审批中' else 'danger' if s.approval_status in ['已拒绝','已撤销','已终止'] else '' }}">{{ s.approval_status or '—' }}</span>
         </div>
         {% else %}
-        <div class="muted small">暂无寄样记录（同步到该客户的样品快递审批后自动显示）</div>
+        
         {% endfor %}
       </div>
       {% endif %}
@@ -568,7 +563,7 @@
           </details>
           {% endif %}
         {% else %}
-        <div class="muted small mt8">协办关系由部门经理或总经理维护；协办人不可自行退出。</div>
+        
         {% endif %}
       </div>
 
@@ -590,14 +585,7 @@
           </div>
           {% endfor %}
         </div>
-        <div class="muted small">
-          {% if stage_history %}
-          {% set last_change = stage_history[0] %}
-          最近变更：{{ last_change.from_stage or '—' }} → {{ last_change.to_stage }}（{{ last_change.operator_name or '—' }}，{{ last_change.created_at.strftime('%Y-%m-%d %H:%M') if last_change.created_at else '—' }}）
-          {% else %}
-          尚无阶段流水，建档默认「线索」。
-          {% endif %}
-        </div>
+        
         {% if stage_history %}
         <details class="mt16" style="border-top:1px solid var(--line-2);padding-top:12px">
           <summary>查看阶段流水（{{ stage_history|length }}）</summary>
@@ -692,7 +680,7 @@
     <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
   </div>
   <div class="c360-dialog-body">
-    <p class="c360-dialog-note">先创建待办计划；完成后填写结果，可选择生成下一次计划，形成连续跟进闭环。</p>
+    
     <form method="post" action="{{ url_for('customers.create_followup_plan', cid=customer.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="owner_id" value="{{ current_user.id }}">
@@ -715,7 +703,7 @@
     <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
   </div>
   <div class="c360-dialog-body">
-    <p class="c360-dialog-note">跟进方式、内容摘要（不少于 10 字）和下次跟进时间均为必填。填写「已洽谈 / 已报价 / 已打样」类进展时，系统会先询问是否升级为意向阶段。</p>
+    
     <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="form-grid cols-2">
@@ -769,7 +757,7 @@
     <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
   </div>
   <div class="c360-dialog-body">
-    <p class="c360-dialog-note">只显示当前目标阶段需要的字段。普通阶段变更不改变归属；判为无效会按 V1.3 R1-13 释放到公共池无效客户区。</p>
+    
     <form method="post" action="{{ url_for('customers.change_stage', cid=customer.id) }}" id="stageChangeForm">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="form-grid cols-2">
@@ -815,7 +803,7 @@
   </div>
   <div class="c360-dialog-body">
     {% if direct_release_allowed %}
-    <div class="c360-danger-note">直接释放会立即清空主负责人和协办关系，客户进入公共客户池；原因会写入归属流水。此动作需要二次确认。</div>
+    
     <form method="post" action="{{ url_for('crm.release', cid=customer.id) }}"
           onsubmit="return confirm('确认直接释放该客户到公共客户池？此操作会立即变更归属。')">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -835,7 +823,7 @@
       </div>
     </form>
     {% elif apply_release_allowed %}
-    <div class="c360-danger-note">申请提交后进入部门经理审批；审批完成前客户归属和协办关系保持不变。</div>
+    
     <form method="post" action="{{ url_for('crm.release_apply', cid=customer.id) }}"
           onsubmit="return confirm('确认提交释放申请？审批完成前客户归属不会改变。')">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -866,10 +854,7 @@
     <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
   </div>
   <div class="c360-dialog-body">
-    <p class="c360-dialog-note">
-      申请提交后由本部门经理确认；审批完成前客户归属、协办关系与跟进记录均保持不变。
-      员工申请只能选择本部门内的启用员工。
-    </p>
+    
     {% if transfer_request_candidates %}
     <form method="post" action="{{ url_for('customers.transfer_request', cid=customer.id) }}"
           onsubmit="return confirm('确认提交移交申请？审批通过前客户归属不会改变。')">
@@ -904,7 +889,7 @@
       </div>
     </form>
     {% else %}
-    <div class="c360-empty">本部门暂无可接收该客户的启用员工，请先联系部门经理处理账号或归属。</div>
+    <div class="c360-empty">暂无可接收员工</div>
     {% endif %}
   </div>
 </dialog>
@@ -917,7 +902,7 @@
     <button class="c360-dialog-close" type="button" data-dialog-close aria-label="关闭">×</button>
   </div>
   <div class="c360-dialog-body">
-    <div class="c360-danger-note">此操作执行逻辑删除并保留历史：客户、协办、关联、跟进和阶段流水不会物理清除。操作会写入审计日志，且需要二次确认。</div>
+    
     <form method="post" action="{{ url_for('customers.delete_customer', cid=customer.id) }}"
           onsubmit="return confirm('确认逻辑删除该客户？删除后列表和详情不再显示，但历史记录仍保留。')">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

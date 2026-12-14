@@ -6,17 +6,17 @@
 <div class="page-head">
   <div>
     <h1>AI 助手</h1>
-    <div class="sub">用中文问合同、到期、应收欠款，系统查真实数据后回答；AI 只查询，不改数据。</div>
+    
   </div>
 </div>
 
 {% if not ready %}
 <div class="card">
   <h2>AI 助手尚未就绪</h2>
-  <p class="muted">需要先在系统设置中配置「对话 API」（Base URL / Key / 模型）。</p>
+  
   {% if current_user.is_authenticated and current_user.role and current_user.role.name == '超级管理员' %}
   <a class="btn" href="{{ url_for('settings.ai_settings') }}">去系统设置配置</a>
-  {% else %}<p class="muted small">请联系超级管理员配置。</p>{% endif %}
+  {% else %}{% endif %}
 </div>
 {% else %}
 
@@ -35,7 +35,7 @@
       <textarea id="chatInput" rows="2" placeholder="输入你的问题，如：下个月到期的合同有哪些？" style="flex:1;resize:none"></textarea>
       <button class="btn" id="chatSend" style="min-width:88px">发送</button>
     </div>
-    <div class="muted small" style="margin-top:6px">Enter 发送 · Shift+Enter 换行 · 示例问法会调用真实查询工具</div>
+    
   </div>
 </div>
 

@@ -1,5 +1,4 @@
 {% extends "settings_base.html" %}
-{% block page_sub %}OCR 取文字 + 对话模型归纳字段，两段地址与密钥都可分别填写 · 改完先保存再测试{% endblock %}
 {% block page_act %}<button class="btn" type="submit" form="aiForm">保存设置</button>{% endblock %}
 
 {% block settings_body %}
@@ -13,12 +12,7 @@
       <h2>OCR 接口（取文字）</h2>
       <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
     </div>
-    <p class="muted small" style="margin:-6px 0 14px">
-      官方地址 <code>https://api.deepseek.com/v1/tools/ocr</code>，multipart 表单字段固定为 <code>file</code> 和 <code>purpose</code>，
-      用 Bearer Key 鉴权。支持 PDF / Word / PPT / 图片，上限 100MB、1000 页、总时长 180 秒。
-      <code>text_recognition</code> 对纯文字 Word / PPT 直接提字，更快更省；<code>rich_layout_recognition</code> 逐页识别并保留版面标记，慢但细。
-      「送模型的页数」只限制交给对话模型归纳的前 N 页，OCR 仍识别全文，不影响识别结果。
-    </p>
+    
     <div class="form-grid cols-4">
       <div class="field"><label>启用 AI 识别</label><select name="ai_enabled"><option value="1" {{ 'selected' if s.ai_enabled=='1' }}>启用</option><option value="0" {{ 'selected' if s.ai_enabled!='1' }}>停用</option></select></div>
       <div class="field"><label>识别模式（purpose）</label>
@@ -32,7 +26,7 @@
       <div class="field full"><label>OCR 接口地址</label><input name="ai_ocr_url" value="{{ s.ai_ocr_url }}" placeholder="https://api.deepseek.com/v1/tools/ocr" class="mono"></div>
       <div class="field full"><label>OCR 专用 API Key（留空不修改）</label><input type="password" name="ai_ocr_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_ocr_api_key else '尚未填写，填 DeepSeek 平台的 API Key' }}"></div>
     </div>
-    <p class="muted small" style="margin:12px 0 0">建议 OCR 单独用一把 DeepSeek Key，和下面的对话 Key 分开：换对话模型时识别不会跟着失效。老库未填专用 Key 时会临时回退到对话 Key。</p>
+    
   </div>
   {% endif %}
 
@@ -41,11 +35,7 @@
       <h2>对话 API（归纳字段 / AI 助手）</h2>
       <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
     </div>
-    <p class="muted small" style="margin:-6px 0 14px">
-      OpenAI 兼容的 <code>/chat/completions</code> 接口。DeepSeek 官方 OpenAI 格式 Base URL 是
-      <code>https://api.deepseek.com</code>，当前模型名 <code>deepseek-flash</code> / <code>deepseek-v4-pro</code>；
-      旧模型名 <code>deepseek-chat</code> / <code>deepseek-reasoner</code> 如控制台仍支持也可填。换其他厂商时把地址和模型名一起改。
-    </p>
+    
     <div class="form-grid cols-4">
       <div class="field"><label>对话模型名称</label><input name="ai_model" value="{{ s.ai_model }}" placeholder="deepseek-flash" list="aiModels">
         <datalist id="aiModels"><option value="deepseek-flash"><option value="deepseek-v4-pro"><option value="deepseek-chat"><option value="deepseek-reasoner"><option value="qwen-plus"><option value="glm-4"></datalist>
@@ -65,11 +55,7 @@
       <div class="field full"><label>对话模型 Base URL</label><input name="ai_base_url" value="{{ s.ai_base_url }}" placeholder="https://api.deepseek.com" class="mono"></div>
       <div class="field full"><label>对话 API Key（留空不修改）</label><input type="password" name="ai_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_api_key else '尚未填写，填对话模型的 API Key' }}"></div>
     </div>
-    <p class="muted small" style="margin:12px 0 0">
-      建议：字段抽取填温度 <code>0</code>、思考强度 <code>none</code>，结果稳定且更快；助手对话可用 <code>0.6</code>。
-      最大输出留空即可（DeepSeek 非思考模式默认 8K，思考模式默认 64K）；思考强度只 DeepSeek 支持，其他模型请留空。
-      温度与最大输出留空时不会发给接口，兼容第三方模型。
-    </p>
+    
   </div>
 </form>
 
@@ -116,12 +102,12 @@
     </div>
   </div>
   {% else %}
-  <p class="muted small" style="margin:0">保存后点右上角按钮，分别验证「对话模型」与「OCR 接口」是否连通。测试只发一次极小的请求，按官方计费口径几乎不产生费用。</p>
+  
   {% endif %}
 </div>
 
 <div class="settings-savebar">
-  <span class="muted small grow">保存本页全部 AI 设置</span>
+  
   <button class="btn" type="submit" form="aiForm">保存设置</button>
 </div>
 {% endblock %}

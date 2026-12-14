@@ -1,5 +1,4 @@
 {% extends "settings_base.html" %}
-{% block page_sub %}单位信息、附件与时效类别、文件本地位置、备份与恢复{% endblock %}
 {% block page_act %}<button class="btn" type="submit" form="basicForm">保存设置</button>{% endblock %}
 
 {% block settings_body %}
@@ -21,10 +20,10 @@
       <div class="field full"><label>时效文件类别（用 | 分隔）</label><input name="expiry_categories" value="{{ s.expiry_categories }}"></div>
       {% endif %}
       <div class="field full"><label>第三处备份介质路径（选填）</label><input name="backup_mirror" value="{{ s.backup_mirror }}" placeholder="异地 / 移动硬盘挂载点，如 D:\shenhui-backup 或 /mnt/usb/shenhui">
-        <div class="muted small" style="margin-top:4px">每日备份除主备份目录外，再复制一份到这里；留空表示不做第三处副本。</div>
+        
       </div>
     </div>
-    <p class="muted small" style="margin:12px 0 0">备份时间同步到 Windows 计划任务「申辉精化平台-每日备份」，需以管理员权限运行一次一键启动。</p>
+    
   </div>
 </form>
 
@@ -33,13 +32,13 @@
     <h2>文件本地保存位置</h2>
     <button class="btn ghost sm" type="submit" form="basicForm">保存</button>
   </div>
-  <p class="muted small" style="margin:-6px 0 12px">当前：附件 {{ s.upload_dir_short }} ｜ 回收站 {{ s.recycle_dir_short }} ｜ 备份 {{ s.backup_dir_short }}</p>
+  
   {% for kind, label in [('upload','附件目录'),('recycle','回收站目录'),('backup','备份目录')] %}
   <form method="post" action="{{ url_for('settings.migrate_dir') }}" class="flex mb8" style="gap:8px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="kind" value="{{ kind }}">
     <span class="fb-l" style="width:80px">{{ label }}</span><input name="new_dir" placeholder="新的绝对路径，如 D:\shenhui2\uploads" style="flex:1;max-width:420px"><button class="btn ghost sm" type="submit">保存并迁移</button>
   </form>{% endfor %}
-  <p class="muted small" style="margin:10px 0 0">迁移时先复制文件到新目录并校验，确认无误后再切换；原目录保留不删除。</p>
+  
 </div>
 
 <div class="card flush">
@@ -66,7 +65,7 @@
 </div>
 
 <div class="settings-savebar">
-  <span class="muted small grow">保存本页基础设置</span>
+  
   <button class="btn" type="submit" form="basicForm">保存设置</button>
 </div>
 {% endblock %}

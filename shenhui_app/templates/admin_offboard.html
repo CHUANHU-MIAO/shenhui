@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>离职处置{% if target %} · {{ target.real_name }}{% endif %}</h1>
-    <div class="sub">冻结账号 → 待交接清单（优先展示协办人）→ 一键移交 / 释放 → 确认归档</div>
+    
   </div>
   <div class="act"><a class="btn ghost" href="{{ url_for('admin.admin_home') }}">返回账号管理</a></div>
 </div>
@@ -52,7 +52,7 @@
       {% endif %}
     </div>
   </div>
-  <p class="muted small">冻结（离职）与停用一律会自增会话纪元，**已登录的 cookie 下次请求即失效**；只有「启用」账号可登录。</p>
+  
 </div>
 
 {% if batch %}
@@ -135,7 +135,7 @@
       <div class="frow"><label style="display:inline-flex;align-items:center;gap:6px">
         <input type="checkbox" name="freeze" value="1"> 同时冻结该员工账号
       </label></div>
-      <p class="muted">不勾选任何客户 = 处理名下全部客户；勾选后仅处理所选客户。失败条目会单独列出原因，成功条目已落库。</p>
+      
     </div>
     <div class="fcatch"><button class="btn" type="submit" onclick="return confirm('确认执行离职交接？成功条目立即落库，失败条目单独列出。')">执行交接</button></div>
   </form>

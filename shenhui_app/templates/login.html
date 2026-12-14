@@ -10,23 +10,17 @@
   <div class="login-shell">
     <div class="login-left">
       <div class="lg">
-        <img class="logo-login" src="{{ url_for('static', filename='img/logo-hs.png') }}" alt="{{ unit_name }}">
+        <img class="logo-login" src="{{ asset_url('img/logo-hs.png') }}" alt="{{ unit_name }}">
         <span>{{ unit_name }}</span>
       </div>
       <h1>综合业务<br>管理平台</h1>
       <div class="sb">S H E N H U I　·　I N T R A N E T</div>
-      <ul>
-        <li>合同台账与到期续签提醒</li>
-        <li>资质证照分级预警</li>
-        <li>客户档案与跟进留痕</li>
-        <li>数据本地留存，不接公网</li>
-      </ul>
     </div>
 
     <form class="login-right" method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <h2>账号登录</h2>
-      <div class="sub">请使用工号登录，首次登录后请立即修改初始密码</div>
+      
 
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
@@ -41,7 +35,6 @@
         <input type="password" name="password" autocomplete="current-password" required placeholder="请输入密码">
       </div>
       <button class="btn" type="submit">登 录</button>
-      <div class="login-foot">仅限内网访问 · 会话 8 小时 · 操作全程留痕<br>忘记密码请联系本部门经理</div>
     </form>
   </div>
 </body>

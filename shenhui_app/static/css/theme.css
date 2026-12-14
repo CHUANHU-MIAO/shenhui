@@ -294,9 +294,12 @@ td.actions details[open] .field label { font-size: 11.5px; }
 input, select, textarea {
   width: 100%; padding: 7px 10px; border: 1px solid var(--line); background: #fff;
   color: var(--ink); border-radius: 7px; font: inherit; font-size: 14px;
+  line-height: 1.4;
   transition: border-color var(--t-1) var(--e-out), box-shadow var(--t-1) var(--e-out);
 }
-input, select { height: 34px; }
+/* 单行控件固定高度时去掉上下内边距并用 1.4 行高，避免继承 body 的 1.7 行高导致
+   中文/长文案被裁掉下半截（2026-12-14 锁定原因下拉截字事故）。 */
+input, select { height: 34px; padding-top: 0; padding-bottom: 0; line-height: 1.4; }
 /* 统一下拉箭头：去掉系统默认箭头，换成主题色 chevron */
 select {
   appearance: none; -webkit-appearance: none; -moz-appearance: none;
@@ -376,6 +379,7 @@ textarea { min-height: 74px; resize: vertical; line-height: 1.6; }
   height: 34px; padding: 0 14px; border-radius: 8px;
   border: 1px solid var(--line); background: #fff; color: var(--ink-2);
   font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  line-height: 1.25;
   transition: background var(--t-1) var(--e-out), border-color var(--t-1) var(--e-out),
               color var(--t-1) var(--e-out), box-shadow var(--t-1) var(--e-out), transform 70ms linear;
   -webkit-tap-highlight-color: transparent;

@@ -6,10 +6,7 @@
 <div class="page-head">
   <div>
     <h1>移交审批</h1>
-    <div class="sub">
-      主负责人发起的部门内客户移交申请在此确认；通过后客户归属立即更新并写归属流水，
-      驳回后客户归属保持不变。当前待审批 <b>{{ rows|length }}</b> 条。
-    </div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
@@ -82,7 +79,7 @@
               </button>
             </form>
             {% else %}
-            <span class="muted small">当前账号无权处理</span>
+            
             {% endif %}
           </td>
         </tr>
@@ -99,13 +96,5 @@
   </div>
 </div>
 
-<div class="card">
-  <h2>审批说明</h2>
-  <ul class="muted small" style="line-height:1.9">
-    <li>员工只能申请移交给客户所属部门内的启用员工；申请阶段不改变归属、不写归属流水。</li>
-    <li>部门经理仅处理本部门客户；总经理和超管可处理全部部门。协办人不能发起或确认移交。</li>
-    <li>同意时沿用现有移交服务更新主负责人、归属部门并写流水；驳回必须填写原因。</li>
-    <li>申请、撤回、同意与驳回均记录操作日志；pending 状态由数据库部分唯一索引兜底。</li>
-  </ul>
-</div>
+
 {% endblock %}

@@ -6,10 +6,7 @@
 <div class="page-head">
   <div>
     <h1>释放审批</h1>
-    <div class="sub">
-      主负责人提交的私有客户释放申请在此审批；批准后客户立即释放至公共客户池，
-      驳回后客户归属保持不变。当前待审批 <b>{{ rows|length }}</b> 条。
-    </div>
+    
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('crm.claims') }}">认领审批</a>
@@ -86,7 +83,7 @@
               </button>
             </form>
             {% else %}
-            <span class="muted small">当前账号无权处理</span>
+            
             {% endif %}
           </td>
         </tr>
@@ -106,13 +103,5 @@
   </div>
 </div>
 
-<div class="card">
-  <h2>审批说明</h2>
-  <ul class="muted small" style="line-height:1.9">
-    <li>部门经理只能处理本部门客户的待审批申请；总经理与超管可处理全部部门。</li>
-    <li>批准与驳回均调用现有释放审批服务，审批意见、申请人、原因和决定时间会留痕。</li>
-    <li>批准前会再次校验客户仍在审批人的权限范围内；越权请求由服务端返回 403。</li>
-    <li>申请人可在审批前撤回释放申请（pending → cancelled）；已撤回的申请不再出现在本审批队列，但申请行与操作日志保留可追溯。</li>
-  </ul>
-</div>
+
 {% endblock %}

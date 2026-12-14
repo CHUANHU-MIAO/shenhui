@@ -34,7 +34,7 @@
 {% if missing %}
 <div class="card" style="border-color:var(--warn)">
   <b style="color:var(--warn)">信息待补全</b>
-  <span class="muted small" style="margin-left:8px">缺：{{ missing|join('、') }}（首页待办会持续提醒，补齐后自动消失）</span>
+  
 </div>
 {% endif %}
 
@@ -53,8 +53,8 @@
         <dt>主数据关联</dt><dd class="span3" style="font-weight:400">
           {% if linked_customer %}
           同一单位也是客户：<a href="{{ url_for('customers.customer_detail', cid=linked_customer.id) }}" style="color:var(--accent);font-weight:600">{{ linked_customer.name }}</a>
-          <span class="muted small">（{{ linked_customer.customer_no }}，名称/信用代码/地址/地区双向同步）</span>
-          {% else %}<span class="muted">仅供应商档案</span>{% endif %}
+          
+          {% else %}{% endif %}
         </dd>
         <dt>备注</dt><dd class="span3" style="font-weight:400;color:var(--ink-3)">{{ supplier.remark or '—' }}</dd>
       </dl>
