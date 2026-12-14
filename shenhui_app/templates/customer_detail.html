@@ -555,10 +555,10 @@
             <summary>添加协办</summary>
             <form method="post" action="{{ url_for('crm.coowner_add', cid=customer.id) }}" class="mt8">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <div class="field"><label>选择本部门员工</label>
+              <div class="field"><label>选择员工{% if current_user.role and current_user.role.name == '部门经理' %}（仅本部门）{% endif %}</label>
                 <select name="user_id" required>
                   <option value="">请选择员工</option>
-                  {% for u in users if u.id != customer.owner_id and u.id not in coowner_user_ids %}
+                  {% for u in coowner_candidate_users(customer) if u.id != customer.owner_id and u.id not in coowner_user_ids %}
                   <option value="{{ u.id }}">{{ u.real_name }}（{{ u.dept.name if u.dept else '—' }}）</option>
                   {% endfor %}
                 </select>

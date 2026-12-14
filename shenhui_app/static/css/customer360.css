@@ -112,13 +112,18 @@
   white-space: nowrap;
 }
 
-.c360-health {
+/* 注意：.c360-meta-item span 会命中这里的嵌套 span，因此健康度选择器必须带上
+   .c360-meta-item 前缀提高优先级，否则 display 被覆盖成 block 导致分数不居中。 */
+.c360-meta-item .c360-health {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
-.c360-health-score {
+.c360-meta-item .c360-health-score {
   width: 31px;
   height: 31px;
   display: inline-grid;
@@ -129,10 +134,11 @@
   font-family: var(--fm);
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1;
   position: relative;
 }
 
-.c360-health-score::after {
+.c360-meta-item .c360-health-score::after {
   content: "";
   position: absolute;
   inset: 4px;
@@ -140,9 +146,16 @@
   background: #fff;
 }
 
-.c360-health-score span {
+.c360-meta-item .c360-health-score > span {
+  display: block;
   position: relative;
   z-index: 1;
+  color: var(--ink);
+  font-family: var(--fm);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
 }
 
 .c360-health[data-level="健康"] { --health-color: #1D7A52; }

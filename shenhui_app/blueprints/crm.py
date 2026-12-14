@@ -112,6 +112,12 @@ def _tpl_can_manage_coowners(customer, user=None):
     return coowners.can_manage_coowners(customer, user or current_user)
 
 
+@bp.app_template_global("coowner_candidate_users")
+def _tpl_coowner_candidate_users(customer, user=None):
+    """模板只读钩子：协办候选员工按操作人数据范围收窄（部门经理仅本部门）。"""
+    return coowners.assignable_coowner_users(customer, user or current_user)
+
+
 @bp.app_template_global("coowner_quota")
 def _tpl_coowner_quota():
     return coowners.MAX_ACTIVE_COOWNERS

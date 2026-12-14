@@ -265,6 +265,45 @@ class TestPermissionMatrix(CoownerBase):
         self.assertEqual(row.added_by, u["mgr1"].id)
         self.assertEqual(self.active(c.id), 1)
 
+    def test_manager_cannot_add_other_department_employee(self):
+        """部门经理只能添加本部门员工：跨部门目标员工服务层与 HTTP 均拒绝。"""
+        u = self.users()
+        c = self.customer("P004B", "本部门经理跨部门加人", owner=u["staff_a"])
+        with self.assertRaises(coowners.CoownerPermissionError):
+            coowners.add_coowner(c, u["staff_g"], actor=u["mgr1"])
+        self.assertEqual(self.active(c.id), 0)
+        client = self._login("u_mgr1")
+        resp = client.post(f"/crm/customers/{c.id}/coowners/add",
+                           data={"user_id": str(u["staff_g"].id)})
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(self.active(c.id), 0)
+
+    def test_gm_can_add_other_department_employee(self):
+        u = self.users()
+        c = self.customer("P004C", "总经理跨部门加人", owner=u["staff_a"])
+        row = coowners.add_coowner(c, u["staff_g"], actor=u["gm"])
+        self.assertEqual(row.status, "active")
+        self.assertEqual(self.active(c.id), 1)
+
+    def test_candidate_users_follow_data_scope(self):
+        """协办候选与可见范围一致：经理仅本部门、总经理/超管全部、员工为空。"""
+        u = self.users()
+        c = self.customer("P004D", "候选范围客户", owner=u["staff_a"])
+        mgr_ids = {row.id for row in coowners.assignable_coowner_users(c, u["mgr1"])}
+        self.assertIn(u["staff_b"].id, mgr_ids)
+        self.assertIn(u["mgr1"].id, mgr_ids)
+        self.assertNotIn(u["staff_g"].id, mgr_ids, "部门经理候选不得含其他部门员工")
+        self.assertNotIn(u["mgr2"].id, mgr_ids)
+        gm_ids = {row.id for row in coowners.assignable_coowner_users(c, u["gm"])}
+        self.assertIn(u["staff_g"].id, gm_ids)
+        self.assertIn(u["staff_a"].id, gm_ids)
+        self.assertEqual(coowners.assignable_coowner_users(c, u["staff_b"]), [])
+        # 详情页下拉只渲染本部门候选，不渲染其他部门员工
+        body = self._login("u_mgr1").get(f"/customers/{c.id}").get_data(as_text=True)
+        self.assertIn("W4B员工乙", body)
+        self.assertNotIn(f'value="{u["staff_g"].id}"', body,
+                         "部门经理页面不应出现其他部门员工候选")
+
     def test_cross_department_manager_is_denied(self):
         u = self.users()
         c = self.customer("P005", "跨部门经理禁加", owner=u["staff_a"])
@@ -323,7 +362,7 @@ class TestActiveCap(CoownerBase):
                        u["staff_f"]])
         self.assertEqual(self.active(c.id), 5)
         with self.assertRaises(coowners.CoownerError) as ctx:
-            coowners.add_coowner(c, u["staff_g"], actor=u["mgr1"])
+            coowners.add_coowner(c, u["staff_g"], actor=u["gm"])
         self.assertIn("上限", str(ctx.exception))
         self.assertIn("5", str(ctx.exception))
         self.assertEqual(self.active(c.id), 5, "第 6 人不得落库")
@@ -335,7 +374,7 @@ class TestActiveCap(CoownerBase):
                        u["staff_f"]])
         coowners.remove_coowner(c, u["staff_b"], actor=u["mgr1"])
         self.assertEqual(self.active(c.id), 4)
-        coowners.add_coowner(c, u["staff_g"], actor=u["mgr1"])
+        coowners.add_coowner(c, u["staff_g"], actor=u["gm"])
         self.assertEqual(self.active(c.id), 5, "解除 1 名后应能再加到 5 名")
 
     def test_removed_history_rows_do_not_count(self):
@@ -356,7 +395,7 @@ class TestActiveCap(CoownerBase):
         coowners.add_coowner(c, u["staff_f"], actor=u["mgr1"])
         self.assertEqual(self.active(c.id), 5, "失效协办不得占用上限名额")
         with self.assertRaises(coowners.CoownerError) as ctx:
-            coowners.add_coowner(c, u["staff_g"], actor=u["mgr1"])
+            coowners.add_coowner(c, u["staff_g"], actor=u["gm"])
         self.assertIn("上限", str(ctx.exception), "计数口径正确后第 6 名仍被拒")
 
     def test_owner_and_duplicate_and_public_and_disabled_are_rejected(self):

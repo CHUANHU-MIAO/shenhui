@@ -123,6 +123,49 @@ def _require_manage(customer, actor):
     _deny("员工无权指定或解除协办人，请由部门经理、总经理或超管操作（V1.3 权限表）")
 
 
+def _require_target_in_scope(user, actor):
+    """被添加员工必须在操作人的数据可见范围内（与信息可见权限口径一致）。
+
+    * 总经理 / 超管：可跨部门添加任意在职员工；
+    * 部门经理：仅可添加**本部门**在职员工（与 ``customer_visible`` 的
+      ``customer.dept_id == ctx.dept_id`` 口径一致，不跨部门、不含子部门）。
+    不越权是服务端强制，前端候选列表只是配合收窄。
+    """
+    role = role_of(actor)
+    if role in (SUPER, GM):
+        return
+    if role == MANAGER:
+        dept_id = getattr(actor, "dept_id", None)
+        if dept_id is None or getattr(user, "dept_id", None) != dept_id:
+            _deny("部门经理只能添加本部门员工为协办人（与数据可见范围一致）")
+        return
+    _deny("无权添加协办人")
+
+
+def assignable_coowner_users(customer, actor=None):
+    """当前操作人可为该客户选择的协办员工候选（模板下拉与 add_coowner 共用口径）。
+
+    无协办管理权限返回空列表；部门经理仅返回本部门在职员工；总经理/超管返回
+    全部在职员工。候选列表用于界面收窄，最终写入仍在 :func:`add_coowner` 校验。
+    """
+    actor = actor or current_user
+    if not can_manage_coowners(customer, actor):
+        return []
+    users = User.query.filter_by(status="启用").all()
+    role = role_of(actor)
+    if role in (SUPER, GM):
+        selected = users
+    elif role == MANAGER:
+        dept_id = getattr(actor, "dept_id", None)
+        selected = [
+            u for u in users
+            if dept_id is not None and getattr(u, "dept_id", None) == dept_id
+        ]
+    else:
+        selected = []
+    return sorted(selected, key=lambda u: (u.real_name or u.username, u.id))
+
+
 # ---------------------------------------------------------------------------
 # 查询
 # ---------------------------------------------------------------------------
@@ -206,7 +249,9 @@ def add_coowner(customer, user, actor=None):
     """添加协办人（表 3-2）：写协办关系 + 站内待办 + 操作日志，不写归属流水。
 
     拒绝口径：非私有客户 / 主负责人本人 / 停用账号 / 已是有效协办 /
-    有效协办已达 5 人（第 6 个明确拒绝）。权限见 :func:`can_manage_coowners`。
+    有效协办已达 5 人（第 6 个明确拒绝）。权限见 :func:`can_manage_coowners`；
+    被添加员工还须落在操作人数据可见范围内（部门经理仅本部门员工，总经理/超管
+    可跨部门），口径见 :func:`_require_target_in_scope`。
     """
     actor = actor or current_user
     customer = _locked_customer(customer)
@@ -219,6 +264,7 @@ def add_coowner(customer, user, actor=None):
         return _fail("协办人无效")
     if user.id == customer.owner_id:
         return _fail("主负责人不能同时作为该客户的协办人（主负责人任一时刻唯一）")
+    _require_target_in_scope(user, actor)
     if (getattr(user, "status", "") or "") == "停用":
         return _fail(f"{user.real_name or user.username} 账号已停用，不能作为协办人")
 
