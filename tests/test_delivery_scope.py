@@ -193,7 +193,10 @@ class TestDisabledModulesTakeEffect(DeliveryScopeBase):
                 os.environ["SHENHUI_OFF_MODULES"] = saved
 
     def test_04_nav_has_no_dead_entry(self):
-        body = self.client(self.admin_id).get("/").get_data(as_text=True)
+        # 合同与时效都关闭时，根路径 / 不再渲染「经营概览」而是 302 到工作台
+        # （2026-12-14：经营概览在没有合同/时效的交付里只剩空卡片，且会把客户待办
+        # 漏给无客户权限的部门），这里跟随跳转后校验导航。
+        body = self.client(self.admin_id).get("/", follow_redirects=True).get_data(as_text=True)
         for label in ("合同管理", "时效文件", "供应商维护", "统一文件库", "AI 助手"):
             self.assertNotIn(label, body, f"侧栏仍出现已关闭模块：{label}")
         self.assertIn("客户维护", body)
@@ -259,6 +262,73 @@ class TestAttachmentsSurviveModuleOff(DeliveryScopeBase):
         resp = self.client(other.id).get(f"/attachment/{row.id}/download",
                                         follow_redirects=False)
         self.assertEqual(resp.status_code, 403, "无权限用户不得下载他人客户附件")
+
+
+class TestDashboardCustomerScope(DeliveryScopeBase):
+    """经营概览「待办卷宗」的客户跟进必须走统一客户范围（2026-12-14 修复）。
+
+    改造前 `dashboard_service.build_dashboard()` 直接查 CustomerFollowup，没有
+    归属过滤：财务/技术等非销售部门的账号只要打开 `/` 就能看到全部客户名与跟进
+    内容（AGENTS §2.4 越权）。合同/时效关闭时 `/` 已改为跳工作台，但合同加购回来
+    后这条读路径仍在，所以范围过滤必须钉在服务层。
+    """
+
+    def _followup_due_today(self, customer):
+        from datetime import date
+
+        row = CustomerFollowup(customer_id=customer.id, follow_date=date.today(),
+                               way="电话", content="到期跟进（范围测试）",
+                               next_date=date.today(), status="active",
+                               owner_id=self.user.id, owner_name=self.user.real_name)
+        db.session.add(row)
+        db.session.commit()
+        return row
+
+    def _finance_user(self):
+        role = Role.query.filter_by(name=NO + "员工").first()
+        dept = Dept.query.filter_by(name=NO + "财务部").first()
+        if dept is None:
+            dept = Dept(name=NO + "财务部", dept_type="finance", sort=83)
+            db.session.add(dept)
+            db.session.commit()
+        user = User.query.filter_by(username="ds_fin").first()
+        if user is None:
+            user = User(username="ds_fin", real_name=NO + "财务",
+                        dept_id=dept.id, role_id=role.id,
+                        password_hash="x", status="启用",
+                        must_change_password=False)
+            db.session.add(user)
+            db.session.commit()
+        return db.session.get(User, user.id)
+
+    def test_01_customer_todos_follow_data_scope(self):
+        from flask_login import login_user
+
+        from services import dashboard_service as svc
+
+        # 白名单只放销售部：财务部不在条线内，客户可见集合应为空
+        set_setting("crm_sales_depts", str(self.dept.id))
+        db.session.commit()
+        customer = self.customer("C900")
+        self._followup_due_today(customer)
+
+        with self.app.test_request_context("/"):
+            login_user(db.session.get(User, self.user.id))
+            sales_todos = [t for t in svc.build_dashboard()["todos"]
+                           if t["type"] == "客户跟进"]
+        self.assertTrue(sales_todos, "销售部本人负责的客户应出现在待办")
+
+        with self.app.test_request_context("/"):
+            login_user(self._finance_user())
+            fin_todos = [t for t in svc.build_dashboard()["todos"]
+                         if t["type"] == "客户跟进"]
+        self.assertEqual(fin_todos, [], "非销售部门不得在经营概览看到客户待办")
+
+    def test_02_root_redirects_to_workbench_when_contracts_off(self):
+        resp = self.client(self.admin_id).get("/", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.headers["Location"].endswith("/workbench"),
+                        resp.headers.get("Location"))
 
 
 if __name__ == "__main__":

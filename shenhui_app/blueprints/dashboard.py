@@ -1,9 +1,10 @@
 """工作台表现层：取看板服务结果渲染。聚合逻辑在 services/dashboard_service.py。"""
 from datetime import date
 
-from flask import Blueprint, render_template, send_file
+from flask import Blueprint, redirect, render_template, send_file, url_for
 from flask_login import current_user, login_required
 
+from config import module_enabled
 from decorators import module_permission
 from services import dashboard_service as svc
 from services import receivable_service as rs
@@ -19,6 +20,11 @@ bp = Blueprint("dashboard", __name__)
 @bp.route("/")
 @login_required
 def index():
+    # 交付裁剪：合同与时效同时关闭时，经营概览只剩空卡片（合同数、时效预警恒为 0），
+    # 且它把客户待办当通用待办列出，对无客户权限的部门（财务/技术）是空页面。
+    # 统一回工作台；加购合同/时效后本页自动恢复，源码与数据不动（AGENTS §3.2）。
+    if not (module_enabled("contract") or module_enabled("expiry")):
+        return redirect(url_for("workbench.index"))
     return render_template("dashboard.html", **svc.build_dashboard())
 
 

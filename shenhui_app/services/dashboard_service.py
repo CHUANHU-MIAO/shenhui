@@ -187,10 +187,15 @@ def build_dashboard():
         )
     followups = []
     if customer_on:
+        # 待办卷宗里的客户跟进必须走统一客户范围（D83）：改造前这里直接查
+        # CustomerFollowup，没有归属过滤，财务/技术等非销售部门也能看到
+        # 全部客户名与跟进内容（AGENTS §2.4 越权）。无客户权限时子查询恒空。
+        visible_customer_ids = _customer_query(customer_ctx).with_entities(Customer.id)
         followups = (
             CustomerFollowup.query
             .options(joinedload(CustomerFollowup.customer))
             .filter(
+                CustomerFollowup.customer_id.in_(visible_customer_ids),
                 CustomerFollowup.next_date.isnot(None),
                 CustomerFollowup.next_date <= today + timedelta(days=7),
                 # 作废（软删除）的跟进不再进入待办
