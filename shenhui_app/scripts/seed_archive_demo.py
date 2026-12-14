@@ -109,15 +109,21 @@ def seed_archives(users_by_name=None):
         archives_by_title[title] = arc
         created += 1
 
-    # 给陈志远的第一份档案预置一个 72 小时下载链接，方便直接核对分享入口
-    sales01 = users.get("sales01")
-    target = archives_by_title.get("演示档案-销售一部陈志远-荣誉证书")
-    if sales01 is not None and target is not None:
+    # 预置两个 72 小时下载链接（销售一部陈志远、销售二部赵鹏），方便直接核对分享入口
+    share_targets = [
+        ("演示档案-销售一部陈志远-荣誉证书", "sales01"),
+        ("演示档案-销售二部赵鹏-荣誉证书", "sales03"),
+    ]
+    for title, owner_name in share_targets:
+        owner = users.get(owner_name)
+        target = archives_by_title.get(title)
+        if owner is None or target is None:
+            continue
         att = svc.active_attachment(target)
         if att is not None and not FileShare.query.filter_by(
                 attachment_id=att.id, status="有效").first():
             try:
-                svc.create_share(target.id, 72, "", sales01)
+                svc.create_share(target.id, 72, "", owner)
             except svc.ArchiveError:
                 pass
     return created

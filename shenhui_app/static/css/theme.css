@@ -273,7 +273,7 @@ td.actions a:last-child, td.actions button:last-child { margin-right: 0; }
 td.actions a:hover { color: var(--accent-2); text-decoration: underline; }
 /* 表格内的内联编辑（details/summary）：收起时与其它链接同一行，展开时整行下落 */
 td.actions details { display: inline-block; vertical-align: middle; }
-td.actions details > summary { list-style: none; cursor: pointer; display: inline-block; }
+td.actions details > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 td.actions details > summary::-webkit-details-marker { display: none; }
 td.actions details[open] { display: block; margin: 7px 0 3px; }
 td.actions details[open] > summary { margin-bottom: 4px; }

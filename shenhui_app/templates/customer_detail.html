@@ -427,7 +427,7 @@
         {% for r in rel_rows[:3] %}{{ relation_row(r) }}{% endfor %}
         {% if rel_rows|length > 3 %}
         <details class="mt8">
-          <summary class="btn ghost sm" style="display:inline-block">查看全部（{{ rel_rows|length }} 条）</summary>
+          <summary class="btn ghost sm">查看全部（{{ rel_rows|length }} 条）</summary>
           <div style="margin-top:8px">
             {% for r in rel_rows[3:] %}{{ relation_row(r) }}{% endfor %}
           </div>
