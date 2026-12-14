@@ -184,6 +184,25 @@ def reset():
     if customer_ids:
         Customer.query.filter(Customer.id.in_(customer_ids)).delete(synchronize_session=False)
 
+    # 档案管理工作台演示数据（附件/分享引用 users 与附件，先清）
+    from models import Archive, Attachment, FileShare
+    archive_ids = [a.id for a in Archive.query.filter(Archive.remark.like(TAG + "%"))]
+    if archive_ids:
+        att_ids = [a.id for a in Attachment.query.filter(
+            Attachment.biz_type == "archive", Attachment.biz_id.in_(archive_ids))]
+        if att_ids:
+            FileShare.query.filter(FileShare.attachment_id.in_(att_ids)).delete(
+                synchronize_session=False)
+            Attachment.query.filter(Attachment.id.in_(att_ids)).delete(
+                synchronize_session=False)
+        Archive.query.filter(Archive.id.in_(archive_ids)).delete(
+            synchronize_session=False)
+    demo_user_ids = [u.id for u in User.query.filter(
+        User.username.in_([a[0] for a in ACCOUNTS])).all()]
+    if demo_user_ids:
+        Dept.query.filter(Dept.leader_id.in_(demo_user_ids)).update(
+            {Dept.leader_id: None}, synchronize_session=False)
+
     Supplier.query.filter(Supplier.remark.like(TAG + "%")).delete(synchronize_session=False)
     ExpiryItem.query.filter(ExpiryItem.remark.like(TAG + "%")).delete(synchronize_session=False)
     User.query.filter(User.username.in_([a[0] for a in ACCOUNTS])).delete(
@@ -240,6 +259,9 @@ def main():
             users[username] = u
         db.session.flush()
         users["admin"] = User.query.filter_by(username="admin").first()
+        from services import dept_leader_service as leader_svc
+        leader_svc.sync_all_existing()
+        db.session.flush()
 
         # ---- 权限：部门矩阵（技术部作为“只读部门”关掉编辑）----
         from cli.db_init import seed_department_permissions
@@ -429,6 +451,9 @@ def main():
 
         db.session.commit()
 
+        from scripts.seed_archive_demo import seed_archives
+        seed_archives(users)
+
         print("演示数据已生成：")
         print("  部门 %d 个、账号 %d 个（密码均为 %s）" % (
             Dept.query.count(), len(ACCOUNTS) + 1, PASSWORD))
@@ -437,6 +462,8 @@ def main():
             Contract.query.count(), ExpiryItem.query.count()))
         print("  收款 %d、发票 %d、跟进 %d" % (
             Payment.query.count(), Invoice.query.count(), CustomerFollowup.query.count()))
+        from models import Archive
+        print("  档案 %d（档案管理入口 /archives）" % Archive.query.count())
         print("\n可用账号：")
         print("  %-10s %-8s %-10s %s" % ("用户名", "姓名", "部门", "身份"))
         print("  %-10s %-8s %-10s %s" % ("admin", "系统管理员", "综合部", "超级管理员"))
