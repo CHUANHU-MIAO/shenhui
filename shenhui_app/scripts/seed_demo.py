@@ -22,7 +22,8 @@ from config import DEPT_MANAGER, GENERAL_MANAGER, STAFF, SUPER_ADMIN  # noqa: E4
 from domain import masterdata  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (Contract, ContractStatusLog, Customer, CustomerClaim,  # noqa: E402
-                    CustomerContact, CustomerFollowup, CustomerTransfer, Dept,
+                    CustomerContact, CustomerFollowup, CustomerRelation,
+                    CustomerTransfer, Dept,
                     ExpiryItem, Invoice, InvoiceContract, Permission, Role,
                     Supplier, User, set_setting)
 
@@ -74,6 +75,18 @@ CUSTOMERS = [
     ("河北天元工程咨询有限公司", "企业", "enterprise", "石家庄", "B", "工程咨询", "1016", "", "public", "待审批"),
     ("河北鼎盛项目管理有限公司", "企业", "enterprise", "邯郸", "C", "项目管理", "1017", "", "public", "总经理锁定"),
 ]
+
+# 阶段分布：客户不能全是「线索」，否则阶段漏斗/看板一眼假。
+# 公共池客户固定停在线索（刚释放/未认领的客户不会已经成交）。
+STAGE_PLAN = ("成交", "意向", "意向", "线索", "流失", "成交", "线索", "意向",
+              "成交", "停业", "线索", "意向", "成交", "流失", "线索")
+
+
+def stage_for(idx, pool):
+    if pool != "private":
+        return "线索"
+    return STAGE_PLAN[(idx - 1) % len(STAGE_PLAN)]
+
 
 SUPPLIERS = [
     ("河北勘察测绘院有限公司", "勘察测绘", "石家庄"),
@@ -256,11 +269,17 @@ def main():
                 dept_id=owner_user.dept_id if owner_user else None,
                 address="%s市辖区示例路 %d 号" % (region, 10 + idx),
                 remark=mark("演示客户"),
+                stage=stage_for(idx, pool),
                 pool=pool, claim_status=claim,
             )
             db.session.add(row)
             customers.append(row)
         db.session.flush()
+
+        # 成交客户要有最近成交日期，否则客户 360 的成交信息一片空
+        for i, c in enumerate(customers):
+            if c.stage == "成交":
+                c.last_deal_date = TODAY - timedelta(days=20 + (i * 13) % 200)
 
         # 联系人
         for i, c in enumerate(customers):
@@ -280,12 +299,33 @@ def main():
                 owner_id=c.owner_id, owner_name=c.owner_name,
                 created_at=datetime.now() - timedelta(days=gap)))
             c.last_followup_date = last
+            c.last_followup_at = datetime(last.year, last.month, last.day, 10, 30)
             if i % 4 == 0:
                 db.session.add(CustomerFollowup(
                     customer_id=c.id, follow_date=last + timedelta(days=5),
                     way="上门", content="现场踏勘，确认资料清单与时间节点。",
                     owner_id=c.owner_id, owner_name=c.owner_name,
                     created_at=datetime.now() - timedelta(days=max(gap - 5, 1))))
+
+        # ---- 认领审批单：claim_status='待审批' 的客户必须有真实待审批记录，
+        # 否则「认领审批」列表空着而客户详情显示待审批，两边对不上 ----
+        claimant = users["sales03"]
+        for c in customers:
+            if c.claim_status == "待审批":
+                db.session.add(CustomerClaim(
+                    customer_id=c.id, claimant_id=claimant.id,
+                    claimant_name=claimant.real_name, status="pending",
+                    reason="该客户与在建项目匹配，申请认领长期维护。"))
+
+        # ---- 客户关联关系：有序客户对只存一条（customer_a_id < customer_b_id）----
+        db.session.add(CustomerRelation(
+            customer_a_id=customers[0].id, customer_b_id=customers[1].id,
+            relation_desc="同一集团下属公司，项目报批材料互相引用。",
+            created_by=users["sales01"].id))
+        db.session.add(CustomerRelation(
+            customer_a_id=customers[2].id, customer_b_id=customers[3].id,
+            relation_desc="业主与总包关系，同属一个建设项目。",
+            created_by=users["sales02"].id))
 
         # ---- 供应商 ----
         suppliers = []
@@ -400,8 +440,9 @@ def main():
         print("\n可用账号：")
         print("  %-10s %-8s %-10s %s" % ("用户名", "姓名", "部门", "身份"))
         print("  %-10s %-8s %-10s %s" % ("admin", "系统管理员", "综合部", "超级管理员"))
-        for username, real_name, dept_name, role_name, is_mgr, is_gm in ACCOUNTS:
-            tag = "总经理" if is_gm else ("部门经理" if is_mgr else role_name)
+        for username, real_name, dept_name, role_name in ACCOUNTS:
+            tag = "总经理" if role_name == GENERAL_MANAGER else (
+                "部门经理" if role_name == DEPT_MANAGER else "员工")
             print("  %-10s %-8s %-10s %s" % (username, real_name, dept_name, tag))
 
 
