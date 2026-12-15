@@ -8,13 +8,6 @@ from flask_login import current_user
 #: 蓝图 → 模块 key。交付时关掉的模块（SHENHUI_OFF_MODULES）连直达 URL 也不可用，
 #: 返回 404 而不是 403：不提示"存在但无权"，避免客户追问为什么看不到。
 BLUEPRINT_MODULE = {
-    "contracts": "contract",
-    "expiry": "expiry",
-    # 应收/发票/回款没有独立权限行，权限挂在 contract 上（receivables.py 用
-    # module_permission("contract", ...)）。这里也映射到 contract，让"关合同"
-    # 时应收同样返回 404 而不是 403 —— 与其它已关闭模块口径一致（2026-12-06
-    # 用户确认：应收也关，不单独拆模块 key）。
-    "receivables": "contract",
     # custom_fields 是客户档案的扩展字段管理，跟着客户模块一起开关
     "customers": "customer",
     "custom_fields": "customer",
@@ -24,9 +17,6 @@ BLUEPRINT_MODULE = {
     # 见 blueprints/samples.py 的 module_permission），这里只登记交付裁剪开关，
     # 让 SHENHUI_OFF_MODULES=sample 时直达 URL 也返回 404。
     "samples": "sample",
-    # 下面两个不在权限矩阵里（没有模块权限行），但同样支持交付裁剪
-    "file_library": "file_library",
-    "assistant": "assistant",
 }
 
 

@@ -569,10 +569,10 @@ def probe_png(text="OCR TEST OK", scale=8):
 
 # ---------------------------------------------------------------- 连接测试
 
-def test_connection():
-    """分两步验证：① 对话模型能不能回话；② OCR 接口能不能识字。
+def test_connection(include_ocr=False):
+    """验证对话模型是否可用。
 
-    结果结构化返回，设置页常驻展示，不用再猜是哪一段没通。
+    结果结构化返回，设置页常驻展示。OCR 仅保留底层工具函数，不再作为设置页的测试项。
     """
     cfg = ai_config()
     ocr = ocr_config()
@@ -588,11 +588,8 @@ def test_connection():
         "ocr": {"ok": False, "url": ocr["url"], "key": "专用 Key" if ocr["key_source"] == "ocr" else "兼容旧配置",
                 "elapsed": 0, "status": "", "pages": 0, "text": "", "message": "", "raw": ""},
     }
-    if not cfg["enabled"]:
-        result["message"] = "AI 识别处于停用状态，请先把「启用 AI 识别」改成启用并保存。"
-        return result
-    if not cfg["api_key"] and not ocr["api_key"]:
-        result["message"] = "两段都没填 Key：请在「系统设置 → AI 设置」分别填写并保存后再测试。"
+    if not cfg["api_key"]:
+        result["message"] = "对话 API Key 未填：请在「系统设置 → AI 设置」填写 Key 并保存后再测试。"
         return result
 
     # ① 对话模型
@@ -617,41 +614,11 @@ def test_connection():
     except Exception as exc:  # noqa: BLE001
         result["chat"].update(elapsed=meta.get("elapsed", 0), message=f"调用异常：{exc}")
 
-    # ② OCR 接口（只用 OCR 专用 Key，与对话 Key 分开）
-    ocr_meta = {}
-    try:
-        if not ocr["api_key"]:
-            raise AiError("OCR 专用 Key 未填：请在「系统设置 → AI 设置」填写 OCR 专用 Key。")
-        data, raw = _ocr_post(
-            probe_png(), "probe.png", ocr["api_key"], "text_recognition",
-            ocr["timeout"], ocr_meta, url=ocr["url"],
-        )
-        pages = data.get("pages") or []
-        text = re.sub(r"\s+", " ", clean_ocr_text("\n".join(str(p.get("text") or "") for p in pages))).strip()
-        result["ocr"].update(
-            ok=True, elapsed=ocr_meta.get("elapsed", 0),
-            status=f"200 · {data.get('purpose') or ''}".strip(" ·"),
-            pages=len(pages), text=text[:120],
-            raw=json.dumps(data, ensure_ascii=False)[:1500],
-            message=(
-                f"OCR 接口可用，探测图识别到 {len(pages)} 页"
-                + (f"，文字：{text[:40]}" if text else "（测试图未识别出文字，属正常）")
-            ),
-        )
-    except AiError as exc:
-        result["ocr"].update(elapsed=ocr_meta.get("elapsed", 0), message=str(exc))
-    except Exception as exc:  # noqa: BLE001
-        result["ocr"].update(elapsed=ocr_meta.get("elapsed", 0), message=f"调用异常：{exc}")
-
-    result["ok"] = bool(result["chat"]["ok"] and result["ocr"]["ok"])
+    result["ok"] = bool(result["chat"]["ok"])
     if result["ok"]:
-        result["message"] = "模型与 OCR 接口都通了，可以直接用「AI 识别并填表」。"
-    elif result["chat"]["ok"]:
-        result["message"] = f"模型通了，但 OCR 接口没通：{result['ocr']['message']}"
-    elif result["ocr"]["ok"]:
-        result["message"] = f"OCR 接口通了，但模型没通：{result['chat']['message']}"
+        result["message"] = "对话模型可用，客户关系智能体可以正常使用。"
     else:
-        result["message"] = f"两段都不通。模型：{result['chat']['message']}；OCR：{result['ocr']['message']}"
+        result["message"] = f"模型不可用：{result['chat']['message']}"
     return result
 
 

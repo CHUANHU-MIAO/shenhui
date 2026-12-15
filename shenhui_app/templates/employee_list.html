@@ -60,7 +60,7 @@
             <form method="post" action="{{ url_for('employees.handover', eid=e.id) }}" class="mt8">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <div class="field"><label>接手人 *</label><input name="handover_to" required placeholder="接手人姓名"></div>
-              <div class="field"><label>交接说明</label><input name="handover_note" placeholder="客户/合同/资料交接要点"></div>
+              <div class="field"><label>交接说明</label><input name="handover_note" placeholder="客户/资料交接要点"></div>
               <button class="btn sm mt8" type="submit">确认交接</button>
             </form>
           </details>

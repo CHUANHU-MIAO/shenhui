@@ -40,7 +40,6 @@
       <th style="width:96px">联系人</th>
       <th style="width:126px">联系电话</th>
       <th style="width:80px">状态</th>
-      <th class="right" style="width:76px">采购合同</th>
       <th style="width:80px">责任人</th>
       <th style="width:84px"></th>
     </tr></thead>
@@ -58,7 +57,6 @@
         <td class="nowrap">{{ s.contact or '—' }}</td>
         <td class="mono nowrap">{{ s.phone or '—' }}</td>
         <td><span class="badge {{ 'ok' if s.status=='合作中' else '' }}">{{ s.status }}</span></td>
-        <td class="right num" style="font-family:var(--fm);font-weight:600;font-size:13px">{{ s.contracts|length }}</td>
         <td class="nowrap">{{ s.owner_name or (s.owner.real_name if s.owner else '—') }}</td>
         <td class="actions nowrap">
           <a href="{{ url_for('suppliers.supplier_detail', sid=s.id) }}">详情</a>

@@ -185,7 +185,6 @@
       <th style="width:88px">停滞天数</th>
       <th style="min-width:220px">最新进展</th>
       {% for f in cf_cols %}<th style="width:120px" title="{{ f.label }}">{{ f.label }}</th>{% endfor %}
-      <th class="right" style="width:72px">合同</th>
       <th style="width:80px">责任人</th>
       <th style="min-width:150px">协办人</th>
       <th style="width:84px"></th>
@@ -223,7 +222,6 @@
         {% for f in cf_cols %}
         <td class="cf-cell" title="{{ vals.get(f.field_key, '') }}">{{ vals.get(f.field_key, '') or '—' }}</td>
         {% endfor %}
-        <td class="right num money-inline" style="font-family:var(--fm);font-weight:600;font-size:13px">{{ c.contracts|length }}</td>
         <td class="nowrap">{{ c.owner_name or (c.owner.real_name if c.owner else '—') }}</td>
         {% set names = coowner_names.get(c.id, []) %}
         <td class="cl-coowners">

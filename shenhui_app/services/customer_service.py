@@ -15,7 +15,7 @@ from domain import customer_pool as pool_rules
 from domain.dept_tree import DeptTree
 from domain.masterdata import name_key, tax_no_key
 from extensions import db
-from models import (Attachment, Contract, Customer, CustomerClaim,
+from models import (Attachment, Customer, CustomerClaim,
                     CustomerCoOwner, CustomerContact, CustomerFollowup,
                     CustomerRelation, CustomerReleaseRequest,
                     CustomerStageHistory, CustomerTransferRequest, Dept, User,
@@ -563,7 +563,6 @@ def update_customer(customer, data, actor, save_files=None):
 
     cf_fields = custom_fields.form_fields() if raw_custom else []
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
-    old_identity = (customer.name or "", customer.credit_code or "")
     for key, value in data.items():
         if key == "created_by_id":
             continue
@@ -595,14 +594,6 @@ def update_customer(customer, data, actor, save_files=None):
     n_files, file_errors = (0, [])
     if save_files:
         n_files, file_errors = save_files(customer)
-
-    new_identity = (customer.name or "", customer.credit_code or "")
-    if old_identity != new_identity:
-        from repositories import contract_repo
-        stale = contract_repo.mark_snapshot_stale(customer_id=customer.id)
-        if stale:
-            write_log("主数据变更", "客户", customer.customer_no,
-                      f"名称/信用代码变更，{stale} 份合同快照待核对")
 
     from services import party_service
     if also_supplier:
@@ -738,12 +729,6 @@ def merge_customers(primary, secondary, actor):
             f"合并后协办人将达 {len(active_primary) + len(new_users)} 名，超过 "
             f"{MAX_CO_OWNERS} 名上限；请先移除部分协办关系再合并（V1.3 §3.1.2）")
 
-    moved_contracts = 0
-    for contract in Contract.query.filter_by(customer_id=secondary.id).all():
-        # 仅改主数据关联；counterparty / party_snapshot 等历史签约快照不重写。
-        contract.customer_id = primary.id
-        moved_contracts += 1
-
     primary_has_primary_contact = CustomerContact.query.filter_by(
         customer_id=primary.id, is_primary=True).first() is not None
     moved_contacts = 0
@@ -864,7 +849,7 @@ def merge_customers(primary, secondary, actor):
     secondary.remark = _merge_source_text(
         secondary.remark, primary, direction="to")
     migration_summary = (
-        f"合同 {moved_contracts}、联系人 {moved_contacts}、"
+        f"联系人 {moved_contacts}、"
         f"关联 {moved_relations}（跳过 {len(relation_conflicts)}）、"
         f"附件 {moved_attachments}"
     )
@@ -884,7 +869,6 @@ def merge_customers(primary, secondary, actor):
         audit_detail)
     db.session.commit()
     primary.merge_summary = {
-        "contracts": moved_contracts,
         "contacts": moved_contacts,
         "relations": moved_relations,
         "relations_skipped": len(relation_conflicts),

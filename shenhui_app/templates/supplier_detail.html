@@ -82,24 +82,6 @@
       </ul>
     </div>
 
-    <div class="card">
-      <h2>关联采购合同 <span class="muted small">{{ contracts|length }} 份</span></h2>
-      {% for c in contracts %}
-      <div class="rel-row">
-        <div class="rr-b">
-          <b><a href="{{ url_for('contracts.contract_detail', cid=c.id) }}">{{ c.name }}</a></b>
-          <div class="sub2">{{ c.contract_no }} · ¥ {{ '{:,.0f}'.format(c.amount or 0) }}{% if c.end_date %} · {{ c.end_date }} 到期{% endif %}</div>
-        </div>
-        <span class="badge {{ 'danger' if c.display_status=='已到期' else 'warn' if c.display_status in ['临期','待续签'] else 'ok' if c.display_status=='履行中' else '' }}">{{ c.display_status }}</span>
-      </div>
-      {% else %}
-      <div class="empty" style="padding:26px 10px">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.5 12h6M9.5 16h4"/></svg>
-        <p>暂无关联合同</p>
-        <span>采购合同登记或导入后会自动出现在这里</span>
-      </div>
-      {% endfor %}
-    </div>
   </div>
 </div>
 {% endblock %}

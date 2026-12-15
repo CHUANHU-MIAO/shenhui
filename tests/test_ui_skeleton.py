@@ -1,17 +1,13 @@
-"""第三步界面统一后的渲染契约（列表 / 表单 / 详情 / 应收账龄）。
+"""第三步界面统一后的渲染契约（列表 / 表单 / 详情）。
 
 这些断言盯的是"页面骨架"这一层的行为，不是像素：
 1. 客户列表的类型筛选真的传到后端并生效（模板此前没接这个参数）
-2. 应收账龄的统计卡固定六张——「无到期日」并进未逾期卡的副标注，
-   不能占第七张卡（7 张在 4 列栅格里会排成 4+3，末行留白）
-3. 金额合计走 Decimal，页面上不出现浮点尾巴
-4. 详情页与表单页的公共骨架（页头、吸底保存栏、分节）确实渲染出来
-5. 权限不足时列表页仍是 403，不会被骨架改动带成 200
+2. 详情页与表单页的公共骨架（页头、吸底保存栏、分节）确实渲染出来
+3. 权限不足时列表页仍是 403，不会被骨架改动带成 200
 """
 import sys
 import unittest
 from datetime import date, timedelta
-from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,7 +19,7 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Contract, Customer, Dept, Permission, Role, User  # noqa: E402
+from models import Customer, Dept, Permission, Role, User  # noqa: E402
 
 DEPT = "界面测试部"
 DEPT2 = "界面无权限部"
@@ -37,7 +33,6 @@ class UiSkeletonTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app()
         cls.app.config["WTF_CSRF_ENABLED"] = False
-        today = date.today()
         with cls.app.app_context():
             init_db()
             admin = User.query.filter_by(username="admin").first()
@@ -88,9 +83,8 @@ class UiSkeletonTest(unittest.TestCase):
                                        module="customer").delete()
             db.session.commit()
 
-            # 只给主账号客户/合同/时效的查看权限，不给「客户编辑」
-            for module, action in (("customer", "view"), ("contract", "view"),
-                                   ("expiry", "view"), ("supplier", "view")):
+            # 只给主账号客户/供应商的查看权限，不给「客户编辑」
+            for module, action in (("customer", "view"), ("supplier", "view")):
                 key = (role.id, module, action)
                 if not Permission.query.filter_by(
                         role_id=role.id, module=module, action=action).first():
@@ -105,20 +99,6 @@ class UiSkeletonTest(unittest.TestCase):
                         name=name, type=ctype, status="合作中",
                         region="河北省 邯郸市", dept_id=dept.id,
                         owner_id=main.id, owner_name=main.real_name))
-            # 合同行是幂等 upsert，但**相对日期必须每次运行重算**：
-            # 若只在首次创建时算一次，第二天账龄就 +1，`test_06` 断言「40 天」
-            # 会隔日必红（D81，2026-12-06 实际踩到：库里是 12-05 建的 41 天行）。
-            contract = Contract.query.filter_by(contract_no="HT-UI-0001").first()
-            if contract is None:
-                contract = Contract(contract_no="HT-UI-0001", name="界面测试合同",
-                                    type="销售合同", amount=Decimal("10000.00"),
-                                    status="active")
-                db.session.add(contract)
-            contract.dept_id = dept.id
-            contract.owner_id = main.id
-            contract.owner_name = main.real_name
-            contract.end_date = today - timedelta(days=40)   # 账龄 40 天 → 31-60 天桶
-            contract.sign_date = today - timedelta(days=60)
             db.session.commit()
             cls.main_id = main.id
             cls.blind_id = blind.id
@@ -152,39 +132,12 @@ class UiSkeletonTest(unittest.TestCase):
         client = self._client(self.blind_id)
         self.assertEqual(client.get("/customers").status_code, 403)
 
-    # ------------------------------------------------------------ 应收账龄
-
-    def test_04_aging_cards_are_six(self):
-        """账龄统计卡固定六张：「无到期日」不单独占卡。"""
-        client = self._client(self.main_id)
-        body = client.get("/receivables").get_data(as_text=True)
-        self.assertIn('class="stats six"', body)
-        self.assertEqual(body.count('class="stat '), 6,
-                         "应收账龄应恰好六张统计卡（未逾期 + 5 个账龄桶）")
-        # 「无到期日」可以作为副标注出现，但不能成为独立卡片的标签
-        self.assertNotIn('<span class="label">无到期日</span>', body)
-
-    def test_05_aging_amount_is_decimal_clean(self):
-        """金额合计不出浮点尾巴（保留两位小数的字符串，不是一串二进制尾巴）。"""
-        client = self._client(self.main_id)
-        body = client.get("/receivables").get_data(as_text=True)
-        self.assertIn("10,000.00", body)
-        self.assertNotIn("10,000.000000", body)
-        self.assertNotIn("999999", body)
-
-    def test_06_aging_bucket_hits_right_column(self):
-        """到期 40 天前 → 账龄 40 天 → 落 31-60 天桶。"""
-        client = self._client(self.main_id)
-        body = client.get("/receivables").get_data(as_text=True)
-        self.assertIn("40 天", body)
-        self.assertIn("31-60天", body)
-
     # -------------------------------------------------------- 表单与详情骨架
 
     def test_07_forms_have_sections_and_sticky_save(self):
         """表单页三段式骨架：分节编号 + 吸底保存栏。"""
         client = self._client(self.main_id)
-        for path in ("/customers/new", "/suppliers/new", "/expiry/new"):
+        for path in ("/customers/new", "/suppliers/new"):
             body = client.get(path).get_data(as_text=True)
             self.assertIn('class="fsec"', body, path)
             self.assertIn('class="fsh"', body, path)
@@ -202,8 +155,7 @@ class UiSkeletonTest(unittest.TestCase):
         client = self._client(self.main_id)
         with self.app.app_context():
             cid = Customer.query.filter_by(name="界面测试甲公司").first().id
-            kid = Contract.query.filter_by(contract_no="HT-UI-0001").first().id
-        for path in (f"/customers/{cid}", f"/contracts/{kid}"):
+        for path in (f"/customers/{cid}",):
             r = client.get(path)
             self.assertEqual(r.status_code, 200, path)
 

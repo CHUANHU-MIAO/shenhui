@@ -223,7 +223,7 @@ class TestArchiveWorkbench(ArchiveBase):
                          self.login(self.staff_a.id).get("/archives").get_data(as_text=True))
 
     def test_dictionary_has_archive_category(self):
-        body = self.login(self.super_user.id).get("/admin").get_data(as_text=True)
+        body = self.login(self.super_user.id).get("/settings/dictionary").get_data(as_text=True)
         self.assertIn("档案类别", body)
 
 

@@ -67,14 +67,14 @@ class PermissionMatrixTest(unittest.TestCase):
             sess["_fresh"] = True
 
     def setUp(self):
-        """每个用例前把测试部门的 contract 权限复位为 view=True / edit=True。"""
+        """每个用例前把测试部门的 customer 权限复位为 view=True / edit=True。"""
         with self.app.app_context():
             for action in ("view", "edit"):
                 p = Permission.query.filter_by(
-                    dept_id=self.dept_id, module="contract", action=action
+                    dept_id=self.dept_id, module="customer", action=action
                 ).first()
                 if p is None:
-                    p = Permission(dept_id=self.dept_id, module="contract", action=action)
+                    p = Permission(dept_id=self.dept_id, module="customer", action=action)
                     db.session.add(p)
                 p.allowed = True
             db.session.commit()
@@ -113,52 +113,52 @@ class PermissionMatrixTest(unittest.TestCase):
     def test_save_forces_edit_off_when_view_off(self):
         """取消查看但仍提交编辑 → 编辑必须落库为 False。"""
         data = self._payload()
-        data.pop(f"perm_{self.dept_id}_contract_view", None)   # 取消查看
-        data[f"perm_{self.dept_id}_contract_edit"] = "1"        # 仍勾着编辑
+        data.pop(f"perm_{self.dept_id}_customer_view", None)   # 取消查看
+        data[f"perm_{self.dept_id}_customer_edit"] = "1"        # 仍勾着编辑
         r = self.client.post("/admin/permissions", data=data)
         self.assertEqual(r.status_code, 302)
-        self.assertFalse(self._allowed("contract", "view"))
-        self.assertFalse(self._allowed("contract", "edit"))
+        self.assertFalse(self._allowed("customer", "view"))
+        self.assertFalse(self._allowed("customer", "edit"))
 
     def test_save_keeps_edit_when_view_on(self):
         """查看 + 编辑都勾选 → 两者都保留。"""
         data = self._payload()
-        data[f"perm_{self.dept_id}_contract_view"] = "1"
-        data[f"perm_{self.dept_id}_contract_edit"] = "1"
+        data[f"perm_{self.dept_id}_customer_view"] = "1"
+        data[f"perm_{self.dept_id}_customer_edit"] = "1"
         r = self.client.post("/admin/permissions", data=data)
         self.assertEqual(r.status_code, 302)
-        self.assertTrue(self._allowed("contract", "view"))
-        self.assertTrue(self._allowed("contract", "edit"))
+        self.assertTrue(self._allowed("customer", "view"))
+        self.assertTrue(self._allowed("customer", "edit"))
 
     def test_has_permission_blocks_edit_without_view(self):
         """库里残留 view=False / edit=True 时，判定层仍判编辑无权。"""
-        self._set_rows("contract", view=False, edit=True)
+        self._set_rows("customer", view=False, edit=True)
         with self.app.app_context():
             member = db.session.get(User, self.member_id)
-            self.assertFalse(member.has_permission("contract", "view"))
-            self.assertFalse(member.has_permission("contract", "edit"))
+            self.assertFalse(member.has_permission("customer", "view"))
+            self.assertFalse(member.has_permission("customer", "edit"))
 
     def test_matrix_renders_locked_edit_switch(self):
         """查看关闭的模块，编辑开关渲染成锁定态（disabled 且不勾选）。"""
-        self._set_rows("contract", view=False, edit=True)
+        self._set_rows("customer", view=False, edit=True)
         html = self.client.get("/admin/permissions").get_data(as_text=True)
         pattern = (
-            r'<input[^>]*data-dept="%d"[^>]*data-module="contract"[^>]*data-action="edit"[^>]*>'
+            r'<input[^>]*data-dept="%d"[^>]*data-module="customer"[^>]*data-action="edit"[^>]*>'
             % self.dept_id
         )
         match = re.search(pattern, html)
-        self.assertIsNotNone(match, "未找到测试部门的合同编辑开关")
+        self.assertIsNotNone(match, "未找到测试部门的客户编辑开关")
         tag = match.group(0)
         self.assertIn("disabled", tag)
         self.assertNotIn("checked", tag)
 
     def test_init_db_cleans_dirty_rows(self):
         """init-db 的清洗把 view 关闭却有 edit 的历史行置 False。"""
-        self._set_rows("contract", view=False, edit=True)
+        self._set_rows("customer", view=False, edit=True)
         with self.app.app_context():
             fixed = _enforce_edit_requires_view()
             self.assertGreaterEqual(fixed, 1)
-        self.assertFalse(self._allowed("contract", "edit"))
+        self.assertFalse(self._allowed("customer", "edit"))
 
 
 if __name__ == "__main__":

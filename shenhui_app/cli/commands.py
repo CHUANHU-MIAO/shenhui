@@ -49,8 +49,8 @@ def register_commands(app):
     def migrate_legacy_data_command(apply_flag, drop_legacy_grants):
         """割接前人工执行的历史数据搬运（默认 dry-run，零写库）。
 
-        搬运三件事：owner_name 等姓名快照回填、存量合同按对方单位挂接主数据、
-        历史权限 edit⊆view 口径修正。dry-run 只 SELECT 计数并打印计划，不写
+        搬运两件事：owner_name 等姓名快照回填、历史权限 edit⊆view 口径修正。
+        dry-run 只 SELECT 计数并打印计划，不写
         数据、不写操作日志；``--apply`` 才落库并写一条 op_logs。
         历史 ``grants`` 表默认只报告存在，``--drop-legacy-grants`` 才删除。
         """
@@ -63,7 +63,6 @@ def register_commands(app):
             if apply_flag:
                 click.echo("历史数据搬运：apply（已执行）")
                 click.echo(f"已回填姓名快照 {report['names_filled']} 行")
-                click.echo(f"已挂接合同 {report['contracts_linked']} 行")
                 click.echo(f"已修正 edit⊆view {report['permissions_fixed']} 行")
                 if report["legacy_grants_dropped"]:
                     click.echo("legacy grants 表：已删除")
@@ -76,7 +75,6 @@ def register_commands(app):
 
             click.echo("历史数据搬运：dry-run（只统计，不写库）")
             click.echo(f"将回填姓名快照 {report['names_filled']} 行")
-            click.echo(f"将挂接合同 {report['contracts_linked']} 行")
             click.echo(f"将修正 edit⊆view {report['permissions_fixed']} 行")
             if report["legacy_grants_present"]:
                 if drop_legacy_grants:

@@ -4,7 +4,7 @@
 - 现在删账号只把 owner_id 置空，记录变"无主"——非超管只能靠部门范围看到，
   首页待办、到期提醒、责任人字段全部失效；
 - 逐条进编辑页改负责人，几十条就不现实。
-本模块把"合同 / 客户 / 时效文件 / 跟进记录"一次性转交，并写操作日志留痕。
+本模块把"客户 / 跟进记录"一次性转交，并写操作日志留痕。
 
 客户归属流水（D46 / R3-3）
 --------------------------
@@ -28,7 +28,7 @@ from datetime import datetime
 
 from extensions import db
 from models import (
-    Contract, Customer, CustomerFollowup, CustomerTransfer, ExpiryItem,
+    Customer, CustomerFollowup, CustomerTransfer,
     HandoverBatch, HandoverBatchItem, sync_customer_segment,
 )
 from utils import data_scope as scope_guard
@@ -37,9 +37,7 @@ from utils.data_scope import ScopeViolationError
 
 # (key, 名称, 说明) —— 顺序即页面展示顺序
 SCOPES = [
-    ("contracts", "合同", "改合同负责人与归属部门"),
     ("customers", "客户", "改客户责任人与归属部门"),
-    ("expiry", "时效文件", "改时效文件责任人与保管部门"),
     ("followups", "跟进记录", "改跟进记录录入人（不涉及部门）"),
 ]
 SCOPE_LABELS = {key: label for key, label, _ in SCOPES}
@@ -56,12 +54,10 @@ def counts(user_id):
     if not user_id:
         return {key: 0 for key in SCOPE_KEYS}
     return {
-        "contracts": Contract.query.filter_by(owner_id=user_id).count(),
         "customers": Customer.query.filter(
             Customer.owner_id == user_id,
             Customer.is_deleted.is_(False),
         ).count(),
-        "expiry": ExpiryItem.query.filter_by(owner_id=user_id).count(),
         "followups": CustomerFollowup.query.filter_by(owner_id=user_id).count(),
     }
 
@@ -94,15 +90,6 @@ def apply(from_user, to_user, scopes, actor):
             db.session.rollback()
             raise
 
-    if "contracts" in scopes:
-        rows = Contract.query.filter_by(owner_id=from_user.id).all()
-        for row in rows:
-            row.owner_id = to_user.id
-            row.owner_name = name
-            # 同步部门：数据范围按部门过滤，只改人会导致接收人看不到
-            row.dept_id = to_user.dept_id
-        moved["contracts"] = len(rows)
-
     if "customers" in scopes:
         # D66 不变量：只有私有客户才有归属部门。这里必须显式过滤池状态与软删，
         # 否则历史上「public + owner」的脏行会被顺手改成新部门，把残留又造回来。
@@ -133,14 +120,6 @@ def apply(from_user, to_user, scopes, actor):
                 source="manual",
             ))
         moved["customers"] = len(rows)
-
-    if "expiry" in scopes:
-        rows = ExpiryItem.query.filter_by(owner_id=from_user.id).all()
-        for row in rows:
-            row.owner_id = to_user.id
-            row.owner_name = name
-            row.dept_id = to_user.dept_id
-        moved["expiry"] = len(rows)
 
     if "followups" in scopes:
         rows = CustomerFollowup.query.filter_by(owner_id=from_user.id).all()

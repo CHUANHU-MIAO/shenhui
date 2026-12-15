@@ -74,18 +74,12 @@ def create_app(config_class=Config):
 
     # ---- 表现层：注册蓝图 ----
     from blueprints.auth import bp as auth_bp
-    from blueprints.dashboard import bp as dashboard_bp
-    from blueprints.contracts import bp as contracts_bp
-    from blueprints.expiry import bp as expiry_bp
     from blueprints.customers import bp as customers_bp
     from blueprints.suppliers import bp as suppliers_bp
     from blueprints.admin import bp as admin_bp
     from blueprints.handover import bp as handover_bp
     from blueprints.settings import bp as settings_bp
-    from blueprints.receivables import bp as receivables_bp
-    from blueprints.assistant import bp as assistant_bp
     from blueprints.employees import bp as employees_bp
-    from blueprints.file_library import bp as file_library_bp
     from blueprints.api import bp as api_bp
     from blueprints.regions import bp as regions_bp
     from blueprints.search import bp as search_bp
@@ -110,13 +104,21 @@ def create_app(config_class=Config):
     from blueprints.archives import bp as archives_bp
 
     for bp in (
-        auth_bp, dashboard_bp, contracts_bp, expiry_bp,
-        customers_bp, suppliers_bp, admin_bp, settings_bp, receivables_bp, assistant_bp,
-        employees_bp, file_library_bp, handover_bp, api_bp, regions_bp, search_bp,
+        auth_bp, customers_bp, suppliers_bp, admin_bp, settings_bp,
+        employees_bp, handover_bp, api_bp, regions_bp, search_bp,
         custom_fields_bp, crm_bp, crm_export_bp, samples_bp, grants_bp,
         attachments_bp, notifications_bp, workbench_bp, archives_bp, dupcheck_bp,
     ):
         app.register_blueprint(bp)
+
+    # 原经营概览（合同/时效/应收）已随模块删除；根路径回到工作台。
+    @app.route("/")
+    def root_index():
+        from flask import redirect, url_for
+        from flask_login import current_user
+        if not current_user.is_authenticated:
+            return redirect(url_for("auth.login"))
+        return redirect(url_for("workbench.index"))
 
     # ---- 表现层公共件：上下文、错误页 ----
     from web.context import inject_common

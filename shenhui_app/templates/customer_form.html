@@ -81,7 +81,7 @@
       </div>
       <div class="field" id="dealBasisField"{% if stage_now != '成交' %} style="display:none"{% endif %}>
         <label>成交判定依据 <span class="req">*</span></label>
-        <input name="basis" value="{{ get('basis') }}" placeholder="如：已签约／已实际下单（合同号或订单号）">
+        <input name="basis" value="{{ get('basis') }}" placeholder="如：已付定金／已下订单（订单号）">
       </div>
       {% endif %}
     </div>

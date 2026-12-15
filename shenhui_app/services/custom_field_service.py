@@ -1,12 +1,9 @@
 """自定义字段应用服务：定义管理 + 取值读写 + 批量取值。
 
-值写入不在这里 commit —— 客户/合同保存是一个整体事务，字段值必须与主表一起成功或一起回滚。
+值写入不在这里 commit —— 客户保存是一个整体事务，字段值必须与主表一起成功或一起回滚。
 字段定义的增删改才自己 commit（管理页是独立动作）。
 
-一套定义表同时服务多个业务对象，用 biz_type 区分：
-- customer：客户档案
-- contract：合同（合同台账 + 登记表单 + 详情页）
-两者的字段键空间、管理页、日志口径都按 biz_type 隔离，互不干扰。
+定义表用 biz_type 区分业务对象；当前仅保留 customer：客户档案。
 """
 from extensions import db
 from domain import custom_field as rules
@@ -16,29 +13,18 @@ from utils import customer_excel
 from utils.audit import write_log
 
 BIZ_CUSTOMER = "customer"
-BIZ_CONTRACT = "contract"
-BIZ_TYPES = (BIZ_CUSTOMER, BIZ_CONTRACT)
-BIZ_LABELS = {BIZ_CUSTOMER: "客户", BIZ_CONTRACT: "合同"}
+BIZ_TYPES = (BIZ_CUSTOMER,)
+BIZ_LABELS = {BIZ_CUSTOMER: "客户"}
 # 管理页权限跟着各自主模块的 edit 走：能改档案的人才能决定档案要收哪些信息
-BIZ_MODULES = {BIZ_CUSTOMER: "customer", BIZ_CONTRACT: "contract"}
+BIZ_MODULES = {BIZ_CUSTOMER: "customer"}
 DEFAULT_BIZ = BIZ_CUSTOMER
 
 FieldError = rules.FieldError
 
-_contract_reserved = None
-
-
 def reserve_labels(biz_type):
     """与导入模板固定列重名的字段会让表头识别二义（固定列优先），定义时就拦住。"""
-    global _contract_reserved
     if biz_type == BIZ_CUSTOMER:
         return {header for header, _key, _req, _w in customer_excel.CUSTOMER_COLUMNS}
-    if biz_type == BIZ_CONTRACT:
-        if _contract_reserved is None:
-            # 延迟导入：contract_service 反过来要用本模块写值，模块级导入会成环
-            from services import contract_service
-            _contract_reserved = set(contract_service.IMPORT_MAP) | {"扫描件"}
-        return _contract_reserved
     return set()
 
 

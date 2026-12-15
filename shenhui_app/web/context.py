@@ -7,10 +7,10 @@ from datetime import date
 
 from config import (
     MODULE_KEYS, MODULE_LABELS, ACTION_KEYS, ACTION_LABELS,
-    DICT_CATEGORIES, CATEGORY_DEFAULT, CONTRACT_TYPES, CUSTOMER_TYPES,
+    DICT_CATEGORIES, CATEGORY_DEFAULT, CUSTOMER_TYPES,
     module_enabled,
 )
-from models import DictItem, LEVEL_LABELS
+from models import DictItem
 
 
 def crm_role_of():
@@ -35,7 +35,6 @@ STATIC_VERSIONS = {
     "js/async-ui.js": "20261210a",
     "js/admin-cards.js": "20261210a",
     "js/command-palette.js": "20261201b",
-    "js/ai-recognize.js": "20261203a",
     "js/echarts.min.js": "5.6.0",
     "js/china.json": "20261208a",
     "js/crm-map.js": "20261208a",
@@ -73,12 +72,6 @@ def inject_common():
 
     unit_name, system_name = _brand_names()
 
-    def contract_status_options(current):
-        # 唯一真相在领域层状态机（阶段 3），表现层只做选项映射
-        from domain.contract import ALLOWED_TRANSITIONS, STATUS_LABELS
-        allowed = ALLOWED_TRANSITIONS.get(current, [])
-        return [(s, STATUS_LABELS[s]) for s in allowed]
-
     def previewable(filename):
         ext = (filename or "").rsplit(".", 1)[-1].lower()
         return ext in {"pdf", "jpg", "jpeg", "png", "gif", "bmp", "txt"}
@@ -94,7 +87,6 @@ def inject_common():
         return [(r.value, r.label) for r in rows]
 
     return {
-        "contract_status_options": contract_status_options,
         "previewable": previewable,
         "dict_options": dict_options,
         "asset_url": asset_url,
@@ -109,9 +101,7 @@ def inject_common():
         "ACTION_LABELS": ACTION_LABELS,
         "DICT_CATEGORIES": DICT_CATEGORIES,
         "CATEGORY_DEFAULT": CATEGORY_DEFAULT,
-        "CONTRACT_TYPES": CONTRACT_TYPES,
         "CUSTOMER_TYPES": CUSTOMER_TYPES,
-        "LEVEL_LABELS": LEVEL_LABELS,
         "STATUS_LABELS": STATUS_LABELS,
         "today": date.today(),
     }

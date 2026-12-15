@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}字典维护{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><b>字典维护</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>字典维护</h1>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>基础字典</h2>
+  </div>
+  {% for cat_key, cat_label in dict_categories.items() %}
+    {% set group = dict_items | selectattr('category', 'equalto', cat_key) | list | sort(attribute='sort') %}
+    <details class="dict-group" open>
+      <summary>{{ cat_label }}<span class="muted small">{{ group|length }} 项</span></summary>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>显示名称</th><th>选项值</th><th style="width:70px">排序</th><th style="width:74px">状态</th><th style="width:88px"></th></tr></thead>
+        <tbody>
+          {% for d in group %}<tr>
+            <td class="nowrap"><b>{{ d.label }}</b></td>
+            <td class="mono">{{ d.value }}</td>
+            <td class="num">{{ d.sort }}</td>
+            <td><span class="badge {{ 'ok' if d.status=='启用' else 'danger' }}">{{ d.status }}</span></td>
+            <td class="actions nowrap">
+              <details>
+                <summary class="btn link sm">管理</summary>
+                <form method="post" action="{{ url_for('admin.edit_dict_item', did=d.id) }}" class="mt8">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <div class="field"><label>显示名称</label><input name="label" value="{{ d.label }}" required></div>
+                  <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}"></div>
+                  <button class="btn sm mt8" type="submit">保存</button>
+                </form>
+                <div class="row-acts">
+                  <form method="post" action="{{ url_for('admin.toggle_dict_item', did=d.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用' if d.status=='启用' else '启用' }}</button></form>
+                  <form method="post" action="{{ url_for('admin.delete_dict_item', did=d.id) }}" onsubmit="return confirm('确认删除字典项 {{ d.label }}？历史记录仍显示原值。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除</button></form>
+                </div>
+              </details>
+            </td></tr>
+          {% else %}<tr><td colspan="5" class="muted small">该分类暂无字典项</td></tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </details>
+  {% endfor %}
+  <details class="addbox">
+    <summary><span class="plus">+</span>新增字典项</summary>
+    <form method="post" action="{{ url_for('admin.create_dict_item') }}" class="mt8">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-4">
+        <div class="field"><label>分类</label><select name="category">{% for k, label in dict_categories.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="field"><label>显示名称</label><input name="label" placeholder="如 检定证书" required></div>
+        <div class="field"><label>选项值（留空同显示名称）</label><input name="value"></div>
+        <div class="field"><label>排序</label><input name="sort" type="number" value="99"></div>
+      </div><button class="btn sm mt8" type="submit">新增</button>
+    </form>
+  </details>
+</div>
+{% endblock %}

@@ -32,7 +32,7 @@ def _candidate_users():
 def handover():
     if not _allowed():
         flash("没有人员交接权限", "error")
-        return redirect(url_for("dashboard.index"))
+        return redirect(url_for("workbench.index"))
 
     users = _candidate_users()
     # 接收人只能选启用账号，且不能是自己（自己转给自己没有意义）

@@ -52,13 +52,8 @@
       {% set _employee_active = request.path.startswith('/employees') or request.path.startswith('/admin/handover') %}
       {% set _system_active = (
         request.path.startswith('/settings')
-        or request.path.startswith('/contracts')
-        or request.path.startswith('/expiry')
         or request.path.startswith('/samples')
         or request.path.startswith('/suppliers')
-        or request.path.startswith('/receivables')
-        or request.path.startswith('/files')
-        or request.path.startswith('/assistant')
         or request.path.startswith('/change-password')
         or (request.path.startswith('/admin') and not request.path.startswith('/admin/handover'))
       ) %}
@@ -125,27 +120,11 @@
         <span class="caret" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
       </button>
       <div class="subnav" {{ '' if _system_active else 'hidden' }}>
-        {% if module_enabled('contract') or module_enabled('expiry') %}
-        <a href="{{ url_for('dashboard.index') }}" class="{{ 'active' if request.path == '/' }}"><span class="tx">经营概览</span></a>
-        {% endif %}
-        {% if current_user.has_permission('contract', 'view') %}
-        <a href="{{ url_for('contracts.list_contracts') }}" class="{{ 'active' if request.path.startswith('/contracts') }}"><span class="tx">合同管理</span></a>
-        <a href="{{ url_for('receivables.aging_report') }}" class="{{ 'active' if request.path.startswith('/receivables') }}"><span class="tx">应收账款</span></a>
-        {% endif %}
-        {% if current_user.has_permission('expiry', 'view') %}
-        <a href="{{ url_for('expiry.list_expiry') }}" class="{{ 'active' if request.path.startswith('/expiry') }}"><span class="tx">时效文件</span></a>
-        {% endif %}
         {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
         <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}"><span class="tx">样品快递台账</span></a>
         {% endif %}
         {% if current_user.has_permission('supplier', 'view') %}
         <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}"><span class="tx">供应商维护</span></a>
-        {% endif %}
-        {% if current_user.has_permission('contract', 'view') and module_enabled('file_library') %}
-        <a href="{{ url_for('file_library.library') }}" class="{{ 'active' if request.path.startswith('/files') }}"><span class="tx">统一文件库</span></a>
-        {% endif %}
-        {% if module_enabled('assistant') %}
-        <a href="{{ url_for('assistant.chat_page') }}" class="{{ 'active' if request.path.startswith('/assistant') }}"><span class="tx">AI 助手</span></a>
         {% endif %}
         <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}"><span class="tx">修改密码</span></a>
         {% if _nav_super or _nav_dept_admin %}
@@ -161,6 +140,7 @@
         <a href="{{ url_for('settings.crm_settings') }}" class="{{ 'active' if request.path.startswith('/settings/crm') }}"><span class="tx">客户维护设置</span></a>
         <a href="{{ url_for('settings.dingtalk_settings') }}" class="{{ 'active' if request.path.startswith('/settings/dingtalk') }}"><span class="tx">钉钉集成设置</span></a>
         <a href="{{ url_for('settings.basic_settings') }}" class="{{ 'active' if request.path.startswith('/settings/basic') }}"><span class="tx">基础设置</span></a>
+        <a href="{{ url_for('admin.dictionary_home') }}" class="{{ 'active' if request.path.startswith('/settings/dictionary') }}"><span class="tx">字典维护</span></a>
         <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">最近操作</span></a>
         {% endif %}
       </div>
@@ -186,7 +166,7 @@
       <div class="tb-grow"></div>
       <button class="tsearch" type="button" data-cmdk-open aria-label="全局搜索">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-        <span>搜索合同、客户、证书</span>
+        <span>搜索客户、供应商</span>
         <kbd>Ctrl K</kbd>
       </button>
       <div class="me">
@@ -212,17 +192,11 @@
 {# 命令面板的「快速新建」来源：按权限渲染，没有权限的入口不会出现在面板里。
    放在这里是为了让侧栏导航与新建入口共用同一份权限判断。 #}
 <div id="cmdkSeed" hidden>
-  {% if current_user.has_permission('contract', 'edit') %}
-  <a href="{{ url_for('contracts.new_contract') }}" data-title="登记合同" data-drawer="登记合同"></a>
-  {% endif %}
   {% if current_user.has_permission('customer', 'edit') %}
   <a href="{{ url_for('customers.new_customer') }}" data-title="新建客户" data-drawer="新建客户"></a>
   {% endif %}
   {% if current_user.has_permission('supplier', 'edit') %}
   <a href="{{ url_for('suppliers.new_supplier') }}" data-title="新建供应商" data-drawer="新建供应商"></a>
-  {% endif %}
-  {% if current_user.has_permission('expiry', 'edit') %}
-  <a href="{{ url_for('expiry.new_item') }}" data-title="登记时效文件" data-drawer="登记时效文件"></a>
   {% endif %}
 </div>
 
@@ -232,7 +206,7 @@
   <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="全局搜索">
     <div class="cmdk-in">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-      <input id="cmdkInput" type="text" placeholder="搜索合同号、客户、证书，或跳转功能" autocomplete="off" spellcheck="false" aria-label="搜索关键词">
+      <input id="cmdkInput" type="text" placeholder="搜索客户、供应商，或跳转功能" autocomplete="off" spellcheck="false" aria-label="搜索关键词">
       <kbd>Esc</kbd>
     </div>
     <div class="cmdk-list" id="cmdkList" role="listbox" aria-label="搜索结果"></div>

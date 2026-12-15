@@ -62,8 +62,6 @@ class Setting(db.Model):
 def _settings_map():
     """取本次请求内的 settings 全量缓存（键数很少，一次查询换掉上百次单键查询）。
 
-    列表页里 ExpiryItem.level 之类的属性每行都会问一次 remind_w1/remind_w2，
-    不缓存时 10 行就能打出 100+ 条 SQL（实测 /expiry 120 条）。
     请求结束 g 自动回收，不会读陈旧配置。
     """
     from flask import g
@@ -630,7 +628,6 @@ class Customer(db.Model):
     owner = db.relationship("User", foreign_keys=[owner_id])
     creator = db.relationship("User", foreign_keys=[created_by_id])
     dept = db.relationship("Dept")
-    contracts = db.relationship("Contract", back_populates="customer")
     contacts = db.relationship(
         "CustomerContact", back_populates="customer", cascade="all, delete-orphan"
     )
@@ -1018,162 +1015,7 @@ class CustomerRecycleCandidate(db.Model):
     reviewer = db.relationship("User")
 
 
-# ---------------------------------------------------------------- 合同
-
-class Contract(db.Model):
-    __tablename__ = "contracts"
-    id = db.Column(db.Integer, primary_key=True)
-    contract_no = db.Column(db.String(32), nullable=False, unique=True, index=True)
-    name = db.Column(db.String(255), nullable=False)
-    # 对方主体：销售合同关联客户，采购合同关联供应商；counterparty 保留"合同上的写法"
-    customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), index=True)
-    supplier_id = db.Column(db.Integer, db.ForeignKey("suppliers.id"), index=True)
-    counterparty = db.Column(db.String(255))
-    type = db.Column(db.String(32))
-    amount = db.Column(Money, default=0)
-    sign_date = db.Column(db.Date)
-    start_date = db.Column(db.Date)
-    end_date = db.Column(db.Date, index=True)
-    status = db.Column(db.String(16), default="pending", index=True)
-    region = db.Column(db.String(64))
-    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
-    owner_name = db.Column(db.String(64))
-    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
-    remark = db.Column(db.Text)
-    # 签约快照：签约时对方主体的名称/信用代码/地址等，主数据后续变更不回写历史合同
-    party_snapshot = db.Column(db.Text)
-    snapshot_at = db.Column(db.DateTime)
-    # 快照与主数据已不一致（主数据改名/改信用代码），待人工核对
-    snapshot_stale = db.Column(db.Boolean, default=False, index=True)
-    # AI 识别出的、不在标准字段内的补充信息（JSON 文本）
-    extra_info = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.now)
-    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
-
-    customer = db.relationship("Customer", back_populates="contracts")
-    supplier = db.relationship("Supplier", back_populates="contracts")
-    owner = db.relationship("User")
-    dept = db.relationship("Dept")
-    status_logs = db.relationship(
-        "ContractStatusLog", back_populates="contract", cascade="all, delete-orphan"
-    )
-
-    @property
-    def remaining_days(self):
-        if not self.end_date:
-            return None
-        return (self.end_date - date.today()).days
-
-    @property
-    def display_status(self):
-        # 显示规则集中在 domain/contract.py，模型只做委托（阶段 3）
-        from domain.contract import display_status
-        return display_status(self.status, self.end_date)
-
-    @property
-    def party_role(self):
-        """对方主体角色：customer / supplier；未关联档案时为 None。"""
-        from domain.masterdata import party_of
-        return party_of(self)[0]
-
-    @property
-    def party_name(self):
-        """对方单位显示名：优先主数据现名，其次合同上的文本写法。"""
-        from domain.masterdata import party_display_name
-        return party_display_name(self)
-
-
-
-class ContractStatusLog(db.Model):
-    __tablename__ = "contract_status_logs"
-    id = db.Column(db.Integer, primary_key=True)
-    contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
-    from_status = db.Column(db.String(16))
-    to_status = db.Column(db.String(16), nullable=False)
-    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
-    operator_name = db.Column(db.String(64))
-    created_at = db.Column(db.DateTime, default=datetime.now)
-
-    contract = db.relationship("Contract", back_populates="status_logs")
-
-
-# ---------------------------------------------------------------- 时效档案
-
-class ExpiryItem(db.Model):
-    __tablename__ = "expiry_items"
-    id = db.Column(db.Integer, primary_key=True)
-    item_no = db.Column(db.String(32), nullable=False, unique=True, index=True)
-    name = db.Column(db.String(255), nullable=False)
-    category = db.Column(db.String(64), nullable=False)
-    issuer = db.Column(db.String(255))
-    issue_date = db.Column(db.Date)
-    expiry_date = db.Column(db.Date, index=True)
-    dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"))
-    owner_id = db.Column(db.Integer, db.ForeignKey("users.id"))
-    owner_name = db.Column(db.String(64))
-    status = db.Column(db.String(16), default="有效")
-    remark = db.Column(db.Text)
-    # 换证 / 年审的申报说明：AI 辅助申报的输入之一（轻量迁移，老库自动补列）
-    apply_note = db.Column(db.Text)
-    # 证书/专利 OCR 识别出的关键字段（老库自动补列）
-    cert_no = db.Column(db.String(64))     # 证书号/专利号
-    holder = db.Column(db.String(255))     # 权利人/专利权人
-    created_at = db.Column(db.DateTime, default=datetime.now)
-    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
-
-    dept = db.relationship("Dept")
-    owner = db.relationship("User")
-
-    @property
-    def remaining_days(self):
-        if not self.expiry_date:
-            return None
-        return (self.expiry_date - date.today()).days
-
-    @property
-    def level(self):
-        # 分级规则集中在 domain/expiry.py，模型只做委托（阶段 4）
-        from domain.expiry import level_for
-        try:
-            w1 = int(get_setting("remind_w1", "10"))
-            w2 = int(get_setting("remind_w2", "3"))
-        except (TypeError, ValueError):
-            w1, w2 = 10, 3
-        return level_for(self.expiry_date, self.status, w1=w1, w2=w2)
-
-
-LEVEL_LABELS = {
-    "expired": "已过期",
-    "urgent": "紧急",
-    "warn": "预警",
-    "near": "临期",
-    "normal": "正常",
-    "longterm": "长期",
-    "void": "已作废",
-}
-
-
-class ReminderLog(db.Model):
-    __tablename__ = "reminder_logs"
-    __table_args__ = (
-        db.UniqueConstraint(
-            "biz_type", "biz_id", "window", "send_date", name="uq_reminder_once"
-        ),
-    )
-    id = db.Column(db.Integer, primary_key=True)
-    biz_type = db.Column(db.String(32), nullable=False)
-    biz_id = db.Column(db.Integer, nullable=False)
-    window = db.Column(db.String(16), nullable=False)
-    channel = db.Column(db.String(16), default="mail")
-    recipients = db.Column(db.String(255))
-    send_date = db.Column(db.Date, nullable=False)
-    sent_at = db.Column(db.DateTime, default=datetime.now)
-    result = db.Column(db.String(16), default="成功")
-
-
-# ---------------------------------------------------------------- 主数据（阶段 5）
-# 规划：客户/供应商/物料/科目各有唯一主表，全系统唯一数据源，业务表通过外键引用。
-# 现阶段先建骨架表（可空），待 M6 采购/M8 MRP 落地时启用。
+# ---------------------------------------------------------------- 供应商
 
 class Supplier(db.Model):
     """供应商主数据：采购合同的对方主体，与客户档案同构（唯一数据源）。"""
@@ -1202,7 +1044,6 @@ class Supplier(db.Model):
 
     owner = db.relationship("User")
     dept = db.relationship("Dept")
-    contracts = db.relationship("Contract", back_populates="supplier")
 
 
 class PartyLink(db.Model):
@@ -1210,7 +1051,7 @@ class PartyLink(db.Model):
 
     - 不合并两张表：客户/供应商的编号、责任人、完备度口径本来就不同；
     - 不双向外键：避免循环引用与"两边各存一份"的不一致；
-    - 解除关联只删本行，两个档案都保留（历史合同仍挂得住）。
+    - 解除关联只删本行，两个档案都保留。
     """
     __tablename__ = "party_links"
     __table_args__ = (
@@ -1281,59 +1122,6 @@ class LedgerEntry(db.Model):
 
 # ---------------------------------------------------------------- 应收账龄（阶段 8 / M1）
 # 规划红线：发票与合同多对多（中间表），开票≠收款，AI 只建议人确认。
-
-class Invoice(db.Model):
-    """发票：发票与合同通过 InvoiceContract 多对多关联。"""
-    __tablename__ = "invoices"
-    __table_args__ = (
-        db.UniqueConstraint("invoice_no", name="uq_invoice_no"),
-    )
-    id = db.Column(db.Integer, primary_key=True)
-    invoice_no = db.Column(db.String(32), nullable=False, index=True)
-    title = db.Column(db.String(255))
-    amount = db.Column(Money, nullable=False, default=0)
-    invoice_date = db.Column(db.Date)
-    status = db.Column(db.String(16), default="有效")
-    source = db.Column(db.String(16), default="manual")  # manual / ai
-    remark = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.now)
-
-    contracts = db.relationship(
-        "Contract", secondary="invoice_contracts", backref="invoices"
-    )
-
-
-class InvoiceContract(db.Model):
-    """发票-合同多对多中间表（一张发票覆盖多合同，一个合同多张票）。"""
-    __tablename__ = "invoice_contracts"
-    __table_args__ = (
-        db.UniqueConstraint("invoice_id", "contract_id", name="uq_invoice_contract"),
-    )
-    id = db.Column(db.Integer, primary_key=True)
-    invoice_id = db.Column(db.Integer, db.ForeignKey("invoices.id"), nullable=False)
-    contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
-    allocated_amount = db.Column(Money, default=0)
-
-
-class Payment(db.Model):
-    """收款登记：先人工，余额与账龄由明细实时算，不存冗余字段。"""
-    __tablename__ = "payments"
-    __table_args__ = (
-        db.UniqueConstraint("payment_no", name="uq_payment_no"),
-    )
-    id = db.Column(db.Integer, primary_key=True)
-    payment_no = db.Column(db.String(32), nullable=False, index=True)
-    contract_id = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=False)
-    amount = db.Column(Money, nullable=False)
-    paid_date = db.Column(db.Date, nullable=False)
-    method = db.Column(db.String(32))
-    status = db.Column(db.String(16), default="有效")
-    source = db.Column(db.String(16), default="manual")  # manual / ai
-    remark = db.Column(db.Text)
-    created_at = db.Column(db.DateTime, default=datetime.now)
-
-    contract = db.relationship("Contract", backref="payments")
-
 
 # ---------------------------------------------------------------- M3 员工档案
 # 规划：员工离职后客户/合同/资料全留下；发放账号按工号与登记部门归属。
@@ -1415,7 +1203,7 @@ class Archive(db.Model):
 class CustomField(db.Model):
     """自定义字段定义：业务方在页面上自建的扩展列，不用改表结构。
 
-    biz_type 预留扩展（customer 已用；contract 等后续按需开）；
+    biz_type 预留扩展（当前仅 customer 已用）；
     field_key 生成后不再变，值表靠它关联，改标签不影响数据。
     """
     __tablename__ = "custom_fields"

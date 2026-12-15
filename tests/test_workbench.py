@@ -20,12 +20,10 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 from app import create_app, init_db  # noqa: E402
 from config import (DEPT_MANAGER, GENERAL_MANAGER, STAFF, SUPER_ADMIN)  # noqa: E402
 from extensions import db  # noqa: E402
-from models import (Contract, ContractStatusLog, Customer, CustomerClaim,
-                    CustomerFollowup, CustomerFollowupPlan,
-                    CustomerRecycleCandidate,
+from models import (Customer, CustomerClaim, CustomerFollowup,
+                    CustomerFollowupPlan, CustomerRecycleCandidate,
                     CustomerReleaseRequest, CustomerTransfer, Dept,
-                    InvoiceContract, NotificationLog, Payment, Permission,
-                    Role, User, set_setting)  # noqa: E402
+                    NotificationLog, Permission, Role, User, set_setting)  # noqa: E402
 
 NO_PREFIX = "WB-"
 
@@ -113,29 +111,6 @@ class WorkbenchTest(unittest.TestCase):
 
     @classmethod
     def _clean_rows(cls):
-        # 先清掉可能指向 WB-* 客户的合同链（单进程连跑多个测试文件时，
-        # 其他用例可能把第一条客户写进合同；本库是本文件独占库，可安全清理）。
-        wb_ids = [
-            row[0] for row in db.session.query(Customer.id).filter(
-                Customer.customer_no.like(f"{NO_PREFIX}%")).all()
-        ]
-        if wb_ids:
-            contract_ids = [
-                row[0] for row in db.session.query(Contract.id).filter(
-                    Contract.customer_id.in_(wb_ids)).all()
-            ]
-            if contract_ids:
-                InvoiceContract.query.filter(
-                    InvoiceContract.contract_id.in_(contract_ids)).delete(
-                    synchronize_session=False)
-                Payment.query.filter(
-                    Payment.contract_id.in_(contract_ids)).delete(
-                    synchronize_session=False)
-                ContractStatusLog.query.filter(
-                    ContractStatusLog.contract_id.in_(contract_ids)).delete(
-                    synchronize_session=False)
-                Contract.query.filter(Contract.id.in_(contract_ids)).delete(
-                    synchronize_session=False)
         CustomerClaim.query.delete()
         CustomerReleaseRequest.query.delete()
         CustomerRecycleCandidate.query.delete()

@@ -14,6 +14,6 @@ export SHENHUI_DATA_DIR="${SHENHUI_DATA_DIR:-$ROOT/runtime}"
 # 只交付客户维护闭环；合同/时效/供应商/统一文件库/AI 助手关闭。
 # 源码与数据保留，客户加购后删掉对应 key 重启即可恢复。
 # 可关的 key：contract expiry customer supplier dept employee file_library assistant
-export SHENHUI_OFF_MODULES="${SHENHUI_OFF_MODULES:-contract,expiry,supplier,file_library,assistant}"
+export SHENHUI_OFF_MODULES="${SHENHUI_OFF_MODULES:-supplier}"
 
 exec python3 app.py

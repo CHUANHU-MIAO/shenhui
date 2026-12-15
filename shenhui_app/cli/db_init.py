@@ -56,9 +56,6 @@ _NAME_SNAPSHOT_PAIRS = (
     ("attachments", "uploader_id", "uploader_name"),
     ("customers", "owner_id", "owner_name"),
     ("customer_followups", "owner_id", "owner_name"),
-    ("contracts", "owner_id", "owner_name"),
-    ("contract_status_logs", "operator_id", "operator_name"),
-    ("expiry_items", "owner_id", "owner_name"),
 )
 
 
@@ -90,13 +87,11 @@ def migrate_columns(dry_run=True, drop_legacy_grants=False):
         legacy_grants_dropped = True
 
     names_filled = _backfill_name_snapshots(dry_run=dry_run)
-    contracts_linked = _backfill_contract_parties(dry_run=dry_run)
     permissions_fixed = _enforce_edit_requires_view(dry_run=dry_run)
 
     report = {
         "dry_run": dry_run,
         "names_filled": names_filled,
-        "contracts_linked": contracts_linked,
         "permissions_fixed": permissions_fixed,
         "legacy_grants_present": legacy_grants_present,
         "legacy_grants_dropped": legacy_grants_dropped,
@@ -120,7 +115,6 @@ def _legacy_migrate_detail(report):
         grants = "不存在"
     return (
         f"姓名快照回填 {report['names_filled']} 行；"
-        f"合同挂接 {report['contracts_linked']} 行；"
         f"edit⊆view 修正 {report['permissions_fixed']} 行；"
         f"legacy grants 表：{grants}"
     )
@@ -180,78 +174,6 @@ def _enforce_edit_requires_view(dry_run=False):
     if fixed and not dry_run:
         db.session.commit()
     return fixed
-
-
-def _contract_party_plan():
-    """只读扫描存量合同：返回 (待挂接 [(contract, role, party_id)], 待补快照 [contract])。
-
-    与 :func:`_backfill_contract_parties` 共用同一份匹配口径，dry-run 才能
-    准确报出 apply 会改动多少行。
-    """
-    from domain import masterdata
-    from models import Contract, Customer, Supplier
-
-    customers = Customer.query.all()
-    suppliers = Supplier.query.all()
-    by_role = {
-        masterdata.PARTY_CUSTOMER: {masterdata.name_key(c.name): c for c in customers},
-        masterdata.PARTY_SUPPLIER: {masterdata.name_key(s.name): s for s in suppliers},
-    }
-    by_id = {
-        masterdata.PARTY_CUSTOMER: {c.id: c for c in customers},
-        masterdata.PARTY_SUPPLIER: {s.id: s for s in suppliers},
-    }
-
-    links = []
-    snapshots = []
-    for contract in Contract.query.all():
-        role = masterdata.party_role(contract.type)
-        party = None
-        if contract.customer_id is None and contract.supplier_id is None and contract.counterparty:
-            key = masterdata.name_key(contract.counterparty)
-            roles = [role] if role else [masterdata.PARTY_CUSTOMER, masterdata.PARTY_SUPPLIER]
-            for candidate in roles:
-                found = by_role[candidate].get(key)
-                if found is None:
-                    continue
-                links.append((contract, candidate, found.id))
-                party = found
-                break
-        if party is None:
-            # 已关联的老合同：按 party_of 的优先级（supplier 优先）取主体
-            if contract.supplier_id:
-                party = by_id[masterdata.PARTY_SUPPLIER].get(contract.supplier_id)
-            elif contract.customer_id:
-                party = by_id[masterdata.PARTY_CUSTOMER].get(contract.customer_id)
-        if party is not None and not contract.party_snapshot:
-            snapshots.append(contract)
-    return links, snapshots
-
-
-def _backfill_contract_parties(dry_run=False):
-    """存量合同回填：按对方单位名称挂到客户/供应商档案，并补签约快照。
-
-    只在缺关联/缺快照时执行，重复运行无副作用；匹配不上的保留文本写法，
-    不自动建档（存量数据来历不明，建档交给人工或导入流程）。
-    返回「将挂接 / 已挂接」的合同行数（同一合同既挂接又补快照只计 1 行）。
-    """
-    from domain import masterdata
-    from services import masterdata_service
-
-    links, snapshots = _contract_party_plan()
-    touched = {contract.id for contract, _role, _party_id in links}
-    touched.update(contract.id for contract in snapshots)
-    if touched and not dry_run:
-        for contract, role, party_id in links:
-            if role == masterdata.PARTY_CUSTOMER:
-                contract.customer_id = party_id
-            else:
-                contract.supplier_id = party_id
-        db.session.flush()
-        for contract in snapshots:
-            masterdata_service.freeze_snapshot(contract)
-        db.session.commit()
-    return len(touched)
 
 
 def _drop_duplicate_region_dicts():
@@ -381,8 +303,6 @@ def render_schema_sql(dialect_name="postgresql"):
     """渲染 PostgreSQL 建表脚本（与 ORM 一致，含视图），只返回文本不落盘。"""
     from sqlalchemy.schema import CreateIndex, CreateTable
 
-    from views.finance import VIEW_SQL
-
     dialect = _dialect_for(dialect_name)
 
     lines = [
@@ -401,12 +321,6 @@ def render_schema_sql(dialect_name="postgresql"):
             lines.append(str(CreateIndex(index).compile(dialect=dialect)).strip() + ";")
         if table.indexes:
             lines.append("")
-
-    for name, ddl in VIEW_SQL.items():
-        lines.append(f"-- view: {name}")
-        lines.append(f"DROP VIEW IF EXISTS {name};")
-        lines.append(ddl.strip() + ";")
-        lines.append("")
 
     return "\n".join(lines)
 
@@ -463,14 +377,6 @@ def init_db():
                     DictItem(category=category, label=value, value=value, sort=i)
                 )
 
-    # 合同类型收口为「销售合同 / 采购合同」两项：停用其余历史项（不删除，历史合同仍按文本显示）
-    _ct_allowed = set(DICT_DEFAULTS.get("contract_type", []))
-    for it in DictItem.query.filter_by(category="contract_type").all():
-        if it.value not in _ct_allowed:
-            it.status = "停用"
-        else:
-            it.status = "启用"
-
     _drop_duplicate_region_dicts()
 
     admin = User.query.filter_by(username="admin").first()
@@ -515,18 +421,10 @@ def init_db():
         "mail_mode": "owner",
         "last_backup_at": "",
         "backup_mirror": "",
-        # AI 识别：OCR 接口（专用 Key）→ 对话 API（可填任意 OpenAI 兼容模型）
-        "ai_enabled": "0",
-        # 两项地址都可改；留空时回退到 DeepSeek 官方地址
-        "ai_ocr_url": "https://api.deepseek.com/v1/tools/ocr",
-        "ai_ocr_api_key": "",          # OCR 专用 Key（老库留空时回退到 ai_api_key）
         "ai_base_url": "https://api.deepseek.com",  # 官方 OpenAI 格式 Base URL
         "ai_api_key": "",              # 对话 API Key
         "ai_model": "deepseek-flash",  # 官方当前模型名
         "ai_timeout": "120",
-        "ai_max_pages": "5",
-        "ai_ocr_purpose": "text_recognition",
-        "ai_ocr_timeout": "200",       # 官方总时长上限 180 秒，留余量
         # 以下留空 = 不传该参数，用接口默认值（第三方模型更兼容）
         "ai_temperature": "0",         # 字段抽取建议 0，对话建议 0.6
         "ai_max_tokens": "",           # 官方默认 8K（思考模式 64K）
@@ -538,12 +436,6 @@ def init_db():
 
     db.session.commit()
     return report
-
-
-def create_views():
-    """兼容旧调用点：重建实时汇总视图（视图定义已随 0001 迁移创建）。"""
-    from views import create_views as _create
-    return _create()
 
 
 def app_context():

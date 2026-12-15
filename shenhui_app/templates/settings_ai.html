@@ -6,33 +6,9 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="section" value="ai">
 
-  {% if module_enabled('contract') or module_enabled('expiry') %}
   <div class="card">
     <div class="card-titlerow">
-      <h2>OCR 接口（取文字）</h2>
-      <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
-    </div>
-    
-    <div class="form-grid cols-4">
-      <div class="field"><label>启用 AI 识别</label><select name="ai_enabled"><option value="1" {{ 'selected' if s.ai_enabled=='1' }}>启用</option><option value="0" {{ 'selected' if s.ai_enabled!='1' }}>停用</option></select></div>
-      <div class="field"><label>识别模式（purpose）</label>
-        <select name="ai_ocr_purpose">
-          <option value="text_recognition" {{ 'selected' if s.ai_ocr_purpose != 'rich_layout_recognition' }}>文字识别（快、省）</option>
-          <option value="rich_layout_recognition" {{ 'selected' if s.ai_ocr_purpose == 'rich_layout_recognition' }}>版面还原（慢、细）</option>
-        </select>
-      </div>
-      <div class="field"><label>OCR 超时（秒）</label><input name="ai_ocr_timeout" type="number" value="{{ s.ai_ocr_timeout }}" placeholder="200"></div>
-      <div class="field"><label>送模型的页数</label><input name="ai_max_pages" type="number" value="{{ s.ai_max_pages }}" placeholder="5"></div>
-      <div class="field full"><label>OCR 接口地址</label><input name="ai_ocr_url" value="{{ s.ai_ocr_url }}" placeholder="https://api.deepseek.com/v1/tools/ocr" class="mono"></div>
-      <div class="field full"><label>OCR 专用 API Key（留空不修改）</label><input type="password" name="ai_ocr_api_key" value="" placeholder="{{ '已保存，如需更换请重新填写' if s.ai_ocr_api_key else '尚未填写，填 DeepSeek 平台的 API Key' }}"></div>
-    </div>
-    
-  </div>
-  {% endif %}
-
-  <div class="card">
-    <div class="card-titlerow">
-      <h2>对话 API（归纳字段 / AI 助手）</h2>
+      <h2>对话 API（客户关系智能体）</h2>
       <button class="btn ghost sm" type="submit" form="aiForm">保存</button>
     </div>
     
@@ -74,7 +50,7 @@
   {% if ai_test %}
   <div class="ai-result {{ 'ok' if ai_test.ok else 'bad' }}">
     <div class="head">
-      <span>{{ '两段都连通' if ai_test.ok else '未完全连通' }}</span>
+      <span>{{ '模型可用' if ai_test.ok else '模型不可用' }}</span>
       {% if ai_test.model %}<span class="t">模型 {{ ai_test.model }}</span>{% endif %}
     </div>
     <div class="row"><b>结论</b><span class="msg">{{ ai_test.message }}</span></div>
@@ -90,16 +66,6 @@
       {% if ai_test.chat.raw %}<details><summary>查看接口原文</summary><pre>{{ ai_test.chat.raw }}</pre></details>{% endif %}
     </div>
 
-    <div class="ai-step {{ 'ok' if ai_test.ocr.ok else 'bad' }}">
-      <div class="st">② OCR 接口 <em>{{ '可用' if ai_test.ocr.ok else '不可用' }}</em>
-        {% if ai_test.ocr.elapsed %}<span class="t">{{ ai_test.ocr.elapsed }} 秒</span>{% endif %}</div>
-      <div class="row"><b>地址</b><code>{{ ai_test.ocr.url }}</code></div>
-      <div class="row"><b>凭据</b><code>{{ ai_test.ocr.key or '未填' }}</code></div>
-      {% if ai_test.ocr.status %}<div class="row"><b>响应</b><code>{{ ai_test.ocr.status }} · {{ ai_test.ocr.pages }} 页</code></div>{% endif %}
-      {% if ai_test.ocr.text %}<div class="row"><b>识别文字</b><code>{{ ai_test.ocr.text }}</code></div>{% endif %}
-      <div class="row"><b>{{ '说明' if ai_test.ocr.ok else '失败原因' }}</b><span class="msg">{{ ai_test.ocr.message }}</span></div>
-      {% if ai_test.ocr.raw %}<details><summary>查看接口原文</summary><pre>{{ ai_test.ocr.raw }}</pre></details>{% endif %}
-    </div>
   </div>
   {% else %}
   

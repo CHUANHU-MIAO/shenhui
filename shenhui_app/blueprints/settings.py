@@ -40,13 +40,12 @@ SECTION_KEYS = {
         "notification_email_enabled",
     ],
     "ai": [
-        "ai_enabled", "ai_ocr_url", "ai_ocr_api_key", "ai_ocr_purpose", "ai_ocr_timeout",
         "ai_base_url", "ai_api_key", "ai_model", "ai_temperature", "ai_max_tokens",
-        "ai_reasoning_effort", "ai_timeout", "ai_max_pages",
+        "ai_reasoning_effort", "ai_timeout",
     ],
     "api": ["api_enabled", "api_scope_dept"],
     "basic": [
-        "unit_name", "system_name", "attachment_max_mb", "expiry_categories",
+        "unit_name", "system_name", "attachment_max_mb",
         "backup_at", "backup_mirror",
     ],
     "crm": [
@@ -98,7 +97,7 @@ SECTION_TITLES = {
 _AI_TEST_CACHE = {}
 
 # 这些密钥类字段留空表示"不修改"，避免误清空
-SECRET_KEYS = {"smtp_password", "ai_api_key", "ai_ocr_api_key", "dingtalk_app_secret"}
+SECRET_KEYS = {"smtp_password", "ai_api_key", "dingtalk_app_secret"}
 
 # 客户维护中的正整数配置：只接受**正整数**或留空（AGENTS §2.7 配置优先）。
 # 留空 = 各自回落基线默认值。「认领后成交窗口」已是看板筛选，不在此列。

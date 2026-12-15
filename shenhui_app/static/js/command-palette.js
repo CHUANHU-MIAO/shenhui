@@ -4,7 +4,7 @@
  *
  * - 静态项：导航与快速新建，直接从已渲染的侧栏 DOM 抓（所以权限、模块开关、
  *   分组顺序都跟左侧菜单完全一致，JS 不重复判断任何权限）
- * - 动态项：输入后请求 /search，按合同号/客户名/证书名匹配，
+ * - 动态项：输入后请求 /search，按客户名/供应商名匹配，
  *   后端已按模块权限与部门数据范围过滤，这里拿到的一定打得开
  * - 无依赖，不引第三方库
  */
@@ -103,7 +103,7 @@
     if (pages.length) groups.push({ name: "功能与页面", items: pages.slice(0, q ? 5 : 9) });
 
     var buckets = [
-      ["contract", "合同"], ["customer", "客户"], ["supplier", "供应商"], ["expiry", "时效文件"]
+      ["customer", "客户"], ["supplier", "供应商"]
     ];
     buckets.forEach(function (pair) {
       var items = hits.filter(function (h) { return h.type === pair[0]; });

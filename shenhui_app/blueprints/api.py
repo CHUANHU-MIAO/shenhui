@@ -22,12 +22,10 @@ from functools import wraps
 
 from flask import Blueprint, jsonify, request
 from flask_login import current_user
-from sqlalchemy.orm import joinedload
-
 from config import crm_sales_dept_ids
 from domain.context import GM, PermissionContext
 from extensions import db
-from models import Contract, Customer, ExpiryItem, Supplier, get_setting
+from models import Customer, Supplier, get_setting
 from utils import money
 from utils.context_factory import build_permission_context
 from utils.customer_scope import customer_query
@@ -176,45 +174,6 @@ def ping():
     return _ok([])
 
 
-@bp.get("/contracts")
-@token_required
-def list_contracts():
-    query = Contract.query.options(
-        joinedload(Contract.customer), joinedload(Contract.supplier)
-    )
-    status = (request.args.get("status") or "").strip()
-    if status:
-        query = query.filter(Contract.status == status)
-    ctype = (request.args.get("type") or "").strip()
-    if ctype:
-        query = query.filter(Contract.type == ctype)
-    rows, page, size, total = _page(query, Contract)
-    data = [
-        {
-            "id": c.id,
-            "contract_no": c.contract_no,
-            "name": c.name,
-            "type": c.type,
-            "customer_id": c.customer_id,
-            "customer_name": c.customer.name if c.customer else None,
-            "supplier_id": c.supplier_id,
-            "supplier_name": c.supplier.name if c.supplier else None,
-            "counterparty": c.counterparty,
-            "amount": money.to_text(c.amount),
-            "sign_date": _d(c.sign_date),
-            "start_date": _d(c.start_date),
-            "end_date": _d(c.end_date),
-            "status": c.status,
-            "region": c.region,
-            "owner_name": c.owner_name,
-            "dept_id": c.dept_id,
-            "updated_at": _dt(c.updated_at),
-        }
-        for c in rows
-    ]
-    return _ok(data, page, size, total)
-
-
 @bp.get("/customers")
 @token_required
 def list_customers():
@@ -270,35 +229,6 @@ def list_suppliers():
             "updated_at": _dt(s.updated_at),
         }
         for s in rows
-    ]
-    return _ok(data, page, size, total)
-
-
-@bp.get("/expiry-items")
-@token_required
-def list_expiry_items():
-    query = ExpiryItem.query
-    status = (request.args.get("status") or "").strip()
-    if status:
-        query = query.filter(ExpiryItem.status == status)
-    rows, page, size, total = _page(query, ExpiryItem)
-    data = [
-        {
-            "id": e.id,
-            "item_no": e.item_no,
-            "name": e.name,
-            "category": e.category,
-            "cert_no": e.cert_no,
-            "issuer": e.issuer,
-            "holder": e.holder,
-            "issue_date": _d(e.issue_date),
-            "expiry_date": _d(e.expiry_date),
-            "status": e.status,
-            "owner_name": e.owner_name,
-            "dept_id": e.dept_id,
-            "updated_at": _dt(e.updated_at),
-        }
-        for e in rows
     ]
     return _ok(data, page, size, total)
 

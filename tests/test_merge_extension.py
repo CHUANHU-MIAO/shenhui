@@ -18,7 +18,6 @@ from config import SUPER_ADMIN  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (  # noqa: E402
     Attachment,
-    Contract,
     Customer,
     CustomerClaim,
     CustomerCoOwner,
@@ -128,9 +127,6 @@ class MergeExtensionTest(unittest.TestCase):
             CustomerContact.query.filter(
                 CustomerContact.customer_id.in_(ids)
             ).delete(synchronize_session=False)
-            Contract.query.filter(
-                Contract.customer_id.in_(ids)
-            ).delete(synchronize_session=False)
             CustomerFollowup.query.filter(
                 CustomerFollowup.customer_id.in_(ids)
             ).delete(synchronize_session=False)
@@ -186,17 +182,9 @@ class MergeExtensionTest(unittest.TestCase):
         db.session.expire_all()
         return db.session.get(model, row_id)
 
-    def test_contract_contact_relation_attachment_move_and_snapshot_stays(self):
+    def test_contact_relation_attachment_move_and_summary(self):
         primary, secondary = self.pair()
         related = self.customer("RELATED", "关联客户")
-        contract = Contract(
-            contract_no=NO + "CONTRACT-1",
-            name="D9合并合同",
-            customer_id=secondary.id,
-            counterparty="签约时客户名称",
-            party_snapshot='{"name":"签约时客户名称","tax_no":"OLD-TAX"}',
-            snapshot_at=datetime(2026, 1, 2, 3, 4, 5),
-        )
         contact = CustomerContact(
             customer_id=secondary.id, name="D9联系人", is_primary=False)
         relation = CustomerRelation(
@@ -211,24 +199,18 @@ class MergeExtensionTest(unittest.TestCase):
             original_name="d9.txt",
             storage_path="d9/merge.txt",
         )
-        db.session.add_all([contract, contact, relation, attachment])
+        db.session.add_all([contact, relation, attachment])
         db.session.commit()
-        contract_id, contact_id, relation_id, attachment_id = (
-            contract.id, contact.id, relation.id, attachment.id)
-        snapshot = contract.party_snapshot
+        contact_id, relation_id, attachment_id = (
+            contact.id, relation.id, attachment.id)
 
         result = svc.merge_customers(primary, secondary, self.admin)
 
         self.assertEqual(result.id, primary.id)
-        self.assertEqual(result.merge_summary["contracts"], 1)
         self.assertEqual(result.merge_summary["contacts"], 1)
         self.assertEqual(result.merge_summary["relations"], 1)
         self.assertEqual(result.merge_summary["relations_skipped"], 0)
         self.assertEqual(result.merge_summary["attachments"], 1)
-        moved_contract = self.fresh(Contract, contract_id)
-        self.assertEqual(moved_contract.customer_id, primary.id)
-        self.assertEqual(moved_contract.counterparty, "签约时客户名称")
-        self.assertEqual(moved_contract.party_snapshot, snapshot)
         self.assertEqual(
             self.fresh(CustomerContact, contact_id).customer_id, primary.id)
         self.assertEqual(

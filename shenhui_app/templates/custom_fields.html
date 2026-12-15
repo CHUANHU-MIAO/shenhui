@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ biz_label }}自定义字段{% endblock %}
-{% block crumb %}<span>{{ '客户维护' if biz == 'customer' else '合同管理' }}</span><i>/</i><a href="{{ back_url }}">{{ return_label }}</a><i>/</i><b>自定义字段</b>{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ back_url }}">{{ return_label }}</a><i>/</i><b>自定义字段</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -9,7 +9,6 @@
     
   </div>
   <div class="act">
-    <a class="btn ghost" href="{{ switch_url }}">切到{{ switch_label }}字段</a>
     <a class="btn ghost" href="{{ back_url }}">{{ back_label }}</a>
   </div>
 </div>
@@ -85,7 +84,7 @@
       </h2>
 
       <div class="field"><label>字段名称 <span class="req">*</span></label>
-        <input name="label" value="{{ editing.label if editing else '' }}" required maxlength="30" placeholder="如：{% if biz == 'customer' %}开户银行{% else %}项目编号{% endif %}">
+        <input name="label" value="{{ editing.label if editing else '' }}" required maxlength="30" placeholder="如：开户银行">
       </div>
 
       <div class="field"><label>类型</label>

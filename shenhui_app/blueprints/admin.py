@@ -20,7 +20,7 @@ from domain import dept_perms
 from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
 from models import (
-    User, Role, Dept, Permission, DictItem, Contract, ExpiryItem, Customer,
+    User, Role, Dept, Permission, DictItem, Customer,
     HandoverBatch, USER_STATUS_ACTIVE,
 )
 from utils.audit import write_log
@@ -190,10 +190,6 @@ def admin_home():
         user_counts=user_counts,
         dept_type_labels=DEPT_TYPE_LABELS,
         dept_type_of={d.id: dept_perms.normalize_type(d.dept_type) for d in depts},
-        dict_items=DictItem.query.order_by(
-            DictItem.category, DictItem.sort, DictItem.id
-        ).all(),
-        dict_categories=DICT_CATEGORIES,
         is_super=is_super_admin(),
         is_dept_admin=is_dept_admin(),
         # 部门负责人区块：只有总经理与超管能看到/能改（见 can_set_dept_leader）。
@@ -355,9 +351,6 @@ def _rename_snapshots(uid, old_name, new_name):
         ("attachments", "uploader_id", "uploader_name"),
         ("customers", "owner_id", "owner_name"),
         ("customer_followups", "owner_id", "owner_name"),
-        ("contracts", "owner_id", "owner_name"),
-        ("contract_status_logs", "operator_id", "operator_name"),
-        ("expiry_items", "owner_id", "owner_name"),
     ]
     for table, id_col, name_col in pairs:
         db.session.execute(
@@ -624,7 +617,7 @@ def delete_user(uid):
     remaining = handover_service.pending_total(uid)
     if remaining:
         flash(
-            f"{real_name} 名下还有 {remaining} 条记录（合同 / 客户 / 时效文件 / 跟进），"
+            f"{real_name} 名下还有 {remaining} 条记录（客户 / 跟进），"
             f"请先到「人员交接」转交后再删除账号。",
             "error",
         )
@@ -647,8 +640,7 @@ def delete_user(uid):
     ).fetchall()
     pairs = [
         ("attachments", "uploader_id"), ("customers", "owner_id"),
-        ("customer_followups", "owner_id"), ("contracts", "owner_id"),
-        ("contract_status_logs", "operator_id"), ("expiry_items", "owner_id"),
+        ("customer_followups", "owner_id"),
     ]
     for table, id_col in pairs:
         db.session.execute(
@@ -756,7 +748,7 @@ def delete_dept(did):
     user_count = User.query.filter_by(dept_id=did).count()
     if user_count:
         reasons.append(f"{user_count} 个账号")
-    for model, label in ((Contract, "合同"), (ExpiryItem, "时效文件"), (Customer, "客户")):
+    for model, label in ((Customer, "客户"),):
         n = model.query.filter_by(dept_id=did).count()
         if n:
             reasons.append(f"{n} 条{label}")
@@ -992,6 +984,20 @@ def apply_permission_templates():
 
 # ---------------------------------------------------------------- 基础字典
 
+@bp.route("/settings/dictionary")
+@login_required
+@admin_required
+def dictionary_home():
+    """基础字典独立二级页面：不放在部门与权限主页面里。"""
+    return render_template(
+        "dictionary.html",
+        dict_items=DictItem.query.order_by(
+            DictItem.category, DictItem.sort, DictItem.id
+        ).all(),
+        dict_categories=DICT_CATEGORIES,
+    )
+
+
 @bp.route("/admin/dicts", methods=["POST"])
 @login_required
 @admin_required
@@ -1001,10 +1007,10 @@ def create_dict_item():
     value = (request.form.get("value") or "").strip() or label
     if category not in DICT_CATEGORIES or not label:
         flash("字典分类与显示名称必填", "error")
-        return redirect(url_for("admin.admin_home"))
+        return redirect(url_for("admin.dictionary_home"))
     if DictItem.query.filter_by(category=category, value=value).first():
         flash("该选项值已存在", "error")
-        return redirect(url_for("admin.admin_home"))
+        return redirect(url_for("admin.dictionary_home"))
     item = DictItem(
         category=category, label=label, value=value,
         sort=request.form.get("sort", type=int) or 0,
@@ -1013,7 +1019,7 @@ def create_dict_item():
     write_log("新增字典项", "基础字典", category, f"{label} / {value}")
     db.session.commit()
     flash(f"字典项「{label}」已新增，相关下拉即时生效", "success")
-    return redirect(url_for("admin.admin_home"))
+    return redirect(url_for("admin.dictionary_home"))
 
 
 @bp.route("/admin/dicts/<int:did>/edit", methods=["POST"])
@@ -1026,14 +1032,14 @@ def edit_dict_item(did):
     label = (request.form.get("label") or "").strip()
     if not label:
         flash("显示名称必填", "error")
-        return redirect(url_for("admin.admin_home"))
+        return redirect(url_for("admin.dictionary_home"))
     old = item.label
     item.label = label
     item.sort = request.form.get("sort", type=int) or item.sort
     write_log("编辑字典项", "基础字典", item.category, f"{old} → {label}")
     db.session.commit()
     flash("字典项已更新", "success")
-    return redirect(url_for("admin.admin_home"))
+    return redirect(url_for("admin.dictionary_home"))
 
 
 @bp.route("/admin/dicts/<int:did>/toggle", methods=["POST"])
@@ -1046,7 +1052,7 @@ def toggle_dict_item(did):
     item.status = "停用" if item.status == "启用" else "启用"
     write_log("切换字典项状态", "基础字典", item.label, item.status)
     db.session.commit()
-    return redirect(url_for("admin.admin_home"))
+    return redirect(url_for("admin.dictionary_home"))
 
 
 @bp.route("/admin/dicts/<int:did>/delete", methods=["POST"])
@@ -1061,4 +1067,4 @@ def delete_dict_item(did):
     write_log("删除字典项", "基础字典", item.category, label)
     db.session.commit()
     flash(f"字典项「{label}」已删除；已使用该值的历史记录仍可正常查看", "success")
-    return redirect(url_for("admin.admin_home"))
+    return redirect(url_for("admin.dictionary_home"))

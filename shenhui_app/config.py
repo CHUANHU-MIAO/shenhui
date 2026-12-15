@@ -33,10 +33,8 @@ LEGACY_ROLES = {
 
 # 权限矩阵只列已落地的模块。后期新增模块（如贡献文件）时在此追加 key、
 # 在 app.py 的 grants 中给默认权限、在对应蓝图加 module_permission 装饰器即可。
-MODULE_KEYS = ["contract", "expiry", "customer", "supplier", "dept", "employee"]
+MODULE_KEYS = ["customer", "supplier", "dept", "employee"]
 MODULE_LABELS = {
-    "contract": "合同管理",
-    "expiry": "时效档案",
     "customer": "客户维护",
     "supplier": "供应商维护",
     "dept": "部门与账号",
@@ -63,9 +61,9 @@ DEPT_TYPE_LABELS = {
 }
 DEPT_TYPE_HINTS = {
     "general": "全模块可查可改，含部门与账号管理",
-    "sales": "客户与合同可改，本级账号可管，其余只读",
-    "finance": "合同、收款与时效可改，本级账号可管，客户只读",
-    "tech": "时效文件可改，本级账号可管，合同客户只读",
+    "sales": "客户可改，本级账号可管，其余只读",
+    "finance": "供应商可改，本级账号可管，客户只读",
+    "tech": "本级账号可管，其余只读",
     "other": "默认只读，按需单独放开",
 }
 # 模块 → (查看, 编辑)。未列出的模块视为（不可查看、不可编辑）。
@@ -75,24 +73,18 @@ DEPT_TYPE_TEMPLATES = {
     # 才能管本部门账号；普通员工仍被角色判定挡住（account_admin_required），
     # 导航项也按角色隐藏，不会因此看到管理入口。
     "sales": {
-        "contract": (True, True),
         "customer": (True, True),
-        "expiry": (True, False),
         "supplier": (True, False),
         "employee": (True, False),
         "dept": (True, True),
     },
     "finance": {
-        "contract": (True, True),
-        "expiry": (True, True),
         "supplier": (True, True),
         "customer": (True, False),
         "employee": (True, False),
         "dept": (True, True),
     },
     "tech": {
-        "expiry": (True, True),
-        "contract": (True, False),
         "supplier": (True, False),
         "customer": (True, False),
         "dept": (True, True),
@@ -110,14 +102,12 @@ DEPT_TYPE_KEYWORDS = [
 
 # 企业可维护字典的分类 key 与默认项（init-db 只补缺失，不覆盖企业改过的值）
 DICT_CATEGORIES = {
-    "contract_type": "合同类型",
     "customer_type": "客户类型",
     "customer_level": "客户等级",
     "archive_category": "档案类别",
     "region": "地区",
 }
 DICT_DEFAULTS = {
-    "contract_type": ["销售合同", "采购合同"],
     "customer_type": ["企业", "政府/事业单位", "个人", "其他"],
     "customer_level": ["A", "B", "C"],
     "archive_category": ["荣誉资质", "专利证书", "企业资质"],
@@ -126,9 +116,7 @@ DICT_DEFAULTS = {
     # 添加企业常用地区，搜索时会合并且排在前面；表单允许手输，历史自由文本不受影响。
     "region": [],
 }
-# 兼容旧代码引用
 CATEGORY_DEFAULT = DICT_DEFAULTS["archive_category"]
-CONTRACT_TYPES = DICT_DEFAULTS["contract_type"]
 CUSTOMER_TYPES = DICT_DEFAULTS["customer_type"]
 
 # 早期版本把 26 个常用城市写进字典表充当地区候选。现在候选来自内置全国区划
@@ -153,8 +141,7 @@ ALLOWED_EXTENSIONS = {
 #   SHENHUI_OFF_MODULES=supplier,employee
 #   SHENHUI_OFF_MODULES=file_library
 # 可用的 key：
-#   contract expiry customer supplier dept employee   ← 权限矩阵里的模块
-#   file_library（统一文件库） assistant（AI 助手）← 无权限行，只做入口裁剪
+#   customer supplier dept employee   ← 权限矩阵里的模块
 #   sample（样品快递台账）← 无权限行，权限挂在 customer 上（V1.3 §11 只读接入，
 #                           不单独设 view/edit 动作集），这里只登记入口裁剪
 # 也可写进 systemd 的 Environment= 或 start.sh，不建议让客户在界面里自行开关。
@@ -378,4 +365,3 @@ Config.SQLALCHEMY_ENGINE_OPTIONS = {
         "gssencmode": os.environ.get("SHENHUI_DB_GSSENCMODE", "disable"),
     },
 }
-

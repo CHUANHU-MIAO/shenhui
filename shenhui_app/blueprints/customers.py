@@ -768,8 +768,6 @@ def delete_customer_saved_view():
 @module_permission("customer", "view")
 def list_customers():
     from sqlalchemy import func
-    from sqlalchemy.orm import selectinload
-
     from models import Customer, Dept, User
     role = role_of(current_user)
     scope = _resolve_customer_scope(request.args.get("scope"), role)
@@ -852,8 +850,7 @@ def list_customers():
     pages = max(1, (total + per_page - 1) // per_page)
     page_num = min(max(1, request.args.get("page", 1, type=int) or 1), pages)
     customers = (
-        query.options(selectinload(Customer.contracts))  # 列表要显示合同数，一次批量取
-        .order_by(Customer.created_at.desc())
+        query.order_by(Customer.created_at.desc())
         .offset((page_num - 1) * per_page).limit(per_page).all()
     )
     base_args = {k: v for k, v in filters.items() if v not in (None, "")}
@@ -1161,7 +1158,6 @@ def render_detail(customer, **extra):
         ]
     context = dict(
         customer=customer,
-        contracts=customer.contracts,
         contacts=customer.contacts,
         active_coowners=active_coowners,
         followups=followups,
@@ -1310,7 +1306,7 @@ def _merge_candidate_data(primary, query_text):
     """合并预览候选与影响计数；查询只服务于管理员预览，不承载合并规则。"""
     from sqlalchemy import func, or_
 
-    from models import Contract, Customer, CustomerFollowup, CustomerRelation
+    from models import Customer, CustomerFollowup, CustomerRelation
 
     query = Customer.query.filter(
         Customer.id != primary.id,
@@ -1332,12 +1328,6 @@ def _merge_candidate_data(primary, query_text):
     if not ids:
         return query_text, candidates
 
-    contract_counts = dict(
-        db.session.query(Contract.customer_id, func.count(Contract.id))
-        .filter(Contract.customer_id.in_(ids))
-        .group_by(Contract.customer_id)
-        .all()
-    )
     followup_counts = dict(
         db.session.query(CustomerFollowup.customer_id, func.count(CustomerFollowup.id))
         .filter(CustomerFollowup.customer_id.in_(ids))
@@ -1363,7 +1353,6 @@ def _merge_candidate_data(primary, query_text):
             relation_counts[customer_b_id] += 1
 
     for candidate in candidates:
-        candidate.preview_contract_count = contract_counts.get(candidate.id, 0)
         candidate.preview_followup_count = followup_counts.get(candidate.id, 0)
         candidate.preview_relation_count = relation_counts.get(candidate.id, 0)
     return query_text, candidates

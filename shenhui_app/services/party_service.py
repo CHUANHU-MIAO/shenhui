@@ -210,8 +210,8 @@ def unlink(link, actor=None):
 
 # ---------------------------------------------------------------- 改名同步
 
-def _sync_fields(source, target, source_label, target_label, stale_kwargs):
-    """把身份字段从 source 同步到 target；有实际变化时置合同快照待核对。"""
+def _sync_fields(source, target, source_label, target_label):
+    """把身份字段从 source 同步到 target，并写操作日志。"""
     changed = []
     for field in IDENTITY_FIELDS:
         before = getattr(target, field, None) or ""
@@ -221,9 +221,6 @@ def _sync_fields(source, target, source_label, target_label, stale_kwargs):
             changed.append(field)
     if not changed:
         return []
-    from repositories import contract_repo
-
-    contract_repo.mark_snapshot_stale(**stale_kwargs)
     write_log("同步主数据", source_label, getattr(source, "id", ""),
               f"{'、'.join(changed)} 同步至{target_label} {getattr(target, 'name', '')}")
     return changed
@@ -234,8 +231,7 @@ def sync_to_supplier(customer):
     supplier = supplier_of(customer)
     if supplier is None:
         return []
-    return _sync_fields(customer, supplier, "客户", "供应商档案",
-                        {"supplier_id": supplier.id})
+    return _sync_fields(customer, supplier, "客户", "供应商档案")
 
 
 def sync_to_customer(supplier):
@@ -243,5 +239,4 @@ def sync_to_customer(supplier):
     customer = customer_of(supplier)
     if customer is None:
         return []
-    return _sync_fields(supplier, customer, "供应商", "客户档案",
-                        {"customer_id": customer.id})
+    return _sync_fields(supplier, customer, "供应商", "客户档案")

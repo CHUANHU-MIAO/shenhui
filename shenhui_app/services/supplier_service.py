@@ -62,20 +62,11 @@ def update_supplier(supplier, data, actor):
     also_customer = bool(data.pop("also_customer", False))
     if not data.get("name"):
         raise ValidationError("供应商名称必填", data)
-    old_identity = (supplier.name or "", supplier.credit_code or "")
     for key, value in data.items():
         setattr(supplier, key, value)
     supplier.status = rules.default_status(supplier.status)
     if supplier.owner_id:
         supplier.owner_name = user_name(supplier.owner_id, supplier.owner_name or "")
-
-    new_identity = (supplier.name or "", supplier.credit_code or "")
-    if old_identity != new_identity:
-        from repositories import contract_repo
-        stale = contract_repo.mark_snapshot_stale(supplier_id=supplier.id)
-        if stale:
-            write_log("主数据变更", "供应商", supplier.supplier_no,
-                      f"名称/信用代码变更，{stale} 份合同快照待核对")
 
     from services import party_service
     if also_customer:

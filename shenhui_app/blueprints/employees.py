@@ -99,7 +99,7 @@ def handover(eid):
     except svc.ValidationError as e:
         flash(e.message, "error")
     else:
-        flash("离职交接已登记，员工名下客户/合同/资料均保留", "success")
+        flash("离职交接已登记，员工名下客户/资料均保留", "success")
     return redirect(url_for("employees.list_employees"))
 
 

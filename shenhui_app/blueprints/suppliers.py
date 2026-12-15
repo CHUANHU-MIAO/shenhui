@@ -1,7 +1,4 @@
-"""供应商维护表现层：接参数、调服务、渲染模板/跳转。
-
-与客户维护同构：供应商是采购合同的唯一对方主体，档案变更走同一套快照过期机制。
-"""
+"""供应商维护表现层：接参数、调服务、渲染模板/跳转。"""
 from datetime import date
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
@@ -54,20 +51,17 @@ def render_form(supplier=None, data=None):
 @login_required
 @module_permission("supplier", "view")
 def list_suppliers():
-    from sqlalchemy.orm import selectinload
-
     from models import Supplier
+
     q = (request.args.get("q") or "").strip()
     status = (request.args.get("status") or "").strip()
     query = repo.list_query(q, status)
-    # 分页下推到 SQL，并批量取合同（列表要显示「合作合同数」）
     total = query.count()
     per_page = 20
     pages = max(1, (total + per_page - 1) // per_page)
     page_num = min(max(1, request.args.get("page", 1, type=int) or 1), pages)
     page_rows = (
-        query.options(selectinload(Supplier.contracts))
-        .order_by(Supplier.created_at.desc())
+        query.order_by(Supplier.created_at.desc())
         .offset((page_num - 1) * per_page).limit(per_page).all()
     )
     base_args = {k: v for k, v in request.args.items() if k != "page"}
@@ -117,7 +111,6 @@ def supplier_detail(sid):
     return render_template(
         "supplier_detail.html",
         supplier=supplier,
-        contracts=supplier.contracts,
         missing=masterdata.missing_labels(masterdata.PARTY_SUPPLIER, supplier),
         linked_customer=party_service.customer_of(supplier),
     )

@@ -289,3 +289,18 @@ def revoke_share(share_id, actor):
     )
     db.session.commit()
     return share
+
+
+def validate_share(token, passcode=""):
+    """校验档案公开分享链接：返回 (share, error)。"""
+    share = FileShare.query.filter_by(token=token, status=SHARE_STATUS_ACTIVE).first()
+    if share is None:
+        return None, "链接不存在或已失效"
+    if share.expires_at and share.expires_at < datetime.now():
+        return None, "链接已过期"
+    if share.passcode and share.passcode != (passcode or "").strip():
+        return None, "提取码不正确"
+    att = db.session.get(Attachment, share.attachment_id)
+    if att is None or att.status != "active":
+        return None, "文件已不可用"
+    return share, None

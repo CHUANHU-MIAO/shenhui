@@ -7,7 +7,6 @@ from flask_login import current_user, login_required
 from extensions import db
 from models import Attachment, FileShare
 from services import archive_service as svc
-from services import file_library_service as share_svc
 from utils.attachments import download_attachment, resolve_path
 
 bp = Blueprint("archives", __name__)
@@ -116,7 +115,7 @@ def revoke_share(sid):
 def public_file(token):
     """公开下载：凭分享 token + 可选提取码下载，无需登录。"""
     code = request.args.get("code") or request.form.get("code")
-    share, error = share_svc.validate_share(token, code)
+    share, error = svc.validate_share(token, code)
     if error:
         return render_template("archive_share_access.html", error=error, token=token), 403
     att = db.session.get(Attachment, share.attachment_id)

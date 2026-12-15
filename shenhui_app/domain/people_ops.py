@@ -10,9 +10,7 @@ ISSUE_ACCOUNT_PASSWORD = "123456"
 # 离职交接清单：这些是"人走了资料要留下"的关键项
 HANDOVER_CHECKLIST = [
     "名下客户档案",
-    "名下合同与附件",
-    "进行中的应收/收款",
-    "时效文件与证照原件",
+    "名下客户跟进与附件",
     "系统账号权限",
 ]
 
@@ -37,4 +35,4 @@ def leave_summary(status, leave_date, handover_status, to_whom):
         return None
     if handover_complete(handover_status, to_whom):
         return "已离职并完成交接"
-    return "已离职但交接未完成：客户/合同/资料需确认接手人"
+    return "已离职但交接未完成：客户/资料需确认接手人"

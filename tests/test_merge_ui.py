@@ -18,7 +18,6 @@ from app import create_app, init_db  # noqa: E402
 from domain import customer_pool as pool_rules  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (  # noqa: E402
-    Contract,
     Customer,
     CustomerFollowup,
     CustomerRelation,
@@ -135,9 +134,6 @@ class MergeUiTest(unittest.TestCase):
             CustomerFollowup.query.filter(
                 CustomerFollowup.customer_id.in_(ids)
             ).delete(synchronize_session=False)
-            Contract.query.filter(
-                Contract.customer_id.in_(ids)
-            ).delete(synchronize_session=False)
             Customer.query.filter(
                 Customer.id.in_(ids)
             ).delete(synchronize_session=False)
@@ -246,12 +242,6 @@ class MergeUiTest(unittest.TestCase):
         related = self.customer(
             "RELATED", SEARCH_MARK + "关联对象", stage="意向"
         )
-        db.session.add(Contract(
-            contract_no=NO + "CONTRACT-1",
-            name="D8合并影响合同",
-            customer_id=secondary.id,
-            status="active",
-        ))
         for index in range(2):
             db.session.add(CustomerFollowup(
                 customer_id=secondary.id,
@@ -289,7 +279,6 @@ class MergeUiTest(unittest.TestCase):
         )
         self.assertIsNotNone(row_match)
         row = row_match.group(0)
-        self.assertIn('data-impact="contracts">1</b>', row)
         self.assertIn('data-impact="followups">2</b>', row)
         self.assertIn('data-impact="relations">1</b>', row)
 

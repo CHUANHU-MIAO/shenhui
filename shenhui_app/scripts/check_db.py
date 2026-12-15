@@ -19,7 +19,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
 
 # 核心表：缺任意一张都视为"未初始化"，交给 init-db 建表 + 写初始数据。
-REQUIRED = ("users", "roles", "depts", "settings", "permissions", "customers", "contracts")
+REQUIRED = ("users", "roles", "depts", "settings", "permissions", "customers")
 
 
 def _revision_ready(report_action):

@@ -1,10 +1,9 @@
-"""自定义字段管理：在页面上增删改客户档案 / 合同的扩展字段，不用改表结构。
+"""自定义字段管理：在页面上增删改客户档案的扩展字段，不用改表结构。
 
 权限分两层（D47）：
-- 查看定义：跟着各自主模块的编辑权限走 —— customer:edit / contract:edit 即可进列表页；
+- 查看定义：跟着客户模块的编辑权限走 —— customer:edit 即可进列表页；
 - 维护定义（新建 / 编辑 / 启停 / 删除）：仅系统管理员（超管）。
   定义是全局口径，改一次影响所有人的表单、台账列与导入模板，不能按部门各自为政。
-两套字段键空间互相独立。
 """
 from functools import wraps
 
@@ -24,7 +23,7 @@ def admin_required(fn):
 
     判定口径与 ``blueprints/settings.py`` 的 ``admin_required`` 完全一致：都调用
     ``decorators.is_super_admin``，不另外维护一套角色名单。列表页不加这道锁，
-    普通员工仍可按 customer:edit / contract:edit 只读查看。
+    普通员工仍可按 customer:edit 只读查看。
     """
 
     @wraps(fn)
@@ -35,16 +34,6 @@ def admin_required(fn):
 
     return wrapper
 
-
-@bp.before_request
-def hide_disabled_contract():
-    """客户模块的开关由 web/hooks.py 统一 404；合同单独关掉时在这里补一刀。
-
-    蓝图粒度的映射分不出"客户字段页"和"合同字段页"，所以合同这边按路径判。
-    """
-    from config import module_enabled
-    if request.path.startswith("/contracts/") and not module_enabled("contract"):
-        abort(404)
 
 #: 每个业务对象的页面口径：路径、模块权限、返回入口、模板里用的 endpoint 名
 BIZ_PAGES = {
@@ -57,16 +46,6 @@ BIZ_PAGES = {
         "endpoints": ("custom_fields.list_fields", "custom_fields.create_field",
                       "custom_fields.edit_field", "custom_fields.toggle_field",
                       "custom_fields.delete_field"),
-    },
-    svc.BIZ_CONTRACT: {
-        "path": "/contracts/fields",
-        "module": "contract",
-        "back": ("contracts.list_contracts", "返回合同台账"),
-        "return_label": "合同台账",
-        "hint": "加完立刻出现在合同登记表单与详情页，勾了「列表显示」的还会出现在合同台账里",
-        "endpoints": ("custom_fields.list_contract_fields", "custom_fields.create_contract_field",
-                      "custom_fields.edit_contract_field", "custom_fields.toggle_contract_field",
-                      "custom_fields.delete_contract_field"),
     },
 }
 
@@ -104,10 +83,6 @@ def _render(biz):
         hint=page["hint"],
         # 前端显隐只是观感：真正拦写在 admin_required 里（AGENTS §2.3）
         can_manage=is_super_admin(),
-        switch_url=url_for(BIZ_PAGES[svc.BIZ_CONTRACT if biz == svc.BIZ_CUSTOMER
-                                   else svc.BIZ_CUSTOMER]["endpoints"][0]),
-        switch_label=svc.label_of(svc.BIZ_CONTRACT if biz == svc.BIZ_CUSTOMER
-                                  else svc.BIZ_CUSTOMER),
     )
 
 
@@ -193,40 +168,3 @@ def toggle_field(fid):
 @admin_required
 def delete_field(fid):
     return _delete(svc.BIZ_CUSTOMER, fid)
-
-
-# ---------------------------------------------------------------- 合同
-
-@bp.route("/contracts/fields")
-@login_required
-@module_permission("contract", "edit")
-def list_contract_fields():
-    return _render(svc.BIZ_CONTRACT)
-
-
-@bp.route("/contracts/fields/new", methods=["POST"])
-@login_required
-@admin_required
-def create_contract_field():
-    return _create(svc.BIZ_CONTRACT)
-
-
-@bp.route("/contracts/fields/<int:fid>/edit", methods=["POST"])
-@login_required
-@admin_required
-def edit_contract_field(fid):
-    return _edit(svc.BIZ_CONTRACT, fid)
-
-
-@bp.route("/contracts/fields/<int:fid>/toggle", methods=["POST"])
-@login_required
-@admin_required
-def toggle_contract_field(fid):
-    return _toggle(svc.BIZ_CONTRACT, fid)
-
-
-@bp.route("/contracts/fields/<int:fid>/delete", methods=["POST"])
-@login_required
-@admin_required
-def delete_contract_field(fid):
-    return _delete(svc.BIZ_CONTRACT, fid)

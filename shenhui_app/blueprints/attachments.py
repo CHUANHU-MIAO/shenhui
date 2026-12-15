@@ -2,16 +2,11 @@
 
 为什么单独成蓝图（D90）
 ----------------------
-客户档案、跟进记录、合同、时效档案、统一文件库共用同一组路由
+客户档案、跟进记录、档案共用同一组路由
 ``/attachment/<id>/download|preview|delete``，权限也不按"谁拥有这个蓝图"判定，
 而是按 ``Attachment.biz_type`` 指向的业务对象（见 :func:`attachment_guard`）。
 
-这组路由原先挂在 ``contracts`` 蓝图下，而交付时按 V1.3 §1.3 一期边界要关掉
-``contract``（见 ``docs/交付范围-V1.3.md``）。``web/hooks.py`` 的
-``hide_disabled_modules`` 会把被关模块蓝图的**所有**路由 404，于是"客户/跟进
-附件下载"也被一起关掉——但上传/查看附件是 V1.3 表 3-2 一期明确要求的动作。
-
-因此把通用附件端点提到本蓝图，且**不登记**到 ``BLUEPRINT_MODULE``：
+通用附件端点独立成蓝图，且**不登记**到 ``BLUEPRINT_MODULE``：
 它没有对应权限行，也不属于任何业务模块；真正的越权防护仍是
 ``attachment_guard``（按 biz_type 找业务对象，再走该模块的权限与数据范围）。
 """
@@ -19,7 +14,7 @@ from flask import Blueprint, abort, flash, redirect, request, url_for
 from flask_login import current_user, login_required
 
 from extensions import db
-from models import Archive, Attachment, Contract, Customer, ExpiryItem
+from models import Archive, Attachment, Customer
 from utils.attachments import (download_attachment, preview_attachment,
                                soft_delete_attachment)
 from utils.audit import write_log
@@ -29,7 +24,7 @@ bp = Blueprint("attachments", __name__)
 
 # biz_type → 归属业务对象（用于权限与数据范围判定）。
 # followup 特殊：挂在跟进记录上，可见性跟客户走（见 attachment_guard）。
-BIZ_MODELS = {"contract": Contract, "expiry": ExpiryItem, "customer": Customer}
+BIZ_MODELS = {"customer": Customer}
 
 
 def attachment_guard(att, action="view"):

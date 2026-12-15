@@ -13,11 +13,8 @@ from models import Attachment, get_setting
 from utils.people import user_name
 
 CATEGORY_FOLDER = {
-    "contract": "合同文件",
-    "expiry": "资质证照",
     "customer": "客户资料",
     "followup": "客户跟进",
-    "contribution": "贡献文件",
     "archive": "档案文件",
 }
 
@@ -36,7 +33,7 @@ def clean_filename(filename):
     """保留中文的显示文件名：去掉路径与非法字符，不做 ASCII 化。
 
     不能用 werkzeug.secure_filename —— 它会把中文整段删掉，
-    「合同扫描件.pdf」会变成「pdf」，台账里就只剩个扩展名。
+    「营业执照扫描件.pdf」会变成「pdf」，台账里就只剩个扩展名。
     实体文件落盘用 uuid 命名，所以这里不需要为安全牺牲可读性。
     """
     name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()

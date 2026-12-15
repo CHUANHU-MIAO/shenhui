@@ -16,9 +16,6 @@
       <div class="field"><label>系统名称</label><input name="system_name" value="{{ s.system_name }}"></div>
       <div class="field"><label>附件上限（MB）</label><input name="attachment_max_mb" type="number" value="{{ s.attachment_max_mb }}"></div>
       <div class="field"><label>每日备份时间（HH:MM）</label><input name="backup_at" value="{{ s.backup_at }}" placeholder="02:00" class="mono"></div>
-      {% if module_enabled('expiry') %}
-      <div class="field full"><label>时效文件类别（用 | 分隔）</label><input name="expiry_categories" value="{{ s.expiry_categories }}"></div>
-      {% endif %}
       <div class="field full"><label>第三处备份介质路径（选填）</label><input name="backup_mirror" value="{{ s.backup_mirror }}" placeholder="异地 / 移动硬盘挂载点，如 D:\shenhui-backup 或 /mnt/usb/shenhui">
         
       </div>
