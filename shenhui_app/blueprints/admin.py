@@ -24,6 +24,7 @@ from models import (
     HandoverBatch, OpLog, USER_STATUS_ACTIVE,
 )
 from services import permission_grant_service as grant_svc
+from services import people_ops_service as people_svc
 from utils.audit import write_log
 
 bp = Blueprint("admin", __name__)
@@ -287,6 +288,9 @@ def create_user():
     user.must_change_password = True
     db.session.add(user)
     db.session.flush()
+    # 账号 → 档案联动：登录名即工号，建号即建档（幂等）
+    people_svc.ensure_employee_for_user(
+        user, actor=current_user.real_name or current_user.username)
     from services import dept_leader_service as leader_svc
     led = leader_svc.sync_user_leader(user)
     detail = f"{real_name} / {role.name}"
@@ -324,6 +328,10 @@ def edit_user(uid):
             user.role_id = role_id
         if dept_id:
             user.dept_id = dept_id
+
+    # 账号 → 档案联动：账号姓名/邮箱/部门变更同步对应员工档案（幂等）
+    people_svc.ensure_employee_for_user(
+        user, actor=current_user.real_name or current_user.username)
 
     from services import dept_leader_service as leader_svc
     led = leader_svc.sync_user_leader(

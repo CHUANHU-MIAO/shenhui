@@ -149,6 +149,59 @@ def sync_user_from_employee(employee, actor):
     return changed_fields
 
 
+# 账号 → 档案 联动字段（与 LINKED_USER_FIELDS 对称）
+LINKED_EMPLOYEE_FIELDS = ("name", "email", "dept_id")
+
+
+def ensure_employee_for_user(user, actor=None):
+    """账号 → 档案联动（幂等）：登录名即工号，保证每个账号都有对应员工档案。
+
+    2026-12-16 用户确认口径：工号=登录名。历史账号是直接建号产生的、没有档案，
+    除一次性回填外，此函数挂在建号/发账号/编辑账号链路上，保证此后不再出现断层。
+
+    - 档案不存在：创建（employee_no=username，状态在职，姓名/邮箱/部门照抄账号）
+    - 档案已存在：仅同步 name/email/dept_id 有差异的字段，逐一留痕
+    - 顺带补齐 User.employee_no（历史发放账号只写了 username）
+    返回 "created" / 变更字段列表 / None（无需变更）。
+    """
+    no = (user.username or "").strip()
+    if not no:
+        return None
+    changed = []
+    if not (user.employee_no or "").strip():
+        user.employee_no = no
+        changed.append("账号补工号")
+    employee = Employee.query.filter_by(employee_no=no).first()
+    source = {
+        "name": (user.real_name or "").strip() or no,
+        "email": (user.email or "").strip() or None,
+        "dept_id": user.dept_id,
+    }
+    if employee is None:
+        employee = Employee(employee_no=no, **source)
+        db.session.add(employee)
+        db.session.flush()
+        write_log(
+            "档案联动", "员工档案", no,
+            f"账号 {no} 自动建立员工档案（{source['name']}）",
+            operator=actor, ip="本机",
+        )
+        return "created"
+    for field in LINKED_EMPLOYEE_FIELDS:
+        new_val = source[field]
+        if getattr(employee, field) != new_val:
+            setattr(employee, field, new_val)
+            changed.append(field)
+    if changed:
+        write_log(
+            "档案联动", "员工档案", no,
+            f"账号 {no} 信息变更同步档案：{'、'.join(changed)}",
+            operator=actor, ip="本机",
+        )
+        return changed
+    return None
+
+
 def save_employee(data, actor, employee=None):
     from services.transaction import atomic
 
@@ -217,6 +270,8 @@ def issue_account(employee, actor):
     user.set_password(rules.ISSUE_ACCOUNT_PASSWORD)
     user.must_change_password = True
     db.session.add(user)
+    # 账号 → 档案联动：登录名即工号，发账号即建档，保证两处资料不再断层
+    ensure_employee_for_user(user, actor=actor)
     dept = db.session.get(Dept, employee.dept_id)
     write_log("发放账号", "员工档案", username,
               f"{employee.name} / 员工 / {dept.name}", operator=actor, ip="本机")
