@@ -11,9 +11,11 @@ BACKUP_DIR="/opt/shenhui/runtime/backup"
 TS=$(date +%Y%m%d_%H%M%S)
 OUT="$BACKUP_DIR/backup_$TS.sql.gz"
 
-set -a
-[ -f /etc/shenhui/db.env ] && . /etc/shenhui/db.env
-set +a
+# 连接串优先取 systemd EnvironmentFile 注入（xazx 读不了 db.env 640），
+# 兜底尝试自行 source（本地/手工执行场景），失败不阻塞
+if [ -z "${SHENHUI_DATABASE_URL:-}" ] && [ -r /etc/shenhui/db.env ]; then
+    set -a; . /etc/shenhui/db.env; set +a
+fi
 
 if [ -z "${SHENHUI_DATABASE_URL:-}" ]; then
     echo "[$TS] 失败：SHENHUI_DATABASE_URL 未配置（/etc/shenhui/db.env）" >&2
