@@ -634,7 +634,10 @@ class TestLeaderMigration(unittest.TestCase):
 
         head_source = (ROOT / "shenhui_app" / "migrations" / "versions"
                        / f"{versioning.HEAD_REVISION}.py").read_text(encoding="utf-8")
-        self.assertIn("IF NOT EXISTS", head_source)
+        # 2026-12-16：head 可能是 DDL（IF NOT EXISTS）或 DML（NOT EXISTS 幂等）迁移
+        self.assertTrue(
+            "IF NOT EXISTS" in head_source or "NOT EXISTS" in head_source,
+            "head 迁移必须幂等可重入（DDL: IF NOT EXISTS / DML: NOT EXISTS 守卫）")
         ddl_calls = re.findall(
             r"\bop\.(?:add_column|drop_column|alter_column|create_index|drop_index"
             r"|create_table|drop_table|create_foreign_key|execute)\s*\(",

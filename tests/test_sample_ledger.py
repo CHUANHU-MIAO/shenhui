@@ -126,6 +126,18 @@ def _seed_common():
                     dept_id=dept.id, module="customer", action=action).first():
                 db.session.add(Permission(dept_id=dept.id, module="customer",
                                           action=action, allowed=True))
+    # 2026-12-16：样品守卫从 customer 迁到 sample（角色绑定口径）——
+    # 夹具给业务角色补 sample 绑定（等价于在角色管理里发布过样品权限），
+    # 保持「本用例验证数据范围而非权限开关」的原意。
+    from models import RolePermission as _RP
+    for role in _ROLES.values():
+        for action in ("view", "edit"):
+            row = _RP.query.filter_by(role_id=role.id, module="sample",
+                                      action=action).first()
+            if row is None:
+                row = _RP(role_id=role.id, module="sample", action=action)
+                db.session.add(row)
+            row.allowed = True
     db.session.commit()
 
     _USERS = {

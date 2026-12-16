@@ -4,6 +4,7 @@ from flask import (
 )
 from flask_login import current_user, login_required
 
+from decorators import module_permission
 from extensions import db
 from models import Attachment, FileShare
 from services import archive_service as svc
@@ -34,6 +35,7 @@ def _render_index(category="", keyword="", page=1):
 
 @bp.route("/archives")
 @login_required
+@module_permission("archive", "view")
 def index():
     category = (request.args.get("category") or "").strip()
     keyword = (request.args.get("q") or "").strip()
@@ -43,6 +45,7 @@ def index():
 
 @bp.route("/archives/upload", methods=["POST"])
 @login_required
+@module_permission("archive", "edit")
 def upload():
     try:
         archive = svc.create_archive(request.form, request.files.get("file"), current_user)
@@ -55,6 +58,7 @@ def upload():
 
 @bp.route("/archives/<int:aid>/download")
 @login_required
+@module_permission("archive", "view")
 def download(aid):
     try:
         archive = svc.get_or_403(aid, current_user)
@@ -68,6 +72,7 @@ def download(aid):
 
 @bp.route("/archives/<int:aid>/delete", methods=["POST"])
 @login_required
+@module_permission("archive", "edit")
 def delete(aid):
     try:
         svc.delete_archive(aid, current_user)
@@ -82,6 +87,7 @@ def delete(aid):
 
 @bp.route("/archives/<int:aid>/share", methods=["POST"])
 @login_required
+@module_permission("archive", "edit")
 def create_share(aid):
     try:
         share = svc.create_share(

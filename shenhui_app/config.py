@@ -33,12 +33,19 @@ LEGACY_ROLES = {
 
 # 权限矩阵只列已落地的模块。后期新增模块（如贡献文件）时在此追加 key、
 # 在 app.py 的 grants 中给默认权限、在对应蓝图加 module_permission 装饰器即可。
-MODULE_KEYS = ["customer", "supplier", "dept", "employee"]
+# 2026-12-16 扩展：样品快递台账 / 档案管理 / 客户智能体纳入模块闭集，
+# 「角色管理 / 界面开通」可按角色开通或关闭（GoodJob 口径：全部功能模块
+# 进界面开通）。此前样品权限挂在 customer 上（V1.3 §11 只读接入口径）、
+# 档案管理与智能体仅登录即可用，0028 迁移按现行为回填（不收窄）。
+MODULE_KEYS = ["customer", "supplier", "dept", "employee", "sample", "archive", "assistant"]
 MODULE_LABELS = {
     "customer": "客户维护",
     "supplier": "供应商维护",
     "dept": "部门与账号",
     "employee": "员工档案",
+    "sample": "样品快递台账",
+    "archive": "档案管理",
+    "assistant": "客户智能体",
 }
 # 只保留实际被校验的动作。
 ACTION_KEYS = ["view", "edit"]
@@ -141,9 +148,9 @@ ALLOWED_EXTENSIONS = {
 #   SHENHUI_OFF_MODULES=supplier,employee
 #   SHENHUI_OFF_MODULES=file_library
 # 可用的 key：
-#   customer supplier dept employee   ← 权限矩阵里的模块
-#   sample（样品快递台账）← 无权限行，权限挂在 customer 上（V1.3 §11 只读接入，
-#                           不单独设 view/edit 动作集），这里只登记入口裁剪
+#   customer supplier dept employee sample archive assistant
+#   ← 权限矩阵（角色绑定）里的模块；supplier/file_library/assistant 等
+#     同时受交付范围控制（关停时界面开通卡片显示「模块未交付」并禁用开关）
 # 也可写进 systemd 的 Environment= 或 start.sh，不建议让客户在界面里自行开关。
 MODULE_OFF_ENV = "SHENHUI_OFF_MODULES"
 

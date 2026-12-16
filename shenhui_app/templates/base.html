@@ -62,10 +62,12 @@
         <span class="tx">工作台</span>
       </a>
 
+      {% if current_user.has_permission('archive', 'view') %}
       <a href="{{ url_for('archives.index') }}" class="{{ 'active' if request.path.startswith('/archives') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v13H4z"/><path d="M4 7l2-3h12l2 3"/><path d="M9 12h6"/></svg></span>
         <span class="tx">档案管理</span>
       </a>
+      {% endif %}
 
       {% if _customer_visible %}
       <button type="button" class="nav-toggle {{ 'active' if _customer_active }}" data-nav-toggle="customer" aria-expanded="{{ 'true' if _customer_active else 'false' }}">
@@ -85,14 +87,14 @@
       </div>
       {% endif %}
 
-      {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
+      {% if module_enabled('sample') and current_user.has_permission('sample', 'view') %}
       <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span>
         <span class="tx">样品快递台账</span>
       </a>
       {% endif %}
 
-      {% if can_use_agent() %}
+      {% if can_use_agent() and current_user.has_permission('assistant', 'view') %}
       <a href="{{ url_for('crm.assistant_page') }}" class="{{ 'active' if request.path.startswith('/crm/assistant') }}">
         <span class="ni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M8.5 13h.01M15.5 13h.01M9 16.5h6"/></svg></span>
         <span class="tx">客户智能体</span>

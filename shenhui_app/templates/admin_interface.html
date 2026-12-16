@@ -69,7 +69,11 @@
             <h2 style="margin:0;">{{ b.label }}</h2>
             <span class="muted small">{{ b.module }}</span>
           </div>
+          {% if b.off_delivery %}
+          <span class="badge muted">模块未交付</span>
+          {% else %}
           <span class="badge {{ 'ok' if b.state == 'open' else ('warn' if b.state == 'partial' else 'muted') }}">{{ b.state_label }}</span>
+          {% endif %}
         </div>
         <div style="padding:4px 16px 10px;display:grid;gap:6px;">
           <div class="form-inline" style="justify-content:space-between;">
@@ -98,7 +102,7 @@
             <input type="hidden" name="module" value="{{ b.module }}">
             <input type="hidden" name="on" value="{{ '0' if b.state == 'open' else '1' }}">
             <button class="btn primary sm" type="submit"
-                    {{ 'disabled' if b.state == 'open' }}>开通模块</button>
+                    {{ 'disabled' if b.state == 'open' or b.off_delivery }}>开通模块</button>
           </form>
           <form class="form-inline" method="post" action="{{ url_for('grants.interface_module_toggle', rid=selected.role.id) }}"
                 onsubmit="return confirm('确认关闭「{{ b.label }}」模块？关闭后将撤销该模块的授权，菜单会隐藏。');">
@@ -106,7 +110,7 @@
             <input type="hidden" name="module" value="{{ b.module }}">
             <input type="hidden" name="on" value="0">
             <button class="btn danger sm" type="submit"
-                    {{ 'disabled' if b.state == 'closed' or b.close_locked }}>{{ '基础必需' if b.close_locked and b.state != 'open' else '关闭模块' }}</button>
+                    {{ 'disabled' if b.state == 'closed' or b.close_locked or b.off_delivery }}>{{ '基础必需' if b.close_locked and b.state != 'open' else '关闭模块' }}</button>
           </form>
           <a class="btn sm" href="{{ url_for('admin.roles_page', role_id=selected.role.id) }}">查看权限</a>
         </div>

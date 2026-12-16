@@ -23,8 +23,14 @@ PRESET_ROLE_NAMES = ("超级管理员", "总经理", "部门经理", "员工")
 
 # 保护基线：预设角色不可关闭的绑定（删掉即业务全锁死）。
 # 超管角色整表锁定（超管判定本身直通，绑定仅作为基线展示）；
-# 其余预设角色至少保留客户查看（登录后的业务入口）。
-PROTECTED_BASELINE_MIN = {("customer", "view")}
+# 其余预设角色至少保留客户查看、样品台账、档案管理与智能体入口
+# （2026-12-16 扩展：三者均为登录即用的基础能力，0028 按现行为回填）。
+PROTECTED_BASELINE_MIN = {
+    ("customer", "view"),
+    ("sample", "view"),
+    ("archive", "view"),
+    ("assistant", "view"),
+}
 
 
 class RolePermissionError(Exception):
@@ -154,12 +160,19 @@ def save_bindings(role_id, allowed_pairs: set[tuple[str, str]], actor=None,
     """
     from config import ACTION_KEYS, MODULE_KEYS
 
+    from config import module_enabled
+
     role = db.session.get(Role, role_id)
     if role is None:
         raise RolePermissionError("角色不存在")
 
     requested = {(m, a) for (m, a) in allowed_pairs
                  if m in MODULE_KEYS and a in ACTION_KEYS}
+    # 交付范围外（SHENHUI_OFF_MODULES）的模块不接受开通请求——
+    # 界面开通卡片已显示「模块未交付」并禁用按钮，这里兜底
+    for pair in list(requested):
+        if not module_enabled(pair[0]) and pair not in protected_baseline(role):
+            requested.discard(pair)
     baseline_locked = set()
     for pair in protected_baseline(role):
         if pair not in requested:
@@ -204,11 +217,16 @@ def toggle_module(role_id, module, on: bool, actor=None):
 
     关闭前先查保护基线：系统预设角色的基线模块不允许整体关闭。
     """
-    from config import ACTION_KEYS
+    from config import ACTION_KEYS, module_enabled
 
     role = db.session.get(Role, role_id)
     if role is None:
         raise RolePermissionError("角色不存在")
+    if not module_enabled(module):
+        raise RolePermissionError(
+            f"模块「{module}」不在当前交付范围内，无法开通"
+            "（如需启用请调整 SHENHUI_OFF_MODULES 交付配置）。"
+        )
     if not on:
         blocked = sorted(
             f"{module}.{a}" for a in ACTION_KEYS
@@ -434,6 +452,8 @@ def module_blocks(role_id):
     """
     from config import ACTION_KEYS, MODULE_KEYS, MODULE_LABELS
 
+    from config import module_enabled
+
     role = db.session.get(Role, role_id)
     current = bindings(role_id)
     baseline = protected_baseline(role)
@@ -464,6 +484,7 @@ def module_blocks(role_id):
             "close_locked": bool(baseline & {
                 (module, a) for a in ACTION_KEYS}),
             "locked_pairs": locked,
+            "off_delivery": not module_enabled(module),
         })
     return blocks
 

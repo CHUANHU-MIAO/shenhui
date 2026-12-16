@@ -67,7 +67,8 @@ USER_LOGIN_LOCK_REVISION = "0024_user_login_lock"
 ARCHIVE_MANAGEMENT_REVISION = "0025_archive_management"
 PHASE2_SHARED_FIELDS_REVISION = "0026_phase2_shared_fields"
 ROLE_PERMISSION_MODEL_REVISION = "0027_role_permission_model"
-HEAD_REVISION = ROLE_PERMISSION_MODEL_REVISION
+MODULE_SET_EXPAND_REVISION = "0028_module_set_expand"
+HEAD_REVISION = MODULE_SET_EXPAND_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -115,6 +116,7 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     ARCHIVE_MANAGEMENT_REVISION,  # 0025_archive_management
     PHASE2_SHARED_FIELDS_REVISION,  # 0026_phase2_shared_fields
     ROLE_PERMISSION_MODEL_REVISION,  # 0027_role_permission_model
+    MODULE_SET_EXPAND_REVISION,  # 0028_module_set_expand
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -497,6 +499,13 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "sample_mails.customer_tax_no / followup_status / followup_note / "
                     "custom_field_values.value_json（原生 PostgreSQL IF NOT EXISTS 幂等加列，"
                     "无数据回填，旧字段保留）",
+                )
+            if probe.revision == ROLE_PERMISSION_MODEL_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0027，执行 0028 的模块闭集扩展：为全部角色回填"
+                    "样品/档案/智能体的绑定行（NOT EXISTS 幂等；sample 跟随"
+                    " customer、archive 全 TRUE、assistant view TRUE）",
                 )
             if probe.revision == PHASE2_SHARED_FIELDS_REVISION:
                 return (

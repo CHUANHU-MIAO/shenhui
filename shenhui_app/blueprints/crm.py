@@ -1807,7 +1807,7 @@ def map_data():
 
 @bp.route("/crm/assistant")
 @login_required
-@module_permission("customer", "view")
+@module_permission("assistant", "view")
 def assistant_page():
     """智能体入口：只在该账号可见范围回答问题。"""
     _guard()
@@ -1820,7 +1820,7 @@ def assistant_page():
 
 @bp.route("/crm/assistant/message", methods=["POST"])
 @login_required
-@module_permission("customer", "view")
+@module_permission("assistant", "view")
 def assistant_message():
     """智能体问答：只走白名单工具，身份只认 session。"""
     _guard()

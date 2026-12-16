@@ -143,7 +143,7 @@ def _scoped_sample_or_404(sid, ctx):
 
 @bp.route("/samples")
 @login_required
-@module_permission("customer", "view")
+@module_permission("sample", "view")
 def list_samples():
     ctx = _ctx()
     return render_template("samples_list.html", **_list_context(ctx))
@@ -161,7 +161,7 @@ def _append_followup_note(existing, text, stamp, operator):
 
 @bp.route("/samples/<int:sid>/followup", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@module_permission("sample", "edit")
 def save_followup(sid):
     """维护后续跟踪/处理状态与持续标注（P2-03）。
 
@@ -196,7 +196,7 @@ def save_followup(sid):
 
 @bp.route("/samples/<int:sid>/link", methods=["GET", "POST"])
 @login_required
-@module_permission("customer", "edit")
+@module_permission("sample", "edit")
 def link_sample(sid):
     """人工关联（L904-905）：候选客户检索 + 回写客户 ID 与冗余名称。"""
     ctx = _ctx()
@@ -226,7 +226,7 @@ def link_sample(sid):
 
 @bp.route("/samples/reconcile")
 @login_required
-@module_permission("customer", "view")
+@module_permission("sample", "view")
 def reconcile_logs():
     """最近 7 天完整性对账与补数记录（V1.3 L873-876）。"""
     ctx = _ctx()
@@ -245,7 +245,7 @@ def reconcile_logs():
 
 @bp.route("/samples/reconcile/<int:lid>/retry", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@module_permission("sample", "edit")
 def retry_reconcile(lid):
     """人工重试对账记录里的缺失实例（L876「人工可查看与重试」）。"""
     ctx = _ctx()
@@ -265,7 +265,7 @@ def retry_reconcile(lid):
 
 @bp.route("/samples/rematch", methods=["POST"])
 @login_required
-@module_permission("customer", "edit")
+@module_permission("sample", "edit")
 def rematch_unlinked():
     """历史补关联（P2-02）：对未关联队列重跑自动匹配，唯一命中才挂接。
 

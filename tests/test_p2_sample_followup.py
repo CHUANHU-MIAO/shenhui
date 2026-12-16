@@ -92,6 +92,7 @@ def _seed_common():
     global _USERS, _DEPTS
     roles = {
         "staff": _ensure_role("员工"),
+        "staff_rw": _ensure_role("P2F样品编辑"),  # 2026-12-16：样品守卫迁 sample 后的可编辑角色
         "gm": _ensure_role("总经理"),
         "super": _ensure_role(SUPER_ADMIN),
     }
@@ -113,11 +114,26 @@ def _seed_common():
     db.session.commit()
 
     _USERS = {
-        "a": _ensure_user(U_A, "P2F员工A", _DEPTS["d1"], roles["staff"]),
-        "b": _ensure_user(U_B, "P2F员工B", _DEPTS["d1"], roles["staff"]),
+        "a": _ensure_user(U_A, "P2F员工A", _DEPTS["d1"], roles["staff_rw"]),
+        "b": _ensure_user(U_B, "P2F员工B", _DEPTS["d1"], roles["staff_rw"]),
         "ro": _ensure_user(U_RO, "P2F只读员", _DEPTS["ro"], roles["staff"]),
         "gm": _ensure_user(U_GM, "P2F总经理", _DEPTS["d2"], roles["gm"]),
     }
+    # 样品权限（角色绑定口径）：可编辑角色 view+edit；员工/总经理只读
+    from models import RolePermission as _RP
+    for role_key, allowed_pairs in {
+        "staff": {("sample", "view")},
+        "staff_rw": {("sample", "view"), ("sample", "edit")},
+        "gm": {("sample", "view"), ("sample", "edit")},
+    }.items():
+        for pair in allowed_pairs:
+            row = _RP.query.filter_by(
+                role_id=roles[role_key].id, module=pair[0], action=pair[1]).first()
+            if row is None:
+                row = _RP(role_id=roles[role_key].id, module=pair[0], action=pair[1])
+                db.session.add(row)
+            row.allowed = True
+    db.session.commit()
     set_setting("crm_sales_depts", "")
     db.session.commit()
 
