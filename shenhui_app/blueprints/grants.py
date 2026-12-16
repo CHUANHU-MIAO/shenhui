@@ -53,6 +53,8 @@ def _nav():
     return {
         "grants_nav_home": url_for("grants.grants_home"),
         "grants_user_url": lambda uid: url_for("grants.grant_detail", uid=uid),
+        # 界面开通（base.html 导航用）：蓝图未注册时变量缺失 → 入口自动隐藏
+        "grants_interface_url": url_for("grants.interface_page"),
     }
 
 
@@ -352,3 +354,142 @@ def revoke_role_code(rid):
 def revoke_dept_code(did):
     """撤销部门授权点。"""
     return _revoke_code(svc.SUBJECT_DEPT, did)
+
+
+# ================================================================ 界面开通
+# （GoodJob 式角色视角授权点控制台，2026-12-16 需求）
+#
+# 布局对齐 GoodJob「界面开通」：左列选择角色（成员数 + 授权点数），右侧按
+# 模块分块展示每块「已开通 / 部分开通 / 未开通」，支持整模块一键开通/关闭、
+# 单码微调。写入完全走 ``svc.grant_subject`` / ``svc.revoke_subject``（服务端
+# 超管闸 + op_logs 审计）；判定走 ``has_grant``，**不改任何判定逻辑**。
+# 模块底座可见性仍由部门权限矩阵（/admin/permissions）承载，两层互补。
+
+
+def _interface_blocks(role_id: int) -> list[dict]:
+    """角色 × 模块块视图：[{group, codes, total, on, state}]，保持闭集顺序。"""
+    rows = svc.list_subject_grants(svc.SUBJECT_ROLE, role_id)
+    row_by_code = {r["permission_code"]: r for r in rows}
+    enabled = {r["permission_code"] for r in rows if r["effective"]}
+    order: list[dict] = []
+    for item in svc.catalog():
+        block = next((b for b in order if b["group"] == item["group"]), None)
+        if block is None:
+            block = {"group": item["group"], "codes": [], "total": 0, "on": 0}
+            order.append(block)
+        row = row_by_code.get(item["code"])
+        block["codes"].append({
+            "code": item["code"],
+            "label": item["label"],
+            "enabled": item["code"] in enabled,
+            "status": row["status"] if row else "",
+            "expire_text": row["expire_text"] if row else "",
+            "granted_by_name": row["granted_by_name"] if row else "",
+        })
+        block["total"] += 1
+        if item["code"] in enabled:
+            block["on"] += 1
+    for block in order:
+        if block["on"] == 0:
+            block["state"] = "未开通"
+        elif block["on"] == block["total"]:
+            block["state"] = "已开通"
+        else:
+            block["state"] = "部分开通"
+    return order
+
+
+@bp.route("/admin/interface")
+@login_required
+def interface_page():
+    """界面开通首页：左列角色选择，右侧模块块与单码明细。"""
+    super_required()
+    roles = Role.query.order_by(Role.id).all()
+    role_id = request.args.get("role_id", type=int)
+    selected = next((r for r in roles if r.id == role_id),
+                    roles[0] if roles else None)
+    role_users = dict(
+        db.session.query(User.role_id, func.count(User.id))
+        .filter(User.role_id.is_not(None))
+        .group_by(User.role_id)
+        .all()
+    )
+    role_counts = svc.effective_subject_counts(svc.SUBJECT_ROLE)
+    blocks = _interface_blocks(selected.id) if selected else []
+    return render_template(
+        "admin_interface.html",
+        roles=roles,
+        selected=selected,
+        blocks=blocks,
+        role_users=role_users,
+        role_counts=role_counts,
+    )
+
+
+def _interface_redirect(rid: int):
+    return redirect(url_for("grants.interface_page", role_id=rid))
+
+
+@bp.route("/admin/interface/role/<int:rid>/module", methods=["POST"])
+@login_required
+def interface_module_toggle(rid):
+    """整模块一键开通 / 关闭：只对状态有变化的编码写入，幂等且不刷审计。"""
+    super_required()
+    group = (request.form.get("group") or "").strip()
+    on = request.form.get("on") == "1"
+    codes = [i["code"] for i in svc.catalog() if i["group"] == group]
+    if not codes:
+        abort(404)
+    verb = "开通" if on else "关闭"
+    current = {
+        r["permission_code"]: r
+        for r in svc.list_subject_grants(svc.SUBJECT_ROLE, rid)
+    }
+    done, failed = 0, []
+    for code in codes:
+        row = current.get(code)
+        is_on = bool(row and row["effective"])
+        if on and is_on:
+            continue
+        if not on and not is_on:
+            if row is None:
+                continue  # 从未持有过，撤销是幂等空操作
+        try:
+            if on:
+                svc.grant_subject(svc.SUBJECT_ROLE, rid, code, actor=current_user)
+            else:
+                svc.revoke_subject(svc.SUBJECT_ROLE, rid, code, actor=current_user)
+            done += 1
+        except svc.GrantError as exc:
+            failed.append(f"{code}：{exc.message}")
+    if failed:
+        flash(f"「{group}」部分编码未{verb}：{'；'.join(failed)}", "error")
+    elif done == 0:
+        flash(f"「{group}」已是目标状态，无需变更", "info")
+    else:
+        flash(f"「{group}」模块已{verb} {done} 项授权点", "success")
+    return _interface_redirect(rid)
+
+
+@bp.route("/admin/interface/role/<int:rid>/code", methods=["POST"])
+@login_required
+def interface_code_toggle(rid):
+    """单码微调：与授权点下发的授予/撤销同一服务端写入路径。"""
+    super_required()
+    code = (request.form.get("permission_code") or "").strip()
+    on = request.form.get("on") == "1"
+    if svc.is_valid_code(code) is False:
+        abort(404)
+    try:
+        if on:
+            payload = svc.grant_subject(svc.SUBJECT_ROLE, rid, code, actor=current_user)
+            flash(f"已开通「{payload['label']}」（{code}）", "success")
+        else:
+            payload = svc.revoke_subject(svc.SUBJECT_ROLE, rid, code, actor=current_user)
+            if payload is None:
+                flash(f"「{code}」本就未开通，无需关闭", "info")
+            else:
+                flash(f"已关闭「{payload['label']}」（{code}）", "success")
+    except svc.GrantError as exc:
+        flash(exc.message, "error")
+    return _interface_redirect(rid)

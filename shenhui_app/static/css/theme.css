@@ -2277,3 +2277,19 @@ html.fold .brand::after { content: none; }
 }
 .login-left .lg .logo-login { height: 36px; width: auto; display: block; }
 .login-left .lg span { font-size: 12.5px; letter-spacing: 3px; color: rgba(255, 255, 255, .88); }
+
+/* ---------------------------------------------- 角色选择器（界面开通，2026-12-16） */
+.role-picker { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.role-item {
+  display: flex; flex-direction: column; gap: 3px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--canvas-2);
+  color: var(--ink); text-decoration: none;
+  transition: border-color var(--t-2) var(--e-out), background var(--t-2) var(--e-out);
+}
+.role-item:hover { border-color: var(--ink-4); }
+.role-item.active {
+  border-color: var(--ink); background: var(--canvas);
+  box-shadow: inset 3px 0 0 var(--ink);
+}
+.role-item.active b { color: var(--ink); }
+.form-inline { display: inline-flex; gap: 8px; align-items: center; }

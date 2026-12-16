@@ -115,7 +115,7 @@
       </button>
       <div class="subnav" {{ '' if _employee_active else 'hidden' }}>
         {% if _nav_super or _nav_dept_admin %}
-        <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') and not request.path.startswith('/admin/handover') }}"><span class="tx">部门与权限</span></a>
+        <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') and not request.path.startswith('/admin/handover') and not request.path.startswith('/admin/roles') and not request.path.startswith('/admin/interface') and not request.path.startswith('/admin/grants') and not request.path.startswith('/admin/permission-logs') }}"><span class="tx">部门与权限</span></a>
         {% endif %}
         {% if _nav_gm %}
         <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}"><span class="tx">部门负责人</span></a>
@@ -125,6 +125,14 @@
         {% endif %}
         {% if _handover_visible %}
         <a href="{{ url_for('handover.handover') }}" class="{{ 'active' if request.path.startswith('/admin/handover') }}"><span class="tx">人员交接</span></a>
+        {% endif %}
+        {% if _nav_super %}
+        <a href="{{ url_for('admin.roles_page') }}" class="{{ 'active' if request.path.startswith('/admin/roles') }}"><span class="tx">角色管理</span></a>
+        {% if grants_nav_home %}
+        <a href="{{ grants_interface_url }}" class="{{ 'active' if request.path.startswith('/admin/interface') }}"><span class="tx">界面开通</span></a>
+        <a href="{{ grants_nav_home }}" class="{{ 'active' if request.path.startswith('/admin/grants') }}"><span class="tx">成员授权</span></a>
+        {% endif %}
+        <a href="{{ url_for('admin.permission_logs_page') }}" class="{{ 'active' if request.path.startswith('/admin/permission-logs') }}"><span class="tx">权限审计</span></a>
         {% endif %}
       </div>
       {% endif %}

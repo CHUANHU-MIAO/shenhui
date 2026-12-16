@@ -21,8 +21,9 @@ from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
 from models import (
     User, Role, Dept, Permission, DictItem, Customer,
-    HandoverBatch, USER_STATUS_ACTIVE,
+    HandoverBatch, OpLog, USER_STATUS_ACTIVE,
 )
+from services import permission_grant_service as grant_svc
 from utils.audit import write_log
 
 bp = Blueprint("admin", __name__)
@@ -1179,3 +1180,59 @@ def delete_dict_item(did):
     db.session.commit()
     flash(f"字典项「{label}」已删除；已使用该值的历史记录仍可正常查看", "success")
     return redirect(url_for("admin.dictionary_home"))
+
+# ================================================================ 角色管理与权限审计
+# （GoodJob 式权限管理板块，2026-12-16 需求；只读视图 + 复用现有审计，零迁移）
+
+#: 权限审计关注的动作闭集：授权点授予/撤销 + 权限矩阵保存/套模板。
+PERMISSION_LOG_ACTIONS = ("授予授权点", "撤销授权点", "保存权限", "套用权限模板")
+
+
+@bp.route("/admin/roles")
+@login_required
+@admin_required
+def roles_page():
+    """角色管理：角色列表 + 成员数 + 生效授权点数，入口指向界面开通与授权明细。"""
+    roles = Role.query.order_by(Role.id).all()
+    role_users = dict(
+        db.session.query(User.role_id, db.func.count(User.id))
+        .filter(User.role_id.is_not(None))
+        .group_by(User.role_id)
+        .all()
+    )
+    role_grants = grant_svc.effective_subject_counts(grant_svc.SUBJECT_ROLE)
+    return render_template(
+        "admin_roles.html",
+        roles=roles,
+        role_users=role_users,
+        role_grants=role_grants,
+        total_codes=len(grant_svc.known_codes()),
+    )
+
+
+@bp.route("/admin/permission-logs")
+@login_required
+@admin_required
+def permission_logs_page():
+    """权限审计：授权点与权限矩阵变更的专项流水（超管/部门管理员可见）。"""
+    q = OpLog.query.filter(OpLog.action.in_(PERMISSION_LOG_ACTIONS))
+    action = (request.args.get("action") or "").strip()
+    operator = (request.args.get("operator") or "").strip()
+    if action:
+        q = q.filter(OpLog.action == action)
+    if operator:
+        q = q.filter(OpLog.operator.ilike(f"%{operator}%"))
+    logs = q.order_by(OpLog.created_at.desc()).limit(300).all()
+    operators = (
+        db.session.query(OpLog.operator)
+        .filter(OpLog.action.in_(PERMISSION_LOG_ACTIONS))
+        .distinct().order_by(OpLog.operator).all()
+    )
+    return render_template(
+        "admin_permission_logs.html",
+        logs=logs,
+        actions=PERMISSION_LOG_ACTIONS,
+        cur_action=action,
+        cur_operator=operator,
+        operators=[o[0] for o in operators],
+    )

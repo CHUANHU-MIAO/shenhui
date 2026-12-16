@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}角色管理{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>角色管理</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>角色管理</h1>
+    <span class="muted small">角色为系统预设（超管/GM/部门经理/员工），授权点共 {{ total_codes }} 个；开通模块请用「界面开通」。</span>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('grants.interface_page') }}">界面开通</a>
+    <a class="btn ghost" href="{{ url_for('grants.grants_home') }}">成员授权</a>
+    <a class="btn ghost" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-titlerow"><h2>角色</h2></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr>
+      <th>角色</th>
+      <th style="width:90px">成员数</th>
+      <th style="width:130px">生效授权点</th>
+      <th style="width:110px">状态</th>
+      <th>说明</th>
+      <th style="width:220px"></th>
+    </tr></thead>
+    <tbody>
+      {% for r in roles %}<tr>
+        <td><b>{{ r.name }}</b></td>
+        <td class="num">{{ role_users.get(r.id, 0) }}</td>
+        <td class="num">{{ role_grants.get(r.id, 0) }}</td>
+        <td><span class="badge {{ 'ok' if r.status == '启用' else 'muted' }}">{{ r.status }}</span></td>
+        <td class="muted small">{{ r.remark or '—' }}</td>
+        <td class="actions nowrap">
+          <a class="btn sm" href="{{ url_for('grants.interface_page', role_id=r.id) }}">界面开通</a>
+          <a class="btn link sm" href="{{ url_for('grants.role_detail', rid=r.id) }}">授权明细</a>
+        </td>
+      </tr>{% else %}<tr><td colspan="6" class="muted small">暂无角色</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+{% endblock %}

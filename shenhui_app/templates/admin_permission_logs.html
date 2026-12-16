@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}权限审计{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>权限审计</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>权限审计</h1>
+    <span class="muted small">授权点授予/撤销与权限矩阵变更的专项流水（最近 300 条）。</span>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('admin.roles_page') }}">角色管理</a>
+    <a class="btn ghost" href="{{ url_for('grants.interface_page') }}">界面开通</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>权限变更流水</h2>
+    <form class="form-inline" method="get" action="{{ url_for('admin.permission_logs_page') }}" style="margin-left:auto">
+      <select name="action">
+        <option value="">全部动作</option>
+        {% for a in actions %}<option value="{{ a }}" {{ 'selected' if cur_action == a }}>{{ a }}</option>{% endfor %}
+      </select>
+      <select name="operator">
+        <option value="">全部操作人</option>
+        {% for o in operators %}<option value="{{ o }}" {{ 'selected' if cur_operator == o }}>{{ o }}</option>{% endfor %}
+      </select>
+      <button class="btn sm" type="submit">筛选</button>
+      <a class="btn link sm" href="{{ url_for('admin.permission_logs_page') }}">重置</a>
+    </form>
+  </div>
+  <div class="tbl-wrap"><table>
+    <thead><tr>
+      <th style="width:150px">时间</th><th style="width:110px">操作人</th>
+      <th style="width:110px">动作</th><th style="width:150px">对象</th>
+      <th>详情</th><th style="width:70px">结果</th>
+    </tr></thead>
+    <tbody>
+      {% for log in logs %}<tr>
+        <td class="num small">{{ log.created_at.strftime('%m-%d %H:%M') }}</td>
+        <td>{{ log.operator }}</td>
+        <td><b>{{ log.action }}</b></td>
+        <td class="small">{{ log.object_type }} {{ log.object_id }}</td>
+        <td class="muted small">{{ log.detail }}</td>
+        <td><span class="badge {{ 'ok' if log.result == '成功' else 'warn' }}">{{ log.result }}</span></td>
+      </tr>{% else %}<tr><td colspan="6" class="muted small">暂无权限变更记录</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+
+{% endblock %}

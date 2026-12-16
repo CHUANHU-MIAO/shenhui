@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}界面开通{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>界面开通</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>界面开通</h1>
+    <span class="muted small">按角色开通功能授权点：整模块一键开通/关闭，也可逐项微调；每次变更均留痕（权限审计可查）。模块底座可见性仍由部门权限矩阵控制。</span>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('admin.roles_page') }}">角色管理</a>
+    <a class="btn ghost" href="{{ url_for('grants.grants_home') }}">成员授权</a>
+    <a class="btn ghost" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
+  </div>
+</div>
+
+<div class="form-grid cols-side" style="display:grid;grid-template-columns:280px 1fr;gap:16px;align-items:start">
+
+  {# 左列：选择角色（GoodJob 式） #}
+  <div class="card">
+    <div class="card-titlerow"><h2>选择角色</h2></div>
+    <div class="role-picker">
+      {% for r in roles %}<a class="role-item {{ 'active' if selected and r.id == selected.id }}" href="{{ url_for('grants.interface_page', role_id=r.id) }}">
+        <b>{{ r.name }}</b>
+        <span class="muted small">{{ role_users.get(r.id, 0) }} 名成员 · {{ role_counts.get(r.id, 0) }} 项生效</span>
+      </a>{% endfor %}
+    </div>
+  </div>
+
+  {# 右侧：模块块 #}
+  <div class="col">
+    {% if not selected %}<div class="card"><div class="muted small">暂无角色</div></div>{% endif %}
+    {% for b in blocks %}
+    <div class="card">
+      <div class="card-titlerow">
+        <h2>{{ b.group }}</h2>
+        <span class="badge {{ 'ok' if b.state == '已开通' else ('warn' if b.state == '部分开通' else 'muted') }}">{{ b.state }}</span>
+        <span class="muted small" style="margin-left:8px">{{ b.on }} / {{ b.total }} 项生效</span>
+        <form class="form-inline" method="post" action="{{ url_for('grants.interface_module_toggle', rid=selected.id) }}" style="margin-left:auto" onsubmit="return confirm('确认{{ '开通' if b.state != '已开通' else '关闭' }}整个「{{ b.group }}」模块？');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="group" value="{{ b.group }}">
+          <input type="hidden" name="on" value="{{ '0' if b.state == '已开通' else '1' }}">
+          <button class="btn sm {{ 'danger' if b.state == '已开通' else '' }}" type="submit">{{ '一键关闭' if b.state == '已开通' else '一键开通' }}</button>
+        </form>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr>
+          <th>功能</th><th style="width:200px">权限码</th>
+          <th style="width:100px">状态</th><th style="width:140px">有效期</th>
+          <th style="width:110px">操作人</th><th style="width:110px"></th>
+        </tr></thead>
+        <tbody>
+          {% for c in b.codes %}<tr>
+            <td><b>{{ c.label }}</b></td>
+            <td class="muted small">{{ c.code }}</td>
+            <td><span class="badge {{ 'ok' if c.enabled else 'muted' }}">{{ c.status or '未开通' }}</span></td>
+            <td class="muted small">{{ c.expire_text or '—' }}</td>
+            <td class="muted small">{{ c.granted_by_name or '—' }}</td>
+            <td class="actions nowrap">
+              <form class="form-inline" method="post" action="{{ url_for('grants.interface_code_toggle', rid=selected.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="permission_code" value="{{ c.code }}">
+                <input type="hidden" name="on" value="{{ '0' if c.enabled else '1' }}">
+                <button class="btn link sm {{ 'danger' if c.enabled else '' }}" type="submit">{{ '关闭' if c.enabled else '开通' }}</button>
+              </form>
+            </td>
+          </tr>{% endfor %}
+        </tbody>
+      </table></div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+{% endblock %}
