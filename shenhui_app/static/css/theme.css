@@ -1130,6 +1130,35 @@ body.embed .content .flash { margin: 0 0 14px; }
 .sh-b { flex: 1; min-height: 0; }
 .sh-b iframe { width: 100%; height: 100%; border: 0; display: block; }
 
+/* ---------------------------------------------------------------- 档案权限表单
+   最多两列；可见范围决定可选动作范围，窄屏时自动单列。 */
+.archive-perm { display: grid; gap: 14px; }
+.archive-perm-primary > .field { margin-bottom: 0; }
+.archive-perm-specified {
+  margin-top: 12px; padding-left: 12px; border-left: 3px solid var(--line-2);
+}
+.archive-perm-specified .sub2 { margin-top: 6px; }
+.archive-perm-actions {
+  padding-top: 13px; border-top: 1px solid var(--line-2);
+}
+.archive-perm-actions-head {
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  justify-content: space-between; gap: 4px 14px; margin-bottom: 10px;
+}
+.archive-perm-actions-head .sub2 { margin: 0; }
+.archive-perm-hint {
+  margin: 0; padding: 9px 11px; border-radius: 8px;
+  background: var(--canvas-2, #F7F4EE); line-height: 1.7;
+}
+.archive-perm-summary {
+  display: grid; grid-template-columns: 1fr 2fr 1fr 1fr; gap: 10px 16px;
+}
+.archive-perm-summary > div { display: grid; gap: 3px; min-width: 0; }
+.archive-perm-summary b { font-size: 13px; word-break: break-all; }
+@media (max-width: 760px) {
+  .archive-perm-summary { grid-template-columns: 1fr 1fr; }
+}
+
 /* ---------------------------------------------------------------- 基础字典分组 */
 .dict-group { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; background: #fff; }
 .dict-group:last-child { margin-bottom: 0; }

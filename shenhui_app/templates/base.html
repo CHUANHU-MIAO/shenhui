@@ -20,7 +20,7 @@
     } catch (e) {}
   </script>
 </head>
-{% set embed = request.args.get('embed') == '1' %}
+{% set embed = (request.args.get('embed') == '1') or (request.form.get('embed') == '1') %}
 <body class="{{ 'embed' if embed }}" translate="no" spellcheck="false">
 {% if embed %}
   <div class="content embed-body">

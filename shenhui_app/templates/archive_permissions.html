@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}档案权限{% endblock %}
+{% block crumb %}<span>资料管理</span><i>/</i><a href="{{ url_for('archives.index') }}">档案管理</a><i>/</i><b>档案权限</b>{% endblock %}
+{% block content %}
+
+{% if not (request.args.get('embed') == '1' or request.form.get('embed') == '1') %}
+<div class="page-head">
+  <div>
+    <h1>档案权限</h1>
+    <span class="muted small">调整这份档案的可见范围和后续操作权限。</span>
+  </div>
+</div>
+{% endif %}
+
+<form method="post"
+      action="{{ url_for('archives.update_permissions', aid=archive.id) }}"
+      class="card form-sec"
+      data-archive-perm-form>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if request.args.get('embed') == '1' or request.form.get('embed') == '1' %}
+  <input type="hidden" name="embed" value="1">
+  {% endif %}
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">1</span>档案信息</div>
+    <div class="archive-perm-summary">
+      <div><span class="muted small">档案编号</span><b class="mono">{{ archive.archive_no }}</b></div>
+      <div><span class="muted small">档案名称</span><b>{{ archive.title }}</b></div>
+      <div><span class="muted small">所属部门</span><b>{{ archive.dept.name if archive.dept else '—' }}</b></div>
+      <div><span class="muted small">上传人</span><b>{{ archive.owner_name or '—' }}</b></div>
+    </div>
+  </div>
+
+  <div class="fsec">
+    <div class="fsh"><span class="n">2</span>可见范围与操作权限</div>
+    {% include "_archive_permission_fields.html" %}
+  </div>
+
+  <div class="fcatch">
+    <button class="btn" type="submit">保存权限</button>
+    <a class="btn ghost" href="{{ url_for('archives.index') }}"
+       onclick="if(window.self!==window.top){parent.shClose();return false}">取消</a>
+  </div>
+</form>
+{% endblock %}

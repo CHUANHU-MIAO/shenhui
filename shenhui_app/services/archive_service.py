@@ -55,6 +55,122 @@ ACTION_LABELS = {
     "view": "查看", "download": "下载", "edit": "上传/编辑",
     "delete": "删除", "share": "生成分享链接",
 }
+#: 界面上可单独设置的后续动作（“查看”由可见范围直接决定，不再重复设置）。
+ACTION_UI_ORDER = ("download", "edit", "delete", "share")
+VISIBILITY_LABELS = {
+    SCOPE_BASELINE: "沿用角色基线（推荐）",
+    SCOPE_PRIVATE: "仅上传人本人",
+    SCOPE_DEPT: "本部门全员",
+    SCOPE_ALL: "全公司",
+    SCOPE_SPECIFIED: "指定部门/人员",
+}
+
+
+def _normalized_visibility(value):
+    """未知/历史脏值按最小基线处理。"""
+    return value if value in VISIBILITY_VALUES else SCOPE_BASELINE
+
+
+def allowed_action_scopes(visibility):
+    """某可见范围下，服务端允许的动作作用域（只能等于或小于可见范围）。
+
+    ``private`` 对任何可见范围都是合法的收窄；``dept`` 仅能出现在本部门/
+    全公司可见范围；``all`` 仅当可见范围本身就是全公司；``specified`` 仅在
+    指定范围模式下有意义。界面上会隐藏与“同可见范围”重复的选项，服务端仍
+    接受这些等价取值以兼容已保存的旧配置。
+    """
+    visibility = _normalized_visibility(visibility)
+    scopes = [SCOPE_INHERIT, SCOPE_PRIVATE]
+    if visibility in (SCOPE_DEPT, SCOPE_ALL):
+        scopes.append(SCOPE_DEPT)
+    if visibility == SCOPE_ALL:
+        scopes.append(SCOPE_ALL)
+    if visibility == SCOPE_SPECIFIED:
+        scopes.append(SCOPE_SPECIFIED)
+    return tuple(scopes)
+
+
+def action_scope_options(visibility):
+    """给界面下拉用的精简选项：只列比可见范围更小的作用域。"""
+    visibility = _normalized_visibility(visibility)
+    default_labels = {
+        SCOPE_ALL: "全公司（默认）",
+        SCOPE_DEPT: "本部门全员（默认）",
+        SCOPE_SPECIFIED: "同指定范围（默认）",
+        SCOPE_PRIVATE: "仅上传人本人（默认）",
+        SCOPE_BASELINE: "沿用角色基线（默认）",
+    }
+    options = [(SCOPE_INHERIT, default_labels[visibility])]
+    if visibility == SCOPE_ALL:
+        options.extend([
+            (SCOPE_DEPT, "本部门全员"),
+            (SCOPE_PRIVATE, "仅上传人本人"),
+        ])
+    elif visibility in (SCOPE_DEPT, SCOPE_SPECIFIED):
+        options.append((SCOPE_PRIVATE, "仅上传人本人"))
+    return tuple(options)
+
+
+def permission_ui_rules():
+    """模板/前端共享的可见范围 → 可选动作作用域映射。"""
+    return {
+        visibility: [
+            {"value": value, "label": label}
+            for value, label in action_scope_options(visibility)
+        ]
+        for visibility in VISIBILITY_VALUES
+    }
+
+
+def _normalized_action_scope(visibility, stored):
+    """把动作作用域限制在可见范围内；历史非法值 fail-closed 为仅本人。"""
+    visibility = _normalized_visibility(visibility)
+    raw = (stored or SCOPE_INHERIT).strip()
+    if raw == SCOPE_INHERIT:
+        return visibility
+    if raw == SCOPE_BASELINE:
+        return SCOPE_PRIVATE
+    if raw not in allowed_action_scopes(visibility):
+        return SCOPE_PRIVATE
+    return raw
+
+
+def _display_action_scope(visibility, stored):
+    """编辑表单回显：与可见范围等价的作用域统一显示为“同可见范围”。"""
+    visibility = _normalized_visibility(visibility)
+    if visibility in (SCOPE_BASELINE, SCOPE_PRIVATE):
+        return SCOPE_INHERIT
+    normalized = _normalized_action_scope(visibility, stored)
+    return SCOPE_INHERIT if normalized == visibility else normalized
+
+
+def permission_form_state(archive=None):
+    """上传/编辑权限表单的初始值（可回显历史值并做合法性归一）。"""
+    if archive is None:
+        visibility = SCOPE_BASELINE
+        dept_ids = []
+        user_ids = []
+        scopes = {action: SCOPE_INHERIT for action in ACTIONS}
+    else:
+        visibility = _normalized_visibility(archive.visibility)
+        specified = visibility == SCOPE_SPECIFIED
+        dept_ids = sorted(_id_list(archive.visible_dept_ids)) if specified else []
+        user_ids = sorted(_id_list(archive.visible_user_ids)) if specified else []
+        scopes = {
+            action: (
+                SCOPE_INHERIT if action == "view"
+                else _display_action_scope(
+                    visibility, getattr(archive, f"perm_{action}", SCOPE_INHERIT)
+                )
+            )
+            for action in ACTIONS
+        }
+    return {
+        "visibility": visibility,
+        "scopes": scopes,
+        "dept_ids": dept_ids,
+        "user_ids": user_ids,
+    }
 
 
 class ArchiveError(Exception):
@@ -125,10 +241,12 @@ def _scope_allows(archive, actor, scope):
 
 
 def _effective_scope(archive, action):
+    visibility = _normalized_visibility(getattr(archive, "visibility", None))
     if action == "view":
-        return archive.visibility or SCOPE_BASELINE
-    scope = getattr(archive, f"perm_{action}", None) or SCOPE_INHERIT
-    return archive.visibility if scope == SCOPE_INHERIT else scope
+        return visibility
+    return _normalized_action_scope(
+        visibility, getattr(archive, f"perm_{action}", SCOPE_INHERIT)
+    )
 
 
 def can(archive, actor, action="view"):
@@ -203,10 +321,27 @@ def _visibility_sql(uid, dept_id):
 
 
 def _action_sql(action_column, uid, dept_id):
-    """动作作用域列（含 inherit → 回落到逐行 visibility）→ SQL 条件。"""
-    direct = _column_scope_sql(
-        action_column, uid, dept_id,
-        tuple(s for s in ACTION_SCOPE_VALUES if s != SCOPE_INHERIT),
+    """动作作用域列（含 inherit → 回落到逐行 visibility）→ SQL 条件。
+
+    与 ``_normalized_action_scope`` 同口径：显式动作作用域必须落在该行
+    visibility 允许的范围内；历史“动作范围大于可见范围”的脏数据不会在
+    列表/查询侧被放大授权，而是按 fail-closed 处理。
+    """
+    direct = or_(
+        and_(action_column == SCOPE_PRIVATE,
+             _scope_sql(SCOPE_PRIVATE, uid, dept_id)),
+        and_(action_column == SCOPE_DEPT,
+             Archive.visibility.in_((SCOPE_DEPT, SCOPE_ALL)),
+             _scope_sql(SCOPE_DEPT, uid, dept_id)),
+        and_(action_column == SCOPE_ALL,
+             Archive.visibility == SCOPE_ALL,
+             _scope_sql(SCOPE_ALL, uid, dept_id)),
+        and_(action_column == SCOPE_SPECIFIED,
+             Archive.visibility == SCOPE_SPECIFIED,
+             _scope_sql(SCOPE_SPECIFIED, uid, dept_id)),
+        # baseline 动作作用域只保留角色基线（baseline 已在 visible_query
+        # 开头加入），不在档案级追加授权；与 private 的实际效果相同。
+        and_(action_column == SCOPE_BASELINE, false()),
     )
     inherited = and_(action_column == SCOPE_INHERIT, _visibility_sql(uid, dept_id))
     return or_(direct, inherited)
@@ -325,20 +460,34 @@ def _permission_form(form):
     visibility = (form.get("visibility") or SCOPE_BASELINE).strip()
     if visibility not in VISIBILITY_VALUES:
         raise ArchiveError("可见范围取值不合法")
-    scopes = {}
-    for action in ACTIONS:
-        scope = (form.get(f"perm_{action}") or SCOPE_INHERIT).strip()
-        if scope not in ACTION_SCOPE_VALUES:
-            raise ArchiveError(f"{ACTION_LABELS[action]}权限取值不合法")
-        scopes[action] = scope
     if hasattr(form, "getlist"):
         depts = _parse_ids(form.getlist("visible_dept_ids"))
         users = _parse_ids(form.getlist("visible_user_ids"))
     else:
         depts = _parse_ids(form.get("visible_dept_ids"))
         users = _parse_ids(form.get("visible_user_ids"))
-    if visibility == SCOPE_SPECIFIED and not (depts or users):
-        raise ArchiveError("指定范围时请至少选择部门或人员")
+    if visibility == SCOPE_SPECIFIED:
+        if not (depts or users):
+            raise ArchiveError("指定范围时请至少选择部门或人员")
+    else:
+        # 指定部门/人员只在 visibility=specified 时有效，避免切换可见范围后
+        # 残留一份“看不见但被动作权限引用”的名单。
+        depts = set()
+        users = set()
+    scopes = {"view": SCOPE_INHERIT}  # 查看范围由 visibility 唯一决定
+    allowed = set(allowed_action_scopes(visibility))
+    for action in ACTION_UI_ORDER:
+        scope = (form.get(f"perm_{action}") or SCOPE_INHERIT).strip()
+        if scope == SCOPE_BASELINE:
+            scope = SCOPE_PRIVATE
+        if scope not in ACTION_SCOPE_VALUES:
+            raise ArchiveError(f"{ACTION_LABELS[action]}权限取值不合法")
+        if scope not in allowed:
+            raise ArchiveError(
+                f"{ACTION_LABELS[action]}权限不能大于可见范围"
+                "，请选择“同可见范围”或更小的范围"
+            )
+        scopes[action] = scope
     return visibility, scopes, depts, users
 
 

@@ -29,6 +29,9 @@ BIZ_MODELS = {"customer": Customer}
 
 def attachment_guard(att, action="view"):
     """附件操作的越权防护：按 biz_type 落到业务对象，再走该模块权限 + 数据范围。"""
+    # 档案附件区分下载/查看；其他业务附件只有 view/edit，下载等价于查看。
+    if att.biz_type != "archive" and action == "download":
+        action = "view"
     # 跟进附件挂在跟进记录上，可见性跟客户走（跟进记录本身没有部门字段）
     if att.biz_type == "followup":
         from models import CustomerFollowup
@@ -58,7 +61,7 @@ def attachment_guard(att, action="view"):
 @login_required
 def download(aid):
     att = db.session.get(Attachment, aid) or abort(404)
-    attachment_guard(att, "view")
+    attachment_guard(att, "download")
     write_log("下载附件", att.biz_type, att.biz_id, att.original_name)
     db.session.commit()
     return download_attachment(att)

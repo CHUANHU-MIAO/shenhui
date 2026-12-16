@@ -1,0 +1,83 @@
+{# 档案可见范围与动作权限：上传表单与抽屉编辑共用。
+   规则：可见范围决定谁能查看；下载/编辑/删除/分享只能等于或小于可见范围。 #}
+{% set current_visibility = perm_state.get('visibility', 'baseline') %}
+{% set current_scopes = perm_state.get('scopes', {}) %}
+{% set selected_depts = perm_state.get('dept_ids', []) %}
+{% set selected_users = perm_state.get('user_ids', []) %}
+{% set action_fields_hidden = current_visibility in ('baseline', 'private') %}
+
+<div class="archive-perm"
+     data-archive-permission-fields
+     data-action-fields-hidden="{{ '1' if action_fields_hidden else '0' }}">
+  <div class="archive-perm-primary">
+    <div class="field">
+      <label>可见范围（谁可以查看）</label>
+      <select name="visibility" data-perm-visibility>
+        {% for v in visibility_values %}
+        <option value="{{ v }}" {{ 'selected' if current_visibility == v }}>{{ visibility_labels[v] }}</option>
+        {% endfor %}
+      </select>
+      <div class="sub2">可见范围决定哪些人能在清单中看到并打开这份档案。</div>
+    </div>
+
+    <div class="archive-perm-specified" data-perm-specified {{ 'hidden' if current_visibility != 'specified' }}>
+      <div class="form-grid cols-2">
+        <div class="field">
+          <label>指定部门（可多选）</label>
+          <select name="visible_dept_ids" multiple size="5" {{ 'disabled' if current_visibility != 'specified' }}>
+            {% for d in all_depts %}
+            <option value="{{ d.id }}" {{ 'selected' if d.id in selected_depts }}>{{ d.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label>指定人员（可多选）</label>
+          <select name="visible_user_ids" multiple size="5" {{ 'disabled' if current_visibility != 'specified' }}>
+            {% for u in all_users %}
+            <option value="{{ u.id }}" {{ 'selected' if u.id in selected_users }}>{{ u.real_name or u.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="sub2">只有选中的部门成员和人员可以查看；至少选择一项。</div>
+    </div>
+  </div>
+
+  <div class="archive-perm-actions" data-perm-action-block {{ 'hidden' if action_fields_hidden }}>
+    <div class="archive-perm-actions-head">
+      <b>其他操作权限</b>
+      <span class="sub2">默认与可见范围一致，也可进一步收窄；不能超过可见范围。</span>
+    </div>
+    <div class="form-grid cols-2">
+      {% for action in action_ui_order %}
+      <div class="field">
+        <label>{{ action_labels[action] }}</label>
+        <select name="perm_{{ action }}"
+                data-perm-action
+                data-action="{{ action }}"
+                data-selected="{{ current_scopes.get(action, 'inherit') }}"
+                {{ 'disabled' if action_fields_hidden }}>
+          {% for opt in action_ui_rules[current_visibility] %}
+          <option value="{{ opt.value }}" {{ 'selected' if current_scopes.get(action, 'inherit') == opt.value }}>{{ opt.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="sub2 archive-perm-minimal" data-perm-minimal-note
+       data-minimal-baseline="当前可见范围已限定为角色基线，查看及后续操作均跟随该范围，无需再单独设置动作权限。"
+       data-minimal-private="当前可见范围已限定为仅上传人本人，查看及后续操作均跟随该范围，无需再单独设置动作权限。"
+       {{ 'hidden' if not action_fields_hidden }}>
+    当前可见范围已限定为{{ '角色基线' if current_visibility == 'baseline' else '仅上传人本人' }}，
+    查看及后续操作均跟随该范围，无需再单独设置动作权限。
+  </div>
+
+  <div class="sub2 archive-perm-hint">
+    查看范围由“可见范围”控制，不再重复设置“查看”权限。部门经理、总经理和超级管理员仍按角色基线保留管理权。
+  </div>
+</div>
+
+<script type="application/json" id="archivePermRules">{{ action_ui_rules|tojson }}</script>
+<script src="{{ asset_url('js/archive-permissions.js') }}" defer></script>

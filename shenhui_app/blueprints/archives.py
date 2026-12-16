@@ -6,11 +6,37 @@ from flask_login import current_user, login_required
 
 from decorators import module_permission
 from extensions import db
-from models import Attachment, FileShare
+from models import Archive, Attachment, Dept, FileShare
 from services import archive_service as svc
 from utils.attachments import download_attachment, resolve_path
 
 bp = Blueprint("archives", __name__)
+
+
+def _permission_template_context():
+    """上传表单与抽屉编辑共用的权限选项/标签（前后端同一口径）。"""
+    return {
+        "visibility_values": svc.VISIBILITY_VALUES,
+        "visibility_labels": svc.VISIBILITY_LABELS,
+        "action_scope_values": svc.ACTION_SCOPE_VALUES,
+        "action_labels": svc.ACTION_LABELS,
+        "action_ui_order": svc.ACTION_UI_ORDER,
+        "action_ui_rules": svc.permission_ui_rules(),
+    }
+
+
+def _render_permission_editor(archive):
+    """权限编辑抽屉/独立页（GET 显示，POST 校验失败时回显）。"""
+    from models import User
+
+    return render_template(
+        "archive_permissions.html",
+        archive=archive,
+        perm_state=svc.permission_form_state(archive),
+        all_depts=Dept.query.order_by(Dept.name).all(),
+        all_users=User.query.filter_by(is_active=True).order_by(User.real_name).all(),
+        **_permission_template_context(),
+    )
 
 
 def _render_index(category="", keyword="", page=1):
@@ -27,13 +53,11 @@ def _render_index(category="", keyword="", page=1):
         categories=svc.enabled_categories(),
         category_label=svc.category_label,
         shares=svc.list_shares(current_user),
-        visibility_values=svc.VISIBILITY_VALUES,
-        action_scope_values=svc.ACTION_SCOPE_VALUES,
-        action_labels=svc.ACTION_LABELS,
+        perm_state=svc.permission_form_state(None),
         all_depts=Dept.query.order_by(Dept.name).all(),
         all_users=User.query.filter_by(is_active=True).order_by(User.real_name).all(),
         can_perm=svc.can_manage_permissions,
-        ids_of=svc._id_list,
+        **_permission_template_context(),
         category=category,
         keyword=keyword,
         total=total,
@@ -96,17 +120,29 @@ def download(aid):
     return download_attachment(att)
 
 
-@bp.route("/archives/<int:aid>/permissions", methods=["POST"])
+@bp.route("/archives/<int:aid>/permissions", methods=["GET", "POST"])
 @login_required
 @module_permission("archive", "edit")
 def update_permissions(aid):
     """按档案调整可见范围与动作权限（服务端强制 + 留痕）。"""
+    if request.method == "GET":
+        archive = db.session.get(Archive, aid)
+        if archive is None or archive.status != svc.ARCHIVE_STATUS_ACTIVE:
+            abort(404)
+        if not svc.can_manage_permissions(archive, current_user):
+            abort(403)
+        return _render_permission_editor(archive)
     try:
         archive = svc.update_permissions(aid, request.form, current_user)
     except svc.ArchivePermissionError:
         abort(403)
     except svc.ArchiveError as exc:
         flash(str(exc), "error")
+        if request.form.get("embed") == "1":
+            db.session.rollback()
+            archive = db.session.get(Archive, aid)
+            if archive is not None and svc.can_manage_permissions(archive, current_user):
+                return _render_permission_editor(archive)
     else:
         flash(f"档案「{archive.title}」的可见范围与操作权限已更新", "success")
     return redirect(url_for("archives.index"))
