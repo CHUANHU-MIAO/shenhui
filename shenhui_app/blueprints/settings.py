@@ -344,6 +344,12 @@ def _render_settings(tab):
         extra["claim_sla"] = _crm_claim_sla_values()
         extra["claim_release_cooldown"] = _crm_claim_release_cooldown_values()
         extra["segments"] = _crm_segment_values()
+        # P2-07：健康度规则从客户看板迁入「系统设置→客户维护设置」。
+        # 维度/指标清单仍由 HealthRuleConfig 服务提供；本页只渲染，不复制规则口径。
+        from services import customer_health_service as health
+
+        extra["health_dimensions"] = health.list_dimensions()
+        extra["health_metrics"] = health.metric_options()
     return render_template(
         f"settings_{tab}.html",
         s=_settings_values(),

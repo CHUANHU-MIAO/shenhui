@@ -357,7 +357,36 @@ def build_map_data(
         for did, dname in sorted(dept_options_map.items(), key=lambda x: x[1])
     ]
 
+    # P2-09：把"有没有数据、为什么没有"明确告知前端，空数据不再是一张全灰的空地图。
+    # 这里只描述数据状态；静态资源（ECharts/china.json）是否加载成功由页面脚本判定。
+    if not all_provinces:
+        data_status = {
+            "has_customers": bool(map_rows),
+            "has_located": mapped_count > 0,
+            "message": "内置行政区划数据未加载，区域密度分布图无法渲染，请联系管理员检查 regions.json。",
+        }
+    elif not map_rows:
+        data_status = {
+            "has_customers": False,
+            "has_located": False,
+            "message": "当前可见范围内没有客户，区域密度分布图暂无数据。",
+        }
+    elif not mapped_count:
+        data_status = {
+            "has_customers": True,
+            "has_located": False,
+            "message": "当前可见范围内没有已定位到省市的客户，地图无可渲染数据；可在客户档案补全登记地区。",
+        }
+    else:
+        data_status = {
+            "has_customers": True,
+            "has_located": True,
+            "message": "",
+        }
+
     return {
+        "ok": True,
+        "data_status": data_status,
         "scope_label": _scope_label(ctx),
         "role": ctx.role,
         "filters": {

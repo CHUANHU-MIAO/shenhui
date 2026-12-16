@@ -72,5 +72,25 @@ def add_value(row):
     return row
 
 
+def upsert_value(field_id, biz_type, biz_id, value, value_json=None):
+    """新增或更新一条自定义字段值（P2-14）。
+
+    旧类型只写 ``value``；结构化类型写 ``value_json``，``value`` 留可读摘要，
+    保证只看 value 列的旧读取方不会拿到空值。返回 ``(row, changed)``。
+    """
+    row = get_value(field_id, biz_type, biz_id)
+    if row is None:
+        row = CustomFieldValue(
+            field_id=field_id, biz_type=biz_type, biz_id=biz_id,
+            value=value, value_json=value_json,
+        )
+        db.session.add(row)
+        return row, True
+    changed = (row.value != value or row.value_json != value_json)
+    row.value = value
+    row.value_json = value_json
+    return row, changed
+
+
 def delete_value(row):
     db.session.delete(row)

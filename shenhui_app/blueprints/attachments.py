@@ -71,6 +71,53 @@ def preview(aid):
     return preview_attachment(att)
 
 
+@bp.route("/attachment/custom-field/<int:cid>/<field_key>", methods=["POST"])
+@login_required
+def upload_custom_field_attachment(cid, field_key):
+    """P2-14：自定义「图片/附件」字段按客户档案权限上传，值随附件同事务落库。
+
+    下载/预览复用通用 ``attachments.download`` / ``attachments.preview`` 端点，
+    其权限仍由 ``attachment_guard`` 按 biz_type=customer 判定。
+    """
+    from domain import custom_field as cf_rules
+    from domain.context import SUPER
+    from repositories import custom_field_repo as cf_repo
+    from services import custom_field_service as cf_svc
+    from utils.attachments import save_attachment
+    from utils.context_factory import build_permission_context
+    from utils.customer_scope import can_edit_customer
+
+    customer = get_scoped_or_404(Customer, cid)
+    if not current_user.has_permission("customer", "edit"):
+        abort(403)
+    ctx = build_permission_context(current_user)
+    if ctx.role != SUPER and not can_edit_customer(customer, ctx):
+        abort(403, description="无权上传该客户的字段附件")
+    field = next(
+        (f for f in cf_repo.list_fields("customer", only_enabled=True)
+         if f.field_key == field_key and f.field_type in cf_rules.FILE_TYPES),
+        None,
+    )
+    if field is None:
+        abort(404)
+    att = save_attachment(
+        request.files.get("file"), "customer", cid, current_user.id,
+        customer.dept.name if customer.dept else None,
+    )
+    if att is None:
+        flash("未选择文件", "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    short_label = (request.form.get("short_label") or "").strip()[:64]
+    if short_label:
+        att.short_label = short_label
+    db.session.flush()   # 拿到附件 ID 后再写字段结构化值
+    cf_svc.append_attachment_value(cid, field, att.id, actor=current_user)
+    write_log("上传附件", "客户", cid, short_label or att.original_name)
+    db.session.commit()   # 附件与字段值同生共死
+    flash("文件已上传并关联到该字段", "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
 @bp.route("/attachment/<int:aid>/delete", methods=["POST"])
 @login_required
 def delete(aid):

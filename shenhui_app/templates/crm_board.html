@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}维护看板{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><b>维护看板</b>{% endblock %}
+{% block title %}客户看板{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><b>客户看板</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
-    <h1>客户维护看板</h1>
+    <h1>客户看板</h1>
     
   </div>
   <div class="act">
@@ -15,7 +15,23 @@
   </div>
 </div>
 
-{# ---------------------------------------------------------- 概览卡片 #}
+<style>
+.board-section { margin-top: 18px; }
+.board-section .section-head {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 0 2px 8px; margin-bottom: 10px;
+  border-bottom: 1px solid var(--line-2, var(--line));
+}
+.board-section .section-head h2 { font-size: 16px; margin: 0; }
+.board-section .card, .board-section .two-col { margin-top: 0; }
+@media (max-width: 720px) { .board-section .section-head { flex-wrap: wrap; } }
+</style>
+
+{# P2-07：健康度规则配置已迁至「系统设置 → 客户维护设置」，看板只保留业务指标。 #}
+{# ---------------------------------------------------------- 总览 #}
+<section class="board-section" id="sec-overview">
+  <div class="section-head"><h2>总览</h2><span class="muted small">客户规模与维护概况</span></div>
+
 <div class="stats">
   <div class="stat">
     <div class="label">可见客户</div>
@@ -38,147 +54,6 @@
     
   </div>
 </div>
-
-{% if health_dimensions is defined %}
-{# ---------------------------------------------------------- 健康度规则（仅总经理/超管） #}
-<div class="card" id="health-rules" style="margin-top:14px">
-  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-    <b>健康度规则</b>
-    
-  </div>
-  <div style="padding:14px 16px 4px">
-    
-    
-
-    {% for dim in health_dimensions %}
-    <form method="post" action="{{ url_for('crm.health_dimension_save') }}"
-          class="health-dimension-row"
-          data-health-metric="{{ dim.metric }}"
-          style="display:grid;grid-template-columns:1.1fr 150px 72px 90px minmax(300px,2fr) 56px 56px minmax(100px,.8fr);gap:10px;align-items:start;padding:10px 0;border-top:1px solid var(--line)">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="dimension_id" value="{{ dim.id if dim.id is not none else dim.code }}">
-      <div class="field" style="margin:0">
-        <input name="label" value="{{ dim.label }}" maxlength="64" required
-               aria-label="维度名称">
-      </div>
-      <div class="field" style="margin:0">
-        <select name="metric" class="health-metric-select" aria-label="评分指标">
-          {% for metric in health_metrics %}
-          <option value="{{ metric.code }}" {{ 'selected' if metric.code == dim.metric }}>{{ metric.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field" style="margin:0">
-        <input name="weight" type="number" min="0" max="100" step="1"
-               value="{{ dim.weight|int }}" required aria-label="权重">
-      </div>
-      <div class="field" style="margin:0">
-        <input name="sort" type="number" min="-9999" max="9999"
-               value="{{ dim.sort }}" aria-label="排序">
-      </div>
-      <div data-metric-group="followup_freq" {{ 'hidden' if dim.metric != 'followup_freq' }}>
-        <div class="muted small">跟进频次</div>
-        <label class="small">窗口内目标条数
-          <input name="followup_target" type="number" min="1" step="1"
-                 value="{{ dim.params.target|default(4) }}"
-                 {{ 'disabled' if dim.metric != 'followup_freq' }}>
-        </label>
-        <label class="small">统计窗口（天）
-          <input name="followup_window_days" type="number" min="1" step="1"
-                 value="{{ dim.params.window_days|default(90) }}"
-                 {{ 'disabled' if dim.metric != 'followup_freq' }}>
-        </label>
-      </div>
-      <div data-metric-group="stale_days" {{ 'hidden' if dim.metric != 'stale_days' }}>
-        <div class="muted small">停滞天数</div>
-        <label class="small">满分天数
-          <input name="stale_full_days" type="number" min="1" step="1"
-                 value="{{ dim.params.full_days|default(7) }}"
-                 {{ 'disabled' if dim.metric != 'stale_days' }}>
-        </label>
-        <label class="small">减半天数
-          <input name="stale_half_days" type="number" min="1" step="1"
-                 value="{{ dim.params.half_days|default(30) }}"
-                 {{ 'disabled' if dim.metric != 'stale_days' }}>
-        </label>
-        <label class="small">归零天数
-          <input name="stale_zero_days" type="number" min="1" step="1"
-                 value="{{ dim.params.zero_days|default(60) }}"
-                 {{ 'disabled' if dim.metric != 'stale_days' }}>
-        </label>
-      </div>
-      <div data-metric-group="deal" {{ 'hidden' if dim.metric != 'deal' }}>
-        <div class="muted small">成交情况</div>
-        <label class="small">窗口天数
-          <input name="deal_window_days" type="number" min="1" step="1"
-                 value="{{ dim.params.window_days|default(180) }}"
-                 {{ 'disabled' if dim.metric != 'deal' }}>
-        </label>
-      </div>
-      <div data-metric-group="stage" class="small" {{ 'hidden' if dim.metric != 'stage' }}>
-        <b>阶段</b><br>阶段系数固定（成交 1.0 / 意向 0.7 / 线索 0.4）
-      </div>
-      <label class="field" style="display:flex;align-items:center;gap:5px;margin:8px 0 0">
-        <input name="enabled" type="checkbox" value="1" {{ 'checked' if dim.enabled }}>
-        <span class="small">启用</span>
-      </label>
-      <button class="btn ghost" type="submit"
-              formaction="{{ url_for('crm.health_dimension_delete') }}"
-              formnovalidate
-              onclick="return confirm('确认删除维度「{{ dim.label }}」？')">删除</button>
-      <button class="btn" type="submit">保存</button>
-    </form>
-    {% endfor %}
-  </div>
-
-  <form method="post" action="{{ url_for('crm.health_dimension_add') }}"
-        class="health-dimension-row"
-        style="margin:0 16px 16px;padding:12px;border:1px dashed var(--line);border-radius:8px;display:grid;grid-template-columns:1.1fr 150px 72px minmax(300px,2fr) 80px;gap:10px;align-items:end">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="field" style="margin:0"><label>新维度名称</label>
-      <input name="label" placeholder="例如：重点客户跟进" maxlength="64" required>
-    </div>
-    <div class="field" style="margin:0"><label>指标</label>
-      <select name="metric" class="health-metric-select">
-        {% for metric in health_metrics %}
-        <option value="{{ metric.code }}">{{ metric.label }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field" style="margin:0"><label>权重</label>
-      <input name="weight" type="number" min="0" max="100" step="1" value="10" required>
-    </div>
-    <div>
-      <div data-metric-group="followup_freq">
-        <label class="small">窗口内目标条数
-          <input name="followup_target" type="number" min="1" step="1" value="4">
-        </label>
-        <label class="small">统计窗口（天）
-          <input name="followup_window_days" type="number" min="1" step="1" value="90">
-        </label>
-      </div>
-      <div data-metric-group="stale_days" hidden>
-        <label class="small">满分/减半/归零天数
-          <span style="display:inline-flex;gap:5px">
-            <input name="stale_full_days" type="number" min="1" value="7" disabled>
-            <input name="stale_half_days" type="number" min="1" value="30" disabled>
-            <input name="stale_zero_days" type="number" min="1" value="60" disabled>
-          </span>
-        </label>
-      </div>
-      <div data-metric-group="deal" hidden>
-        <label class="small">窗口天数
-          <input name="deal_window_days" type="number" min="1" value="180" disabled>
-        </label>
-      </div>
-      <div data-metric-group="stage" class="small" hidden>
-        阶段系数固定（成交 1.0 / 意向 0.7 / 线索 0.4）
-      </div>
-    </div>
-    <button class="btn" type="submit">+ 添加维度</button>
-  </form>
-</div>
-{% endif %}
 
 {# ---------------------------------------------------------- 客户总量与新增 #}
 <div class="two-col">
@@ -217,6 +92,33 @@
     </div>
   </div>
 </div>
+</section>
+
+<section class="board-section" id="sec-trend">
+  <div class="section-head"><h2>趋势</h2><span class="muted small">客户新增与跟进节奏</span></div>
+
+{# ---------------------------------------------------------- 跟进频次 #}
+<div class="card">
+  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
+    <b>跟进频次</b>
+  </div>
+  <div style="padding:14px 16px">
+    <div class="bar-row">
+      <span>人均周进展条数</span>
+      <div class="bar"><i class="ok" style="width:{{ [followups.per_capita_weekly * 20, 100] | min }}%"></i></div>
+      <div class="right"><b>{{ followups.per_capita_weekly }}</b></div>
+    </div>
+    <div class="muted">
+      近 {{ followups.week_days }} 天有效进展 {{ followups.records_in_window }} 条 ·
+      覆盖 {{ followups.customers }} 家有归属客户 / {{ followups.owners }} 名主负责人 ·
+      有效进展累计 {{ followups.valid_records }} 条
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="board-section" id="sec-distribution">
+  <div class="section-head"><h2>分布</h2><span class="muted small">板块与阶段结构</span></div>
 
 {# ---------------------------------------------------------- 板块对比 #}
 <div class="card flush" style="margin-top:14px">
@@ -264,25 +166,10 @@
   </div>
 </div>
 
-{# ---------------------------------------------------------- 跟进频次 #}
-<div class="card" style="margin-top:14px">
-  <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)">
-    <b>跟进频次</b>
-  </div>
-  <div style="padding:14px 16px">
-    <div class="bar-row">
-      <span>人均周进展条数</span>
-      <div class="bar"><i class="ok" style="width:{{ [followups.per_capita_weekly * 20, 100] | min }}%"></i></div>
-      <div class="right"><b>{{ followups.per_capita_weekly }}</b></div>
-    </div>
-    <div class="muted">
-      近 {{ followups.week_days }} 天有效进展 {{ followups.records_in_window }} 条 ·
-      覆盖 {{ followups.customers }} 家有归属客户 / {{ followups.owners }} 名主负责人 ·
-      有效进展累计 {{ followups.valid_records }} 条
-    </div>
-    
-  </div>
-</div>
+</section>
+
+<section class="board-section" id="sec-conversion">
+  <div class="section-head"><h2>转化</h2><span class="muted small">释放、回收与认领成交</span></div>
 
 {# ---------------------------------------------------------- 回收与释放 #}
 <div class="two-col" style="margin-top:14px">
@@ -368,6 +255,8 @@
   </div>
 </div>
 
+</section>
+
 {# ---------------------------------------------------------- 停滞客户清单 #}
 <div class="card flush" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)"><b>停滞客户（按天数倒序）</b></div>
@@ -398,28 +287,5 @@
 </div>
 
 
-
-{% if health_dimensions is defined %}
-<script>
-(() => {
-  const syncHealthRow = (row) => {
-    const metric = row.querySelector('.health-metric-select');
-    if (!metric) return;
-    row.querySelectorAll('[data-metric-group]').forEach((group) => {
-      const active = group.dataset.metricGroup === metric.value;
-      group.hidden = !active;
-      group.querySelectorAll('input').forEach((input) => {
-        input.disabled = !active;
-      });
-    });
-  };
-  document.querySelectorAll('.health-dimension-row').forEach((row) => {
-    const metric = row.querySelector('.health-metric-select');
-    if (metric) metric.addEventListener('change', () => syncHealthRow(row));
-    syncHealthRow(row);
-  });
-})();
-</script>
-{% endif %}
 
 {% endblock %}

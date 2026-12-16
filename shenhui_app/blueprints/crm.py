@@ -1,4 +1,4 @@
-"""CRM 客户资产流转表现层：公共池、认领审批、移交/释放/锁定/解锁、进展看板、离职交接。
+"""CRM 客户资产流转表现层：公共池、认领审批、移交/释放/锁定/解锁、客户看板、离职交接。
 
 业务规则在 services/customer_transfer_service.py、services/customer_health_service.py，
 池状态/释放原因字典在 domain/customer_pool.py，可见性在 utils/customer_scope.py；
@@ -60,7 +60,7 @@ def _guard():
 
 
 def _health_admin_guard():
-    """健康度规则仅总经理/超管维护；服务端强制，不以卡片隐藏代替。"""
+    """健康度规则仅总经理/超管维护（P2-07 入口在客户维护设置）；服务端强制，不以卡片隐藏代替。"""
     _guard()
     ctx = build_permission_context(current_user)
     if ctx.role not in (GM, SUPER):
@@ -1673,43 +1673,36 @@ def coowner_remove(cid, coowner_id):
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
-# -------------------------------------------------------------- 进展看板
+# -------------------------------------------------------------- 客户看板
 
 @bp.route("/crm/board")
 @login_required
 @module_permission("customer", "view")
 def board():
-    """维护看板（V1.3 §8.3 表 8-2 / D55）：数据范围与口径全在服务层。
+    """客户看板（V1.3 §8.3 表 8-2 / D55）：数据范围与口径全在服务层。
 
-    路由只做权限转发、参数校验与响应组装：8 类指标的取数与聚合统一走
+    路由只做权限转发、参数校验与响应组装：业务指标的取数与聚合统一走
     ``services.crm_stats_service.board_stats``（内部经统一数据范围函数
     ``customer_query`` 取可见客户，AGENTS §2.4 / R5-6）。模板不写业务口径。
 
     「认领后成交窗口」是看板筛选（query 参数 ``claim_window``：空 = 不限 /
     30 / 60 / 90 / 180 天）；合法性由 ``crm_stats_service.parse_claim_window``
     单点判定，非法值按「不限」处理，不再从系统设置读取。
+
+    P2-07：本页只保留业务指标；健康度规则配置入口已迁到
+    「系统设置 → 客户维护设置」，看板不再注入任何规则配置上下文。
     """
     _guard()
     claim_window = crm_stats.parse_claim_window(request.args.get("claim_window"))
     data = crm_stats.board_stats(current_user, deal_window_days=claim_window)
-    ctx = build_permission_context(current_user)
-    if ctx.role in (GM, SUPER):
-        data.update(
-            health_config=health.health_config(),
-            health_dimensions=health.list_dimensions(),
-            health_metrics=health.metric_options(),
-        )
-    return render_template(
-        "crm_board.html",
-        **data,
-    )
+    return render_template("crm_board.html", **data)
 
 
 @bp.route("/crm/health/dimensions/add", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
 def health_dimension_add():
-    """看板新增健康度维度。"""
+    """客户维护设置中新增健康度维度（P2-07 已从看板迁入）。"""
     _health_admin_guard()
     metric = (request.form.get("metric") or "").strip()
     try:
@@ -1726,7 +1719,7 @@ def health_dimension_add():
         flash(f"健康度维度未新增：{exc}", "error")
     else:
         flash("健康度维度已新增，评分即时生效。", "success")
-    return redirect(url_for("crm.board"))
+    return redirect(url_for("settings.crm_settings"))
 
 
 @bp.route("/crm/health/dimensions/save", methods=["POST"])
@@ -1753,7 +1746,7 @@ def health_dimension_save():
         flash(f"健康度维度未保存：{exc}", "error")
     else:
         flash("健康度维度已保存，评分即时生效。", "success")
-    return redirect(url_for("crm.board"))
+    return redirect(url_for("settings.crm_settings"))
 
 
 @bp.route("/crm/health/dimensions/delete", methods=["POST"])
@@ -1772,7 +1765,7 @@ def health_dimension_delete():
         flash(f"健康度维度未删除：{exc}", "error")
     else:
         flash("健康度维度已删除，评分即时生效。", "success")
-    return redirect(url_for("crm.board"))
+    return redirect(url_for("settings.crm_settings"))
 
 
 # -------------------------------------------------------------- 客户分布地图

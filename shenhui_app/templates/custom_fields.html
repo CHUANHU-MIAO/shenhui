@@ -93,12 +93,13 @@
           <option value="{{ t }}" {{ 'selected' if editing and editing.field_type==t }}>{{ type_labels[t] }}</option>
           {% endfor %}
         </select>
+        <div class="sub2" id="cfTypeHint" style="margin-top:4px">{{ type_hints.get('text', '') }}</div>
       </div>
 
       <div class="field" id="cfOptionsWrap">
-        <label>下拉选项</label>
+        <label id="cfOptionsLabel">下拉选项</label>
         <textarea name="options_text" rows="4" placeholder="一行一个选项，如：&#10;中国银行&#10;工商银行">{{ editing.options_text if editing else '' }}</textarea>
-        
+        <div class="sub2" style="margin-top:4px">单选/多选：每行一个选项；明细表格：每行一个列名。图片/附件类型无需填写。</div>
       </div>
 
       <div class="field"><label>排序</label>
@@ -128,8 +129,17 @@
 (function () {
   var type = document.getElementById('cfType');
   var wrap = document.getElementById('cfOptionsWrap');
+  var hint = document.getElementById('cfTypeHint');
+  var label = document.getElementById('cfOptionsLabel');
   if (!type || !wrap) return;
-  function sync() { wrap.style.display = type.value === 'select' ? '' : 'none'; }
+  var optionTypes = {{ option_types|tojson }};
+  var hints = {{ type_hints|tojson }};
+  function sync() {
+    var value = type.value;
+    wrap.style.display = optionTypes.indexOf(value) >= 0 ? '' : 'none';
+    if (label) label.textContent = value === 'table' ? '明细列名' : '选项';
+    if (hint) hint.textContent = hints[value] || '';
+  }
   type.addEventListener('change', sync);
   sync();
 })();

@@ -450,16 +450,25 @@ class TestHealthConfigurationLocation(W7Base):
         # crm_followup_recent_days 是阶段超期/回收候选的通用窗口，不是健康度控件
 
     def test_health_controls_on_board_for_super(self):
+        """P2-07：健康度规则控件已从客户看板迁至「系统设置→客户维护设置」。
+
+        看板只保留业务指标，不再出现规则表单；超管在设置页仍可维护。
+        """
         client = self.app.test_client()
         with client.session_transaction() as sess:
             sess.clear()
             sess["_user_id"] = str(self.super.id)
             sess["_fresh"] = True
-        html = client.get("/crm/board").get_data(as_text=True)
-        self.assertIn("健康度规则", html)
-        self.assertIn('name="dimension_id"', html)
-        self.assertIn('name="followup_target"', html)
-        self.assertIn("+ 添加维度", html)
+        board_html = client.get("/crm/board").get_data(as_text=True)
+        self.assertNotIn("健康度规则", board_html)
+        self.assertNotIn('name="dimension_id"', board_html)
+        self.assertNotIn('name="followup_target"', board_html)
+        self.assertNotIn("+ 添加维度", board_html)
+        settings_html = client.get("/settings/crm").get_data(as_text=True)
+        self.assertIn("健康度规则", settings_html)
+        self.assertIn('name="dimension_id"', settings_html)
+        self.assertIn('name="followup_target"', settings_html)
+        self.assertIn("+ 添加维度", settings_html)
 
 
 if __name__ == "__main__":

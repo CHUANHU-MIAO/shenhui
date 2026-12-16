@@ -331,8 +331,11 @@ def _field_map():
     import json
     raw = _setting("dingtalk_form_field_map", "")
     default = {
-        # 表 11-2 客户名称行
+        # 表 11-2 客户名称行 + P2-02 客户标识（税号 / 客户编号）
         "客户名称": "customer_name", "客户": "customer_name",
+        "统一社会信用代码": "customer_tax_no", "税号": "customer_tax_no",
+        "纳税人识别号": "customer_tax_no", "客户税号": "customer_tax_no",
+        "客户编号": "customer_no", "客户编码": "customer_no", "客户代码": "customer_no",
         # 申请人 / 部门（与员工表关联，用于按人统计）
         "申请人": "applicant_name", "申请部门": "applicant_dept",
         # 样品名称与数量（多行明细见 _item_field_map）
@@ -470,10 +473,16 @@ def _save_sample_mail(instance_id, detail, process_code=""):
     submitter_id = _map_id(submitter_ext, "employee") if submitter_ext else None
     submitter = db.session.get(User, submitter_id) if submitter_id else None
 
-    # 客户自动匹配：名称（归一口径）为主，地区（取收件地址作线索）做候选收窄；
-    # 匹配不上留空并标「未关联」（L904-905）。
-    customer = sample_service.match_customer(
-        values.get("customer_name"), region_hint=values.get("address") or "")
+    # 客户自动匹配（P2-02）：优先读表单里的客户名称 / 统一社会信用代码（税号）/
+    # 客户编号——_field_map 已把它们的 label 收进 values；再从原始 detail 兜底提取
+    # （兼容不同模板的 label / key 写法）。规则（税号 > 编号 > 名称，唯一命中）在
+    # domain/sample.py，查库与落库在 sample_service；匹配不上标「未关联」并记原因。
+    identifiers = sample_rules.extract_customer_identifiers(detail)
+    for key in ("customer_name", "customer_tax_no", "customer_no"):
+        if values.get(key):
+            identifiers[key] = values[key]
+    decision = sample_service.auto_match_customer(identifiers)
+    raw_tax_no = identifiers.get("customer_tax_no") or ""
     values["applicant"] = values.get("applicant_name") or (submitter.real_name if submitter else "")
     values["items"] = items
     values["approval_status"] = approval_status
@@ -487,14 +496,14 @@ def _save_sample_mail(instance_id, detail, process_code=""):
                 and source_updated <= existing.source_updated_at):
             return "skipped"       # 重复事件：实例 ID + 更新时间都没前进
         _apply_sample_mail(
-            existing, values, items, customer, submitter, process_code,
+            existing, values, items, decision, raw_tax_no, submitter, process_code,
             source_status, started_at, finished_at, source_updated, field_missing,
             detail, json)
         return "updated"
 
     mail = SampleMail(process_instance_id=str(instance_id), status="待确认")
     _apply_sample_mail(
-        mail, values, items, customer, submitter, process_code,
+        mail, values, items, decision, raw_tax_no, submitter, process_code,
         source_status, started_at, finished_at, source_updated, field_missing,
         detail, json, is_new=True)
     db.session.add(mail)
@@ -503,10 +512,12 @@ def _save_sample_mail(instance_id, detail, process_code=""):
     return "inserted"
 
 
-def _apply_sample_mail(mail, values, items, customer, submitter, process_code,
+def _apply_sample_mail(mail, values, items, decision, raw_tax_no, submitter, process_code,
                        source_status, started_at, finished_at, source_updated,
                        field_missing, detail, json, is_new=False):
     """把翻译结果写进 ORM 对象（新增与更新共用，避免两套字段漂移）。"""
+    from services import sample_service
+
     mail.process_code = process_code or mail.process_code
     mail.applicant_unionid = (
         detail.get("originatorUserId") or detail.get("originator")
@@ -537,15 +548,17 @@ def _apply_sample_mail(mail, values, items, customer, submitter, process_code,
     mail.approved_at = finished_at
     mail.field_missing = field_missing
     mail.raw_form = json.dumps(detail, ensure_ascii=False)[:4000]
-    # 客户关联：自动匹配到就写 ID + 冗余名称；**人工关联过的记录不被自动匹配回退**
-    # （L904-905 人工关联是业务决定，重同步不覆盖）。
-    if customer is not None and (is_new or not mail.customer_id):
-        mail.customer_id = customer.id
-        mail.customer_name = customer.name or values.get("customer_name") or ""
-        mail.link_status = sample_rules.LINK_MATCHED
-    elif not mail.customer_id:
-        mail.customer_name = values.get("customer_name") or mail.customer_name or ""
-        mail.link_status = sample_rules.LINK_UNMATCHED
+    # 客户关联（P2-02）：保留表单原始税号便于追溯（底座代理新增字段，用
+    # hasattr/getattr 兼容字段尚未合并的场景）。**已有人为关联（customer_id 非空）
+    # 的记录不被自动匹配回退**——人工关联是业务决定，重同步不覆盖（L904-905）。
+    if hasattr(mail, "customer_tax_no"):
+        mail.customer_tax_no = (raw_tax_no or "")[:64]
+    if not mail.customer_id:
+        if not decision.get("matched"):
+            # 未关联仍保留表单里的客户名，便于台账检索（L911-912）
+            mail.customer_name = values.get("customer_name") or mail.customer_name or ""
+        sample_service.apply_match_decision(
+            mail, decision, operator="系统", log=(is_new or bool(decision.get("matched"))))
     if mail.items:
         mail.items.clear()
     for item in items:

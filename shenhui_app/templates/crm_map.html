@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}客户分布地图{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('crm.board') }}">进展看板</a><i>/</i><b>客户分布地图</b>{% endblock %}
+{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('crm.board') }}">客户看板</a><i>/</i><b>客户分布地图</b>{% endblock %}
 {% block content %}
 
 <div id="crmMapApp"
@@ -15,11 +15,23 @@
       
     </div>
     <div class="act">
-      <a class="btn ghost" href="{{ url_for('crm.board') }}">返回进展看板</a>
+      <a class="btn ghost" href="{{ url_for('crm.board') }}">返回客户看板</a>
       <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">客户档案</a>
       <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
     </div>
   </div>
+
+  {# P2-09：加载/数据状态显式提示。crm-map.js 会把异步抓取状态写入 #crmMapStatus。 #}
+  <div id="crmMapStatus" class="map-status" role="status" aria-live="polite" hidden></div>
+  {% set map_status = initial_data.data_status if initial_data.data_status is defined else none %}
+  <div id="crmMapDataStatus" class="card map-data-status" role="status" {{ '' if map_status and map_status.message else 'hidden' }}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v5m0 3h.01"/></svg>
+    <div>
+      <b>地图数据状态</b>
+      <span class="muted small">{{ map_status.message if map_status and map_status.message else '' }}</span>
+    </div>
+  </div>
+  <noscript><div class="card map-data-status">浏览器未启用 JavaScript，区域密度分布图无法加载，请开启后刷新。</div></noscript>
 
   <div class="fbar" role="search" aria-label="地图筛选">
     <div class="fb-i">
@@ -197,10 +209,54 @@
   border: 0; background: none; padding: 0 2px; margin-left: 2px;
   font: inherit; color: inherit; cursor: pointer;
 }
+.map-status {
+  margin-bottom: 12px; padding: 10px 14px; border-radius: var(--r-s);
+  background: var(--danger-bg, #fff3f0); color: var(--danger, #a23b2e);
+  border: 1px solid var(--danger-line, #f0c9c0); font-size: 13px;
+}
+.map-status[hidden], .map-data-status[hidden] { display: none !important; }
+.map-status:empty { display: none; }
+.map-data-status {
+  display: flex; align-items: flex-start; gap: 10px;
+  margin-bottom: 12px; padding: 12px 14px;
+}
+.map-data-status svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--gold, #A9823F); margin-top: 1px; }
+.map-data-status b { display: block; margin-bottom: 2px; }
+.map-data-status .muted.small { display: block; }
 @media (max-width: 1024px) {
   .map-grid { grid-template-columns: 1fr; }
 }
 </style>
 
 <script src="{{ asset_url('js/crm-map.js') }}" defer></script>
+<script>
+{# P2-09：静态资源加载兜底诊断。crm-map.js 自身的 catch 会写入图表容器；
+   这里单独盯 ECharts / china.json 是否就绪，超时给出可读原因，避免"白图无提示"。 #}
+(function () {
+  var root = document.getElementById('crmMapApp');
+  if (!root) return;
+  var statusEl = document.getElementById('crmMapStatus');
+  function show(msg) {
+    if (!statusEl) return;
+    statusEl.hidden = false;
+    statusEl.textContent = msg;
+  }
+  window.setTimeout(function () {
+    if (!root.isConnected) return;
+    if (statusEl && statusEl.textContent && statusEl.textContent.indexOf('加载失败') >= 0) return;
+    if (!window.echarts) {
+      show('地图加载失败：ECharts 脚本未就绪，请检查 ' + (root.getAttribute('data-echarts-url') || '/static/js/echarts.min.js') + ' 是否可访问。');
+      return;
+    }
+    if (typeof window.echarts.getMap === 'function' && !window.echarts.getMap('china')) {
+      show('地图加载失败：行政区划数据未就绪，请检查 ' + (root.getAttribute('data-geo-url') || '/static/js/china.json') + ' 是否可访问。');
+      return;
+    }
+    var chartDom = document.getElementById('crmMapChart');
+    if (chartDom && !chartDom.querySelector('canvas') && !chartDom.querySelector('.empty')) {
+      show('地图组件初始化超时，请刷新页面重试。');
+    }
+  }, 6000);
+})();
+</script>
 {% endblock %}

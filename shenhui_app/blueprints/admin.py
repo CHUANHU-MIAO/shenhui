@@ -16,7 +16,7 @@ from config import (
     module_enabled,
 )
 from decorators import is_super_admin
-from domain import dept_perms
+from domain import dept_perms, dept_tree
 from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
 from models import (
@@ -176,7 +176,7 @@ def can_offboard(target):
 @account_admin_required
 def admin_home():
     """一级页面只放账号与部门；权限矩阵挪到 /admin/permissions 二级页。"""
-    depts = Dept.query.order_by(Dept.sort).all()
+    depts = Dept.query.order_by(Dept.sort, Dept.id).all()
     user_counts = {
         dept_id: count for dept_id, count in
         db.session.query(User.dept_id, db.func.count(User.id)).group_by(User.dept_id)
@@ -187,14 +187,18 @@ def admin_home():
         roles=Role.query.order_by(Role.id).all(),
         manageable_roles=manageable_roles(),
         depts=depts,
+        # P2-01：部门管理页内部按企业层级展示多级部门树（父子相邻 + 缩进层级）。
+        dept_rows=_dept_tree_rows(depts),
+        # 上级部门下拉候选：每位部门的候选都排除自身及其后代，杜绝选出环。
+        dept_parent_options={d.id: _dept_parent_options(d.id, depts) for d in depts},
         user_counts=user_counts,
         dept_type_labels=DEPT_TYPE_LABELS,
         dept_type_of={d.id: dept_perms.normalize_type(d.dept_type) for d in depts},
         is_super=is_super_admin(),
         is_dept_admin=is_dept_admin(),
-        # 部门负责人区块：只有总经理与超管能看到/能改（见 can_set_dept_leader）。
-        # 总经理进不了 /admin（account_admin_required 只放超管与部门经理），
-        # 走 /admin/dept-leaders 独立页；这里是给超管看的同一份区块。
+        # P2-01：负责人区块已并入部门管理同一页面（表格下方），并新增负责人
+        # 展示列；总经理进不了 /admin，仍走 /admin/dept-leaders 兼容页，
+        # 两边共用同一份 dept_leader_service 与 set_dept_leader 路由。
         can_set_dept_leader=can_set_dept_leader(),
         leader_candidates=(
             User.query.filter_by(status=USER_STATUS_ACTIVE).order_by(User.id).all()
@@ -670,6 +674,78 @@ def dept_write_allowed():
     return is_super_admin() or bool(current_user.has_permission("dept", "edit"))
 
 
+def _dept_tree_rows(depts):
+    """部门树前序展开成 ``[(dept, level), ...]``，供页面按企业层级缩进展示。
+
+    只负责表现层的排序/层级标注，复用 :mod:`domain.dept_tree` 的纯函数建
+    ``{id: parent_id}``、子节点索引与根集合；成环时 ``ancestor_ids``/``descendant_ids``
+    才会抛错，这里只取根/子节点索引，本身不遍历整棵树，异常部门按顶级兜底，
+    保证任何脏数据都不会让部门列表 500。
+    """
+    parent_map = dept_tree.build_parent_map(depts)
+    children = dept_tree.children_index(parent_map)
+    roots = dept_tree.root_ids(parent_map)
+    by_id = {d.id: d for d in depts}
+    rows = []
+    seen = set()
+
+    def walk(dept_id, level):
+        if dept_id in seen or dept_id not in by_id or level > dept_tree.MAX_DEPTH:
+            return
+        seen.add(dept_id)
+        rows.append((by_id[dept_id], level))
+        for child in children.get(dept_id, ()):
+            walk(child, level + 1)
+
+    for root in roots:
+        walk(root, 0)
+    # 环里的部门不会出现在 roots；兜底按原始顺序补上，避免整部门消失。
+    for d in depts:
+        if d.id not in seen:
+            rows.append((d, 0))
+    return rows
+
+
+def _dept_parent_options(dept_id, depts):
+    """某部门的上级候选：排除自身及其全部后代，防止表单把树接成环。
+
+    复用 ``dept_tree.descendant_ids``（含防环/深度上限）。若现有数据已异常
+    成环，则只排除自身，不因读取页面而 500；真正写入时 :func:`_validate_parent`
+    会再强校验一次并 fail-closed。
+    """
+    parent_map = dept_tree.build_parent_map(depts)
+    try:
+        forbidden = set(dept_tree.descendant_ids(dept_id, parent_map))
+    except dept_tree.DeptTreeError:
+        forbidden = {dept_id}
+    return [d for d in depts if d.id not in forbidden]
+
+
+def _validate_parent(dept_id, parent_id, depts):
+    """校验 parent_id：返回 ``(parent_id|None, 错误文案|None)``。
+
+    - 空/0 → 顶级（None）；必须指向真实存在的部门；不能指向自身或自身后代
+      （否则成环）。遍历复用 ``dept_tree.ancestor_ids``，不重写。
+    - 只做参数校验，不写库、不提交；返回错误时调用方 flash + 重定向、零副作用。
+    """
+    if parent_id in (None, 0):
+        return None, None
+    if parent_id == dept_id:
+        return None, "上级部门不能是自身"
+    if not any(d.id == parent_id for d in depts):
+        return None, "上级部门不存在"
+    if dept_id is not None:
+        parent_map = dept_tree.build_parent_map(depts)
+        try:
+            ancestors = dept_tree.ancestor_ids(parent_id, parent_map)
+        except dept_tree.DeptTreeError:
+            return None, "部门层级数据异常（成环或过深），请先修正"
+        # parent_id 的上级链里若出现 dept_id，说明要把 dept_id 挂到自己的子孙下 → 成环。
+        if dept_id in ancestors:
+            return None, "上级部门不能是自身或其下级部门（会形成循环）"
+    return parent_id, None
+
+
 @bp.route("/admin/depts", methods=["POST"])
 @login_required
 @account_admin_required
@@ -685,8 +761,19 @@ def create_dept():
         flash("部门已存在", "error")
         return redirect(url_for("admin.admin_home"))
     dept_type = request.form.get("dept_type") or dept_perms.infer_type(name)
+    # P2-01：上级部门 + 职能简介。新建部门尚无 id，不可能成为别人的祖先，
+    # 但仍校验 parent_id 指向真实存在的部门（fail-closed）。
+    all_depts = Dept.query.all()
+    parent_id, perr = _validate_parent(
+        None, request.form.get("parent_id", type=int), all_depts)
+    if perr:
+        flash(perr, "error")
+        return redirect(url_for("admin.admin_home"))
+    function_desc = (request.form.get("function_desc") or "").strip()
+    parent_name = next((d.name for d in all_depts if d.id == parent_id), "顶级")
     dept = Dept(name=name, sort=request.form.get("sort", type=int) or 0,
-                dept_type=dept_perms.normalize_type(dept_type))
+                dept_type=dept_perms.normalize_type(dept_type),
+                parent_id=parent_id, function_desc=function_desc)
     db.session.add(dept)
     db.session.flush()  # 先拿到 dept.id 才能生成权限行
     from app import seed_department_permissions
@@ -695,7 +782,8 @@ def create_dept():
     n = seed_department_permissions(
         dept.id, defaults=dept_perms.seed_defaults(dept.dept_type))
     write_log("新增部门", "部门", name,
-              f"类型 {dept_perms.type_label(dept.dept_type)}，已同步 {n} 项权限")
+              f"类型 {dept_perms.type_label(dept.dept_type)}，上级 {parent_name}，"
+              f"职能简介：{function_desc or '—'}，已同步 {n} 项权限")
     db.session.commit()
     flash(
         f"部门 {name} 已新增，按「{dept_perms.type_label(dept.dept_type)}」"
@@ -724,11 +812,30 @@ def edit_dept(did):
         flash("部门名称已存在", "error")
         return redirect(url_for("admin.admin_home"))
     old = dept.name
+    # P2-01：上级部门（防成环）+ 职能简介。校验失败零写库。
+    all_depts = Dept.query.all()
+    parent_name_of = {d.id: d.name for d in all_depts}
+    old_parent = parent_name_of.get(dept.parent_id, "顶级")
+    old_desc = dept.function_desc or ""
+    parent_id, perr = _validate_parent(
+        did, request.form.get("parent_id", type=int), all_depts)
+    if perr:
+        flash(perr, "error")
+        return redirect(url_for("admin.admin_home"))
+    function_desc = (request.form.get("function_desc") or "").strip()
     dept.name = name
     dept.sort = request.form.get("sort", type=int) or dept.sort
+    dept.parent_id = parent_id
+    dept.function_desc = function_desc
     if is_super_admin() and request.form.get("dept_type"):
         dept.dept_type = dept_perms.normalize_type(request.form.get("dept_type"))
-    write_log("编辑部门", "部门", old, f"{old} → {name}")
+    new_parent = parent_name_of.get(parent_id, "顶级")
+    detail = f"{old} → {name}"
+    if old_parent != new_parent:
+        detail += f"；上级：{old_parent} → {new_parent}"
+    if old_desc != function_desc:
+        detail += f"；职能简介：{old_desc or '—'} → {function_desc or '—'}"
+    write_log("编辑部门", "部门", old, detail)
     db.session.commit()
     flash("部门已更新", "success")
     return redirect(url_for("admin.admin_home"))
@@ -748,6 +855,10 @@ def delete_dept(did):
     user_count = User.query.filter_by(dept_id=did).count()
     if user_count:
         reasons.append(f"{user_count} 个账号")
+    # P2-01：有子部门时禁止删除，避免子部门 parent_id 悬空、组织树被剪断。
+    child_count = Dept.query.filter_by(parent_id=did).count()
+    if child_count:
+        reasons.append(f"{child_count} 个子部门（请先将下级改挂到其他部门）")
     for model, label in ((Customer, "客户"),):
         n = model.query.filter_by(dept_id=did).count()
         if n:

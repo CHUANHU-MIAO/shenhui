@@ -31,6 +31,38 @@
 </div>
 
 <div class="card">
+  <h2>后续跟踪</h2>
+  <div class="rel-row">
+    <div class="rr-b">
+      <b>处理状态：{{ row.followup_status or '未处理' }}</b>
+      {% if row.followup_note %}
+      <div class="sub2" style="white-space:pre-wrap">{{ row.followup_note }}</div>
+      {% else %}
+      <div class="sub2 muted">暂无标注</div>
+      {% endif %}
+    </div>
+    <span class="sub2">审批仍在钉钉端进行，此处只维护业务处理进度</span>
+  </div>
+  {% if can_followup %}
+  <form method="post" action="{{ url_for('samples.save_followup', sid=row.id) }}" style="margin-top:10px;display:grid;gap:8px;max-width:560px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ url_for('samples.link_sample', sid=row.id) }}">
+    <div>
+      <label class="sub2" for="fu-status">处理状态</label>
+      <select id="fu-status" name="followup_status">
+        {% for s in followup_statuses %}<option value="{{ s }}" {{ 'selected' if (row.followup_status or '未处理')==s }}>{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="sub2" for="fu-note">追加标注（保留历史，自动记录时间与操作人）</label>
+      <textarea id="fu-note" name="followup_note" rows="3" placeholder="例如：已电话联系客户，约定下周寄样"></textarea>
+    </div>
+    <div><button class="btn sm" type="submit">保存跟踪</button></div>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>选择客户 </h2>
   <form method="get" class="fbar" role="search" aria-label="客户检索">
     <div class="fb-i grow"><input name="q" value="{{ q }}" placeholder="客户名称 / 税号" aria-label="客户关键词"></div>

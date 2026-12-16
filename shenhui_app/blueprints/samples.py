@@ -1,12 +1,13 @@
 """样品快递台账表现层（V1.3 §11：表 11-2 / L849-851 / L904-905 / L911-913）。
 
-四个入口：
+主要入口：
 
 * ``GET  /samples``                        台账页：按客户/申请人/时间/状态查询，
                                           未关联队列（``?link_status=未关联``）；
 * ``GET  /samples/<id>/link``              人工关联：候选客户检索；
 * ``POST /samples/<id>/link``              人工关联落库（回写客户 ID + 冗余名称 + op_logs）；
-* ``GET  /samples/reconcile`` 等           最近 7 天对账与补数记录（查看 / 人工重试）。
+* ``GET  /samples/reconcile`` 等           最近 7 天对账与补数记录（查看 / 人工重试）；
+* ``POST /samples/<id>/followup``          维护后续跟踪/处理状态与持续标注（P2-03）。
 
 权限（AGENTS §2.3，服务端强制）：
 
@@ -16,8 +17,9 @@
   ``customer.sample_mails``（该客户已被详情路由的可见性校验过）；
 * 对账记录页与重试只对 ``总经理 / 超管`` 开放（运营动作，会触发外部接口调用）。
 
-数据只读：本模块**不发起、不审批**钉钉审批（L850-851），唯一的写操作是
-「人工关联」（把已有记录挂到客户档案上）与「对账补拉」（重拉已存在的实例）。
+数据只读：本模块**不发起、不审批**钉钉审批（L850-851），也不自建审批流；
+写操作只有「人工关联」（把已有记录挂到客户档案上）、「对账补拉」（重拉已存在的
+实例）与「维护后续跟踪状态/标注」（业务侧处理进度，不写审批状态）。
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ from datetime import date, datetime, time
 from flask import (Blueprint, abort, flash, redirect, render_template, request,
                    url_for)
 from flask_login import current_user, login_required
+from sqlalchemy import or_
 
 from decorators import module_permission
 from domain import sample as sample_rules
@@ -34,10 +37,21 @@ from extensions import db
 from models import SampleMail, SampleReconcileLog
 from services import dingtalk_sync_service as sync_svc
 from services import sample_service
+from utils.audit import write_log
 from utils.context_factory import build_permission_context
 from utils.customer_scope import customer_get_or_403
 
 bp = Blueprint("samples", __name__)
+
+# 后续跟踪/处理状态（P2-03）：与钉钉审批状态 approval_status 完全分离。
+# 审批仍在钉钉端进行，本系统只维护业务侧处理进度。枚举值见交付说明「待确认项」。
+FOLLOWUP_UNHANDLED = "未处理"
+FOLLOWUP_IN_PROGRESS = "跟进中"
+FOLLOWUP_DONE = "已处理"
+FOLLOWUP_NO_NEED = "无需处理"
+FOLLOWUP_STATUSES = (
+    FOLLOWUP_UNHANDLED, FOLLOWUP_IN_PROGRESS, FOLLOWUP_DONE, FOLLOWUP_NO_NEED,
+)
 
 
 def _ctx():
@@ -65,6 +79,7 @@ def _filters():
         "applicant": (request.args.get("applicant") or "").strip(),
         "status": (request.args.get("status") or "").strip(),
         "link_status": (request.args.get("link_status") or "").strip(),
+        "followup_status": (request.args.get("followup_status") or "").strip(),
         "date_from": datetime.combine(day_from, time.min) if day_from else None,
         "date_to": datetime.combine(day_to, time.max) if day_to else None,
     }
@@ -73,7 +88,22 @@ def _filters():
 def _list_context(ctx):
     """台账页公共上下文（列表页与关联页共用，保证口径一致）。"""
     filters = _filters()
-    query = sample_service.ledger_query(ctx, filters)
+    # 后续跟踪筛选在表现层收窄：sample_service 归 P2-02 独占，本波不改服务层；
+    # 这里只按一个可空状态列追加过滤，不涉及客户数据范围（范围仍由 ledger_query 决定）。
+    service_filters = {
+        key: value for key, value in filters.items() if key != "followup_status"
+    }
+    query = sample_service.ledger_query(ctx, service_filters)
+    followup_status = filters.get("followup_status")
+    if followup_status == FOLLOWUP_UNHANDLED:
+        # 未显式保存过的历史行（NULL/空串）按「未处理」展示与筛选。
+        query = query.filter(or_(
+            SampleMail.followup_status == FOLLOWUP_UNHANDLED,
+            SampleMail.followup_status.is_(None),
+            SampleMail.followup_status == "",
+        ))
+    elif followup_status in FOLLOWUP_STATUSES:
+        query = query.filter(SampleMail.followup_status == followup_status)
     total = query.count()
     pages = max(1, (total + sample_service.PER_PAGE - 1) // sample_service.PER_PAGE)
     page_num = min(max(1, request.args.get("page", 1, type=int) or 1), pages)
@@ -95,8 +125,11 @@ def _list_context(ctx):
         "counts": sample_service.ledger_counts(ctx),
         "statuses": sample_rules.APPROVAL_STATUSES,
         "link_statuses": sample_rules.LINK_STATUSES,
+        "followup_statuses": FOLLOWUP_STATUSES,
         "can_link": current_user.has_permission("customer", "edit"),
+        "can_followup": current_user.has_permission("customer", "edit"),
         "can_reconcile": ctx.role in (GM, SUPER),
+        "back_url": request.full_path.rstrip("?"),
     }
 
 
@@ -114,6 +147,51 @@ def _scoped_sample_or_404(sid, ctx):
 def list_samples():
     ctx = _ctx()
     return render_template("samples_list.html", **_list_context(ctx))
+
+
+def _append_followup_note(existing, text, stamp, operator):
+    """持续标注：在原文末尾追加一行「[时间 操作人] 内容」，保留全部历史。"""
+    if not text:
+        return existing or ""
+    line = f"[{stamp} {operator}] {text}"
+    if existing and existing.strip():
+        return existing.rstrip() + "\n" + line
+    return line
+
+
+@bp.route("/samples/<int:sid>/followup", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def save_followup(sid):
+    """维护后续跟踪/处理状态与持续标注（P2-03）。
+
+    只写 ``followup_status`` / ``followup_note``，不碰钉钉审批状态（审批仍在钉钉端，
+    本系统不自建审批流）。数据范围沿用台账口径：仅能维护自己可见的记录，否则 404。
+    关键写操作写 ``op_logs``（AGENTS §2.6）。
+    """
+    ctx = _ctx()
+    row = _scoped_sample_or_404(sid, ctx)
+    status = (request.form.get("followup_status") or "").strip()
+    note = (request.form.get("followup_note") or "").strip()
+    next_url = (request.form.get("next") or "").strip()
+    if not next_url.startswith("/samples") or next_url.startswith("//"):
+        next_url = url_for("samples.list_samples")
+    if status not in FOLLOWUP_STATUSES:
+        flash("处理状态无效，请重新选择", "error")
+        return redirect(next_url)
+
+    operator = current_user.real_name or current_user.username
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    before = row.followup_status or FOLLOWUP_UNHANDLED
+    row.followup_status = status
+    row.followup_note = _append_followup_note(row.followup_note, note, stamp, operator)
+    write_log(
+        "更新跟踪状态", "样品快递", row.process_instance_id,
+        f"处理状态：{before} → {status}；追加标注：{note or '（无）'}",
+    )
+    db.session.commit()
+    flash("跟踪信息已保存", "success")
+    return redirect(next_url)
 
 
 @bp.route("/samples/<int:sid>/link", methods=["GET", "POST"])
@@ -141,6 +219,8 @@ def link_sample(sid):
         row=row,
         q=keyword,
         candidates=sample_service.candidate_customers(ctx, keyword),
+        followup_statuses=FOLLOWUP_STATUSES,
+        can_followup=current_user.has_permission("customer", "edit"),
     )
 
 
@@ -181,3 +261,26 @@ def retry_reconcile(lid):
     else:
         flash(f"重试完成：补拉 {log.filled_count} 条，仍缺 {log.missing_count} 条", "success")
     return redirect(url_for("samples.reconcile_logs"))
+
+
+@bp.route("/samples/rematch", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def rematch_unlinked():
+    """历史补关联（P2-02）：对未关联队列重跑自动匹配，唯一命中才挂接。
+
+    仅总经理/超管可触发（批量写操作与对账补数同口径）；逐条留痕由
+    ``sample_service.retry_match_unlinked`` 负责，此处再记一条汇总审计。
+    """
+    ctx = _ctx()
+    if ctx.role not in (GM, SUPER):
+        abort(403)
+    stats = sample_service.retry_match_unlinked(
+        operator=current_user.real_name or current_user.username)
+    write_log("重跑样品客户匹配", "样品快递", "未关联队列",
+              f"扫描 {stats['scanned']} 条，自动关联 {stats['linked']} 条，"
+              f"仍未匹配 {stats['still_unmatched']} 条")
+    flash(f"重跑完成：扫描 {stats['scanned']} 条，自动关联 {stats['linked']} 条，"
+          f"仍需人工处理 {stats['still_unmatched']} 条", "success")
+    return redirect(url_for("samples.list_samples",
+                            link_status="未关联"))

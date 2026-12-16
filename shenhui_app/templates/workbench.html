@@ -138,6 +138,8 @@
 {# ------------------------------------------------------------ 待审批 #}
 {% if tab == 'approvals' %}
 <section class="wb-panel" aria-labelledby="wb-tab-approvals">
+  {# P2-10：审批中心只列认领/释放/移交/回收审批事项；待跟进、停滞、缺字段客户在「待跟进」「提醒」页签与客户看板。 #}
+  <div class="sub2" style="margin:0 0 10px">仅显示认领、释放、移交与回收审批；跟进与提醒请见「待跟进」「提醒」页签或客户看板。</div>
   <nav class="wb-tabs" id="wb-approval-scopes" aria-label="审批中心范围">
     {% for key, label in [('mine', '待我处理'), ('submitted', '我发起的'), ('history', '历史')] %}
     <a class="wb-tab {{ 'on' if approval_scope == key }}"

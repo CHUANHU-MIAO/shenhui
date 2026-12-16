@@ -7,7 +7,7 @@
 """
 from extensions import db
 from domain import custom_field as rules
-from models import CustomField, CustomFieldValue
+from models import Attachment, CustomField, CustomFieldValue
 from repositories import custom_field_repo as repo
 from utils import customer_excel
 from utils.audit import write_log
@@ -51,6 +51,11 @@ def list_fields(biz_type=BIZ_CUSTOMER):
 
 def field_types():
     return rules.FIELD_TYPES, rules.TYPE_LABELS
+
+
+def type_hints():
+    """定义页每类字段的填写说明（P2-14），纯展示文案。"""
+    return rules.TYPE_HINTS
 
 
 def _guard_label(label, biz_type, exclude_id=None):
@@ -136,49 +141,150 @@ def _next_sort(biz_type):
 
 # ---------------------------------------------------------------- 取值
 
+def _type_by_id(biz_type):
+    return {f.id: f.field_type for f in repo.list_fields(biz_type)}
+
+
+def _row_text(row, ftype):
+    """旧读取方拿到的始终是普通文本；结构化类型读 value_json 并转纯文本。"""
+    if ftype in rules.STRUCTURED_TYPES:
+        raw = getattr(row, "value_json", None)
+        if raw in (None, ""):
+            raw = getattr(row, "value", "")
+        data = rules.parse_structured(ftype, raw)
+        if ftype in rules.FILE_TYPES:
+            # 列表/导出展示附件简称或原名，不暴露裸 ID。
+            return "、".join(v["name"] for v in _attachment_views(data))
+        return rules.display_structured(ftype, data)
+    return getattr(row, "value", "")
+
+
 def values_of(biz_type, biz_id):
-    """单个业务记录的自定义值：{field_key: value}。"""
+    """单个业务记录的自定义值：{field_key: 可读文本}。
+
+    结构化类型从 value_json 解析后转纯文本，表单/导出/列表等旧调用方无需改动。
+    """
     if not biz_id:
         return {}
     rows = repo.values_of(biz_type, biz_id)
     if not rows:
         return {}
-    key_by_id = {f.id: f.field_key for f in repo.list_fields(biz_type)}
-    return {key_by_id.get(r.field_id): r.value for r in rows if r.field_id in key_by_id}
+    fields = repo.list_fields(biz_type)
+    key_by_id = {f.id: f.field_key for f in fields}
+    type_by_id = {f.id: f.field_type for f in fields}
+    return {
+        key_by_id[r.field_id]: _row_text(r, type_by_id.get(r.field_id, "text"))
+        for r in rows if r.field_id in key_by_id
+    }
 
 
 def values_map(biz_type, ids):
-    """批量：{biz_id: {field_key: value}}，列表页一次查完。"""
+    """批量：{biz_id: {field_key: 可读文本}}，列表页一次查完。"""
     rows = repo.values_rows(biz_type, ids)
     if not rows:
         return {}
-    key_by_id = {f.id: f.field_key for f in repo.list_fields(biz_type)}
+    fields = repo.list_fields(biz_type)
+    key_by_id = {f.id: f.field_key for f in fields}
+    type_by_id = {f.id: f.field_type for f in fields}
     out = {}
     for r in rows:
         key = key_by_id.get(r.field_id)
         if key:
-            out.setdefault(r.biz_id, {})[key] = r.value
+            out.setdefault(r.biz_id, {})[key] = _row_text(
+                r, type_by_id.get(r.field_id, "text"))
     return out
 
 
+def _attachment_views(ids):
+    """把附件 ID 列表解析成可渲染的视图（只取 active，丢掉失效 ID）。"""
+    valid = [int(x) for x in (ids or []) if str(x).isdigit()]
+    if not valid:
+        return []
+    rows = Attachment.query.filter(
+        Attachment.id.in_(valid), Attachment.status == "active").all()
+    by_id = {r.id: r for r in rows}
+    views = []
+    for aid in valid:
+        att = by_id.get(aid)
+        if att is None:
+            continue
+        views.append({
+            "id": att.id,
+            "name": att.short_label or att.original_name,
+            "short_label": att.short_label or "",
+            "original_name": att.original_name,
+            "size": att.size,
+        })
+    return views
+
+
 def display_rows(biz_type, biz_id, fields=None):
-    """详情页用：把定义和值配成 [(label, 显示值, 类型)]，空值也占位。"""
+    """详情页用：[(label, 显示值, 类型, 结构化数据, field_key)]，空值也占位。
+
+    第 4 项：多选/明细给出解析后的 Python 值；图片/附件给出附件视图字典列表；
+    第 5 项给出字段键，供详情页渲染上传入口。旧调用方只取前三项仍可用。
+    """
     fields = fields if fields is not None else repo.list_fields(biz_type)
-    values = values_of(biz_type, biz_id)
-    return [(f.label, rules.display_value(f, values.get(f.field_key, "")), f.field_type)
-            for f in fields]
+    row_by_field = {r.field_id: r for r in repo.values_of(biz_type, biz_id)} if biz_id else {}
+    result = []
+    for f in fields:
+        row = row_by_field.get(f.id)
+        raw = getattr(row, "value", "") or ""
+        if f.field_type in rules.STRUCTURED_TYPES:
+            stored = getattr(row, "value_json", None)
+            data = rules.parse_structured(
+                f, stored if stored not in (None, "") else raw)
+            if f.field_type in rules.FILE_TYPES:
+                views = _attachment_views(data)
+                shown = "、".join(v["name"] for v in views)
+            else:
+                views = data
+                shown = rules.display_structured(f, data)
+            result.append((f.label, shown, f.field_type, views, f.field_key))
+        else:
+            result.append((f.label, rules.display_value(f, raw), f.field_type,
+                           None, f.field_key))
+    return result
+
+
+def append_attachment_value(biz_id, field, att_id, actor=None):
+    """给图片/附件字段追加一个已上传附件 ID（附件端点调用，不 commit）。
+
+    上传的实体附件由 attachments 蓝图创建；这里只把 ID 追加到字段的结构化值，
+    写入与附件同事务，失败一起回滚。
+    """
+    row = repo.get_value(field.id, BIZ_CUSTOMER, biz_id)
+    raw = (row.value_json if row and row.value_json not in (None, "")
+           else (row.value if row else ""))
+    data = rules.parse_structured(field, raw) or []
+    ids = [int(x) for x in data if str(x).isdigit()]
+    if int(att_id) not in ids:
+        ids.append(int(att_id))
+    packed = rules.validate_value(field, ids)
+    summary = rules.display_structured(field, rules.parse_structured(field, packed))
+    repo.upsert_value(field.id, BIZ_CUSTOMER, biz_id, summary, packed)
+    if actor is not None:
+        write_log("自定义字段附件上传", BIZ_LABELS[BIZ_CUSTOMER], biz_id,
+                  f"字段「{field.label}」新增附件 #{att_id}")
+    return ids
 
 
 def clean_values(fields, form):
     """按定义校验一组值，返回 {field_key: 清洗后的值}；不合法抛 FieldError。
 
     form 里没有的字段不参与（停用字段的值原样保留，不会被表单清掉）。
+    多选（multi_select）取 ``getlist`` 全部勾选值；其余类型取单值。
     """
     cleaned = {}
     for field in fields:
         if field.field_key not in form:
             continue
-        cleaned[field.field_key] = rules.validate_value(field, form.get(field.field_key))
+        if (rules.normalize_type(field.field_type) == "multi_select"
+                and hasattr(form, "getlist")):
+            raw = form.getlist(field.field_key)
+        else:
+            raw = form.get(field.field_key)
+        cleaned[field.field_key] = rules.validate_value(field, raw)
     return cleaned
 
 
@@ -193,18 +299,22 @@ def save_values(biz_type, biz_id, form, fields=None, cleaned=None):
     for field in fields:
         if field.field_key not in cleaned:
             continue
-        value = cleaned[field.field_key]
-        row = repo.get_value(field.id, biz_type, biz_id)
-        if not value:
+        packed = cleaned[field.field_key]
+        if field.field_type in rules.STRUCTURED_TYPES:
+            # P2-14：结构化值存 value_json；value 只留可读摘要兼容旧读取方。
+            data = rules.parse_structured(field, packed)
+            summary = rules.display_structured(field, data)
+            value_json = packed
+        else:
+            summary, value_json = packed, None
+        if not summary and not value_json:
+            row = repo.get_value(field.id, biz_type, biz_id)
             if row is not None:
                 repo.delete_value(row)
                 changed += 1
             continue
-        if row is None:
-            repo.add_value(CustomFieldValue(
-                field_id=field.id, biz_type=biz_type, biz_id=biz_id, value=value))
-            changed += 1
-        elif row.value != value:
-            row.value = value
+        _row, did_change = repo.upsert_value(
+            field.id, biz_type, biz_id, summary, value_json)
+        if did_change:
             changed += 1
     return changed

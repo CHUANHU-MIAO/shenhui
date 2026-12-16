@@ -261,8 +261,11 @@ class HealthDimensionsTest(unittest.TestCase):
             health.update_dimension(remaining[0].id, enabled=False)
 
     def test_board_add_delete_http_and_non_admin_403(self):
+        # P2-07：健康度规则控件已从客户看板迁入「系统设置→客户维护设置」
+        #（仅超管可见），看板页不再出现规则入口；GM/超管的维护权限仍由
+        # 服务端 _health_admin_guard 保证（下方超管 POST 用例覆盖）。
         gm_html = self.login(self.gm).get("/crm/board").get_data(as_text=True)
-        self.assertIn("健康度规则", gm_html)
+        self.assertNotIn("健康度规则", gm_html)
         manager_html = self.login(self.manager).get(
             "/crm/board"
         ).get_data(as_text=True)

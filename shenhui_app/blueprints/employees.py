@@ -1,12 +1,19 @@
 """M3 员工档案表现层：档案、离职交接。"""
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+import json
+from datetime import date
+
+from flask import (Blueprint, abort, flash, redirect, render_template, request,
+                   send_file, session, url_for)
 from flask_login import current_user, login_required
 
 from decorators import module_permission
 from extensions import db
-from models import Employee, Dept, User
+from models import Employee, Dept, ExportLog, User
 from domain import people_ops as rules
 from services import people_ops_service as svc
+from utils.audit import write_log
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 bp = Blueprint("employees", __name__)
 
@@ -19,10 +26,27 @@ def _actor():
 @login_required
 @module_permission("employee", "view")
 def list_employees():
+    # P2-05：服务端搜索（工号/姓名/岗位/部门/电话），分页兼容。
+    filters = {k: request.args.get(k, "").strip() for k in svc.SEARCH_FIELDS}
+    page = request.args.get("page", 1, type=int) or 1
+    per_page = request.args.get("per_page", 20, type=int) or 20
+    per_page = min(max(per_page, 1), 200)
+    q = svc.filter_employees(filters)
+    paging = q.paginate(page=page, per_page=per_page, error_out=False)
+    prev_args = dict(filters)
+    prev_args["page"] = paging.prev_num if paging.has_prev else 1
+    next_args = dict(filters)
+    next_args["page"] = paging.next_num if paging.has_next else 1
     return render_template(
         "employee_list.html",
-        employees=svc.list_employees(request.args.get("status", "").strip()),
-        issued={u.username for u in User.query.all()},
+        employees=paging.items,
+        paging=paging,
+        prev_args=prev_args,
+        next_args=next_args,
+        filters=filters,
+        depts=_depts(),
+        issued={v for u in User.query.all()
+                for v in (u.username, u.employee_no) if v},
         checklist=rules.HANDOVER_CHECKLIST,
     )
 
@@ -116,3 +140,113 @@ def _get(employee, data):
             return default
         return getattr(employee, key, None) or default
     return get
+
+
+# ---------------------------------------------------------------------------
+# P2-05：员工档案导出 / 批量导入
+# ---------------------------------------------------------------------------
+
+def _import_filters_from_args():
+    return {k: request.args.get(k, "").strip() for k in svc.SEARCH_FIELDS}
+
+
+@bp.route("/employees/export")
+@login_required
+@module_permission("employee", "view")
+def export_employees():
+    """按当前筛选导出全部（不受分页限制），遵守字段白名单并写 ExportLog。
+
+    导出入口要求 employee:view 权限（由装饰器强制）；字段白名单来自
+    ``svc.export_field_keys()``（设置可配，默认不含手机/邮箱/身份证号），
+    筛选快照、字段范围、行数写入 ExportLog，并保留 op_logs 留痕。
+    """
+    if not current_user.has_permission("employee", "view"):
+        abort(403)
+    filters = _import_filters_from_args()
+    rows = svc.filter_employees(filters).all()
+    keys = svc.export_field_keys()
+    stream = svc.export_xlsx(rows, keys=keys)
+    db.session.add(ExportLog(
+        user_id=current_user.id,
+        module="employee",
+        filter_snapshot=json.dumps(filters, ensure_ascii=False),
+        field_scope=",".join(keys),
+        row_count=len(rows),
+    ))
+    write_log("导出", "员工档案", "Excel",
+              f"按筛选导出 {len(rows)} 条（字段 {len(keys)} 列）")
+    db.session.commit()
+    return send_file(
+        stream, as_attachment=True,
+        download_name=f"员工档案_{date.today():%Y%m%d}.xlsx",
+        mimetype=XLSX_MIME,
+    )
+
+
+@bp.route("/employees/import/template")
+@login_required
+@module_permission("employee", "edit")
+def import_template():
+    """下载员工导入模板：表头与解析口径同源。"""
+    return send_file(
+        svc.template_xlsx(), as_attachment=True,
+        download_name="员工导入模板.xlsx", mimetype=XLSX_MIME,
+    )
+
+
+@bp.route("/employees/import", methods=["GET", "POST"])
+@login_required
+@module_permission("employee", "edit")
+def import_employees():
+    """第一段：上传并逐行校验，只出预览不写库；错误明细逐行回显。"""
+    if request.method == "GET":
+        return render_template("employee_import.html", max_rows=svc.MAX_IMPORT_ROWS)
+
+    file = request.files.get("file")
+    if not file or not file.filename:
+        flash("请选择要导入的文件", "error")
+        return render_template("employee_import.html", max_rows=svc.MAX_IMPORT_ROWS)
+    if not file.filename.lower().endswith((".xlsx", ".xlsm", ".csv")):
+        flash("只支持 .xlsx 与 .csv 文件", "error")
+        return render_template("employee_import.html", max_rows=svc.MAX_IMPORT_ROWS)
+
+    try:
+        preview = svc.build_preview(file.read(), file.filename, current_user)
+    except ValueError as exc:
+        flash(str(exc), "error")
+        return render_template("employee_import.html", max_rows=svc.MAX_IMPORT_ROWS)
+
+    token = svc.save_preview(preview)
+    session["employee_import_token"] = token
+    return render_template(
+        "employee_import.html",
+        preview=preview,
+        preview_rows=preview["items"][:50],
+        token=token,
+        max_rows=svc.MAX_IMPORT_ROWS,
+    )
+
+
+@bp.route("/employees/import/confirm", methods=["POST"])
+@login_required
+@module_permission("employee", "edit")
+def confirm_import():
+    """第二段：确认后整批事务写入；成功汇总与跳过明细回显。"""
+    token = (request.form.get("token") or "").strip()
+    if token != (session.get("employee_import_token") or ""):
+        flash("预览已失效，请重新上传文件", "error")
+        return redirect(url_for("employees.import_employees"))
+    preview = svc.load_preview(token)
+    if preview is None:
+        flash("预览已失效，请重新上传文件", "error")
+        return redirect(url_for("employees.import_employees"))
+
+    try:
+        ok, skipped, errors = svc.commit_preview(preview, _actor())
+    except svc.ValidationError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("employees.import_employees"))
+    svc.drop_preview(token)
+    session.pop("employee_import_token", None)
+    flash(f"导入完成：成功 {ok} 条，跳过 {skipped} 条", "success")
+    return render_template("employee_import.html", ok=ok, skipped=skipped, errors=errors)

@@ -133,6 +133,8 @@ class Dept(db.Model):
     # 「我负责的部门」范围（fail-closed，不猜）。
     leader_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True,
                           index=True)
+    # 职能简介（P2-01）：部门职责的文字说明，可空；旧库由 0026 迁移补列。
+    function_desc = db.Column(db.Text)
 
     children = db.relationship("Dept", remote_side=[id], backref="parent")
     # 显式 foreign_keys：depts ↔ users 之间还有 users.dept_id / users.frozen_dept_id
@@ -199,6 +201,8 @@ class User(db.Model, UserMixin):
     is_dept_manager = db.Column(db.Boolean, default=False)
     is_general_manager = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
+    # 工号（P2-06）：用户侧工号，可空、带索引；与 employees.employee_no 分属两表。
+    employee_no = db.Column(db.String(32), index=True)
 
     dept = db.relationship("Dept", foreign_keys=[dept_id])
     role = db.relationship("Role", foreign_keys=[role_id])
@@ -523,6 +527,8 @@ class Attachment(db.Model):
     biz_type = db.Column(db.String(32), nullable=False, index=True)
     biz_id = db.Column(db.Integer, nullable=False)
     original_name = db.Column(db.String(255), nullable=False)
+    # 附件简称（P2-12）：可空，列表/看板展示用的短名称。
+    short_label = db.Column(db.String(64))
     storage_path = db.Column(db.String(500), nullable=False)
     size = db.Column(db.Integer, default=0)
     mime = db.Column(db.String(128))
@@ -1236,6 +1242,8 @@ class CustomFieldValue(db.Model):
     biz_type = db.Column(db.String(32), nullable=False, default="customer")
     biz_id = db.Column(db.Integer, nullable=False, index=True)
     value = db.Column(db.Text)
+    # 结构化值（P2-14）：JSON 文本，与旧 value 共存，新旧读取互不破坏。
+    value_json = db.Column(db.Text)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
     field = db.relationship("CustomField")
@@ -1633,6 +1641,8 @@ class SampleMail(db.Model):
     # 客户关联（表 11-2 客户名称行 + L911-912「客户关联字段存客户 ID 与冗余名称」）
     customer_id = db.Column(db.Integer, db.ForeignKey("customers.id"), index=True)
     customer_name = db.Column(db.String(255))
+    # 客户税号（P2-02）：冗余列，客户未匹配时由台账人工补录，可空。
+    customer_tax_no = db.Column(db.String(64))
     # 申请人原文：与员工表关联用于按人统计，未匹配到账号时仍保留原文
     applicant_name = db.Column(db.String(64))
     applicant_dept = db.Column(db.String(64))
@@ -1647,6 +1657,9 @@ class SampleMail(db.Model):
     dingtalk_status = db.Column(db.String(16))                        # COMPLETED / TERMINATED
     # 审批状态中文枚举：审批中 / 已通过 / 已拒绝 / 已撤销 / 已终止 / 未知
     approval_status = db.Column(db.String(16))
+    # 跟单状态与备注（P2-03）：可空，与审批状态 approval_status 语义分离。
+    followup_status = db.Column(db.String(32))
+    followup_note = db.Column(db.Text)
     # 客户关联标记：未关联 / 已关联（表 11-2 客户名称行「匹配不上标注未关联」）
     link_status = db.Column(
         db.String(16), nullable=False, default="未关联",

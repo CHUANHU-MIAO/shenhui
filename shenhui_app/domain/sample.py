@@ -234,3 +234,181 @@ def missing_labels(values):
         if value is None or value == "" or value == []:
             missing.append(label)
     return "、".join(missing)
+
+
+# ------------------------------------------------------------------ 客户自动匹配（P2-02）
+#
+# 分层：本段全是**纯函数**（只读入参、不碰库 / HTTP / Flask 上下文）。
+# 归一（name_key / tax_no_key）与查库由 service 层做完再把结果传进来，
+# 保证「决策规则」可脱离数据库单测，且口径与主数据唯一实现一致。
+#
+# 读取钉钉表单里的客户标识字段：不同审批模板的 label / key 写法不一，
+# 这里给出内置兼容别名表；同步服务的 label→字段映射可由系统设置覆盖（配置优先），
+# 覆盖结果会并入提取值，故自定义 label 也能参与匹配。
+
+#: 钉钉表单客户字段兼容别名：规范字段 → 可能的 label / key（大小写敏感，按序取先命中）。
+CUSTOMER_IDENTIFIER_ALIASES = {
+    "customer_name": (
+        "客户名称", "客户名", "客户单位", "客户单位名称", "客户公司", "客户",
+        "customerName", "customer_name", "customer", "clientName",
+    ),
+    "customer_tax_no": (
+        "统一社会信用代码", "统一社会信用代码/税号", "统一社会信用代码（税号）",
+        "纳税人识别号", "税号", "客户税号", "客户统一社会信用代码",
+        "taxNo", "tax_no", "creditCode", "credit_code",
+    ),
+    "customer_no": (
+        "客户编号", "客户编码", "客户代码", "客户ID", "客户Id",
+        "customerNo", "customer_no", "clientNo", "client_no",
+    ),
+}
+
+# 自动匹配依据（写审计，便于追溯：税号 / 名称 / 编号）。
+MATCH_BASIS_TAX_NO = "税号精确匹配"
+MATCH_BASIS_CUSTOMER_NO = "客户编号精确匹配"
+MATCH_BASIS_NAME = "标准化名称匹配"
+MATCH_BASIS_NONE = ""
+
+
+def empty_customer_identifiers():
+    """返回一份空的客户标识字典（三个字段均为空串）。"""
+    return {"customer_name": "", "customer_tax_no": "", "customer_no": ""}
+
+
+def _clean_identifier(value):
+    """标识值清洗：只接受标量，复合组件（明细/附件）等一律忽略。"""
+    if value is None or isinstance(value, (list, dict, tuple, set)):
+        return ""
+    return str(value).strip()
+
+
+def _field_of_label(label):
+    """label / key → 规范字段名（命中别名表），未命中返回空串。"""
+    text = str(label or "").strip()
+    for field, aliases in CUSTOMER_IDENTIFIER_ALIASES.items():
+        if text in aliases:
+            return field
+    return ""
+
+
+def extract_customer_identifiers(raw_form, aliases=None):
+    """从钉钉审批表单提取客户标识（纯函数，不碰库）。
+
+    ``raw_form`` 支持三种形态：
+
+    1. ``{"form_component_values": [{"name"/"label": label, "value": v}, ...]}``
+       ——钉钉审批详情的标准结构；
+    2. 顶层直接放 label / 英文 key，如 ``{"客户名称": "...", "taxNo": "..."}``；
+    3. JSON 字符串（``sample_mails.raw_form`` 存的就是 ``json.dumps(detail)``）。
+       截断或损坏的 JSON 解析失败时返回空字典，**不猜**。
+
+    同一字段命中多个来源时，先取 ``form_component_values`` 里的非空值，
+    再看顶层 key；每个字段只取第一次非空命中。返回 :func:`empty_customer_identifiers`
+    结构（值为原始串，归一交给 service 层）。
+    """
+    table = aliases or CUSTOMER_IDENTIFIER_ALIASES
+    found = empty_customer_identifiers()
+    data = raw_form
+    if isinstance(data, (bytes, bytearray)):
+        try:
+            data = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return found
+    if isinstance(data, str):
+        text = data.strip()
+        if not text:
+            return found
+        try:
+            data = json.loads(text)
+        except (ValueError, TypeError):
+            return found
+    if not isinstance(data, dict):
+        return found
+
+    comps = data.get("form_component_values") or []
+    if isinstance(comps, list):
+        for comp in comps:
+            if not isinstance(comp, dict):
+                continue
+            label = str(comp.get("name") or comp.get("label") or "").strip()
+            value = _clean_identifier(comp.get("value"))
+            if not label or not value:
+                continue
+            field = _field_of_label(label)
+            if field and not found[field]:
+                found[field] = value
+
+    for field in found:
+        if found[field]:
+            continue
+        for alias in table.get(field, ()):
+            value = _clean_identifier(data.get(alias))
+            if value:
+                found[field] = value
+                break
+    return found
+
+
+def decide_customer_match(identifiers, *, tax_hits=(), customer_no_hits=(), name_hits=()):
+    """客户匹配决策（纯函数）：税号 > 客户编号 > 标准化名称，唯一命中才挂接。
+
+    ``identifiers`` 里的值是**已归一**的字符串（由 service 层调用
+    ``tax_no_key`` / ``name_key`` 得到）：
+
+    * ``tax_no``：归一后的税号（空串表示表单没填）；
+    * ``customer_no``：去空白后的客户编号；
+    * ``name_std``：归一后的标准名称。
+
+    ``tax_hits`` / ``customer_no_hits`` / ``name_hits`` 是 service 层查出的候选
+    列表（任意对象，本函数只按**数量**判唯一，不访问对象属性）。
+
+    只有某一层「恰好 1 个候选」才自动挂接；命中多个立即判「不挂接」并停止，
+    不退回更弱口径（避免挂错）。三层都没有唯一命中时保持「未关联」。
+
+    返回字典：
+
+    ``matched``
+        是否唯一命中、可自动挂接。
+    ``customer``
+        唯一命中的候选对象（未命中为 None）。
+    ``basis`` / ``value``
+        命中依据与命中值（写入审计，便于追溯）。
+    ``reason``
+        未关联原因（字段为空 / 未命中 / 多候选），写入 ``field_missing`` 标注。
+    """
+    ids = identifiers or {}
+    tax_no = str(ids.get("tax_no") or "").strip()
+    customer_no = str(ids.get("customer_no") or "").strip()
+    name_std = str(ids.get("name_std") or "").strip()
+
+    tiers = (
+        (MATCH_BASIS_TAX_NO, tax_no, tuple(tax_hits or ())),
+        (MATCH_BASIS_CUSTOMER_NO, customer_no, tuple(customer_no_hits or ())),
+        (MATCH_BASIS_NAME, name_std, tuple(name_hits or ())),
+    )
+    for basis, value, hits in tiers:
+        if not value:
+            continue
+        if len(hits) == 1:
+            return {
+                "matched": True, "customer": hits[0], "basis": basis,
+                "value": value, "reason": "",
+            }
+        if len(hits) > 1:
+            return {
+                "matched": False, "customer": None, "basis": MATCH_BASIS_NONE,
+                "value": value,
+                "reason": f"{basis}命中多个候选（{len(hits)} 条），转人工关联",
+            }
+
+    empty = [
+        label for label, value in (
+            ("税号", tax_no), ("客户编号", customer_no), ("标准化名称", name_std),
+        ) if not value
+    ]
+    reason = ("、".join(empty) + "为空，无法自动匹配") if empty else \
+        "税号/客户编号/标准化名称均未匹配到客户"
+    return {
+        "matched": False, "customer": None, "basis": MATCH_BASIS_NONE,
+        "value": "", "reason": reason,
+    }

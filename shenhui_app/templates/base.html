@@ -42,7 +42,7 @@
       {% if current_user.is_authenticated %}
       {% set _approval_center = request.path == '/workbench' and request.args.get('tab') == 'approvals' %}
       {% set _customer_visible = current_user.has_permission('customer', 'view') %}
-      {% set _customer_active = _customer_visible and (_approval_center or request.path.startswith('/customers') or request.path.startswith('/crm/')) %}
+      {% set _customer_active = _customer_visible and (_approval_center or request.path.startswith('/customers') or request.path.startswith('/crm/') or request.path.startswith('/samples')) %}
       {% set _workbench_active = request.path.startswith('/workbench') and not _approval_center %}
       {% set _nav_super = current_user.role and current_user.role.name == '超级管理员' %}
       {% set _nav_gm = current_user.role and current_user.role.name == '总经理' %}
@@ -52,7 +52,6 @@
       {% set _employee_active = request.path.startswith('/employees') or request.path.startswith('/admin/handover') %}
       {% set _system_active = (
         request.path.startswith('/settings')
-        or request.path.startswith('/samples')
         or request.path.startswith('/suppliers')
         or request.path.startswith('/change-password')
         or (request.path.startswith('/admin') and not request.path.startswith('/admin/handover'))
@@ -84,6 +83,9 @@
         {% endif %}
         <a href="{{ url_for('crm.board') }}" class="{{ 'active' if request.path.startswith('/crm/board') }}"><span class="tx">客户看板</span></a>
         <a href="{{ url_for('crm.map_page') }}" class="{{ 'active' if request.path.startswith('/crm/map') }}"><span class="tx">客户地图</span></a>
+        {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
+        <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}"><span class="tx">样品快递台账</span></a>
+        {% endif %}
         {% if can_use_agent() %}
         <a href="{{ url_for('crm.assistant_page') }}" class="{{ 'active' if request.path.startswith('/crm/assistant') }}"><span class="tx">客户智能体</span></a>
         {% endif %}
@@ -120,13 +122,12 @@
         <span class="caret" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span>
       </button>
       <div class="subnav" {{ '' if _system_active else 'hidden' }}>
-        {% if module_enabled('sample') and current_user.has_permission('customer', 'view') %}
-        <a href="{{ url_for('samples.list_samples') }}" class="{{ 'active' if request.path.startswith('/samples') }}"><span class="tx">样品快递台账</span></a>
-        {% endif %}
         {% if current_user.has_permission('supplier', 'view') %}
         <a href="{{ url_for('suppliers.list_suppliers') }}" class="{{ 'active' if request.path.startswith('/suppliers') }}"><span class="tx">供应商维护</span></a>
         {% endif %}
         <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}"><span class="tx">修改密码</span></a>
+        {# P2-01：部门相关入口收敛为「组织架构」一组，链接与权限判断保持原样。 #}
+        <div class="group">组织架构</div>
         {% if _nav_super or _nav_dept_admin %}
         <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') and not request.path.startswith('/admin/handover') }}"><span class="tx">部门与权限</span></a>
         {% endif %}
@@ -134,6 +135,8 @@
         <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}"><span class="tx">部门负责人</span></a>
         {% endif %}
         {% if _nav_super %}
+        {# P2-04：邮件/AI/接口/客户维护/钉钉/基础设置归为「系统参数」一组。 #}
+        <div class="group">系统参数</div>
         <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path in ('/settings','/settings/mail') }}"><span class="tx">邮件设置</span></a>
         <a href="{{ url_for('settings.ai_settings') }}" class="{{ 'active' if request.path.startswith('/settings/ai') }}"><span class="tx">AI 设置</span></a>
         <a href="{{ url_for('settings.api_settings') }}" class="{{ 'active' if request.path.startswith('/settings/api') }}"><span class="tx">数据接口设置</span></a>
@@ -141,6 +144,8 @@
         <a href="{{ url_for('settings.dingtalk_settings') }}" class="{{ 'active' if request.path.startswith('/settings/dingtalk') }}"><span class="tx">钉钉集成设置</span></a>
         <a href="{{ url_for('settings.basic_settings') }}" class="{{ 'active' if request.path.startswith('/settings/basic') }}"><span class="tx">基础设置</span></a>
         <a href="{{ url_for('admin.dictionary_home') }}" class="{{ 'active' if request.path.startswith('/settings/dictionary') }}"><span class="tx">字典维护</span></a>
+        {# P2-04：「最近操作」作为独立的审计/日志入口；字典维护仍留在系统设置内。 #}
+        <div class="group">审计与日志</div>
         <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">最近操作</span></a>
         {% endif %}
       </div>

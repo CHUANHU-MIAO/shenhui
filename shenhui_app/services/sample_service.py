@@ -23,7 +23,7 @@ from sqlalchemy import and_, false, func, or_, true
 
 from domain import sample as sample_rules
 from domain.context import GM, MANAGER, PermissionCode, STAFF, SUPER
-from domain.masterdata import name_key
+from domain.masterdata import name_key, tax_no_key
 from extensions import db
 from models import Customer, SampleMail
 from utils.audit import write_log
@@ -111,6 +111,181 @@ def match_customer(name, region_hint=""):
         conditions.append(Customer.std_name.ilike(f"%{key}%"))
     return _narrow(base.filter(or_(*conditions)).limit(CANDIDATE_SCAN).all(),
                    region_hint)
+
+
+# ------------------------------------------------------------------ 客户自动匹配（P2-02）
+#
+# 规则主体在 domain/sample.py（纯函数）；本段只做「归一 → 查库 → 落库 → 留痕」。
+# 匹配优先级：税号精确 > 客户编号精确 > 标准化名称；唯一命中才挂接，
+# 多候选 / 空字段 / 未命中一律「未关联」，绝不猜挂（P2-02 验收「不会把客户挂错」）。
+
+#: 未关联原因标注前缀，写进 ``field_missing``，便于审计与去重。
+_MATCH_NOTE_PREFIX = "客户匹配："
+
+
+def _active_customers():
+    return Customer.query.filter(Customer.is_deleted.is_(False))
+
+
+def find_by_tax_no(tax_no):
+    """按税号（归一口径）精确查有效客户；空税号返回空。"""
+    key = tax_no_key(tax_no)
+    if not key:
+        return []
+    return _active_customers().filter(Customer.tax_no == key).limit(CANDIDATE_SCAN).all()
+
+
+def find_by_customer_no(customer_no):
+    """按客户编号精确查有效客户；空编号返回空。"""
+    text = (customer_no or "").strip()
+    if not text:
+        return []
+    return _active_customers().filter(
+        Customer.customer_no == text).limit(CANDIDATE_SCAN).all()
+
+
+def find_by_name_std(name_std):
+    """按标准名称精确查有效客户；空名称返回空。"""
+    key = (name_std or "").strip()
+    if not key:
+        return []
+    return _active_customers().filter(Customer.std_name == key).limit(CANDIDATE_SCAN).all()
+
+
+def normalized_identifiers(identifiers):
+    """把表单原始客户标识归一成决策函数入参（复用主数据唯一口径）。
+
+    税号走 ``tax_no_key``、名称走 ``name_key``（即 ``customer_stdname_service``
+    的重算口径），客户编号只去空白。空值统一成空串，不做任何模糊化。
+    """
+    ids = identifiers or {}
+    raw_name = (ids.get("customer_name") or "").strip()
+    return {
+        "tax_no": tax_no_key(ids.get("customer_tax_no") or "") or "",
+        "customer_no": (ids.get("customer_no") or "").strip(),
+        "name_std": name_key(raw_name) if raw_name else "",
+    }
+
+
+def auto_match_customer(identifiers, *, tax_hits=None, customer_no_hits=None, name_hits=None):
+    """按 P2-02 规则给一条样品的客户标识做匹配决策（查库在这里，规则在 domain）。
+
+    ``identifiers`` 是 :func:`sample_rules.extract_customer_identifiers` 产出的
+    原始标识字典。三组候选可由调用方注入（便于测试与复用），缺省时自行查库。
+
+    返回 :func:`domain.sample.decide_customer_match` 的决策字典。
+    """
+    norm = normalized_identifiers(identifiers)
+    if tax_hits is None:
+        tax_hits = find_by_tax_no(norm["tax_no"])
+    if customer_no_hits is None:
+        customer_no_hits = find_by_customer_no(norm["customer_no"])
+    if name_hits is None:
+        name_hits = find_by_name_std(norm["name_std"])
+    return sample_rules.decide_customer_match(
+        norm,
+        tax_hits=tax_hits,
+        customer_no_hits=customer_no_hits,
+        name_hits=name_hits,
+    )
+
+
+def _basis_text(decision):
+    """审计用的依据文案：命中时「依据（命中值）」，未命中时原因。"""
+    if decision.get("matched"):
+        value = decision.get("value") or ""
+        return f"{decision['basis']}（{value}）" if value else decision["basis"]
+    return decision.get("reason") or "未关联"
+
+
+def _strip_match_note(text):
+    """清掉旧的匹配标注，避免人工关联/重匹配后残留「未关联原因」。"""
+    kept = []
+    for part in (text or "").split("；"):
+        if part and not part.startswith(_MATCH_NOTE_PREFIX):
+            kept.append(part)
+    return "；".join(kept)
+
+
+def _merge_match_note(text, note):
+    """把未关联原因并入 ``field_missing``（去重，不覆盖其他缺失标注）。"""
+    base = _strip_match_note(text)
+    full = f"{_MATCH_NOTE_PREFIX}{note}"
+    return f"{base}；{full}" if base else full
+
+
+def apply_match_decision(mail, decision, *, operator=None, log=True):
+    """把匹配决策落到样品对象上（不提交事务，由调用方掌握边界）。
+
+    * 唯一命中：回写 ``customer_id`` + 冗余 ``customer_name`` + 「已关联」，
+      写 ``op_logs``（动作「自动关联」，含依据/操作人，时间由 op_logs 自动记录）；
+    * 未命中：置「未关联」，原因写入 ``field_missing``，可写一条审计。
+
+    调用方负责「不覆盖人工关联结果」：历史重匹配只传未关联记录；同步链路里
+    已人工关联（``customer_id`` 非空）的记录不会被本函数回写。
+    """
+    if decision.get("matched"):
+        customer = decision["customer"]
+        mail.customer_id = customer.id
+        mail.customer_name = customer.name or mail.customer_name or ""
+        mail.link_status = sample_rules.LINK_MATCHED
+        mail.field_missing = _strip_match_note(mail.field_missing)
+        if log:
+            write_log(
+                "自动关联", "样品快递", mail.process_instance_id,
+                f"自动关联客户：{customer.name}(#{customer.id})；"
+                f"依据：{_basis_text(decision)}",
+                operator=operator or "系统",
+            )
+        return True
+
+    mail.link_status = sample_rules.LINK_UNMATCHED
+    mail.field_missing = _merge_match_note(
+        mail.field_missing, decision.get("reason") or "未匹配到客户")
+    if log:
+        write_log(
+            "客户匹配未关联", "样品快递", mail.process_instance_id,
+            decision.get("reason") or "未匹配到客户",
+            operator=operator or "系统",
+        )
+    return False
+
+
+def retry_match_unlinked(limit=None, operator=None):
+    """历史补关联：对未关联记录重跑 P2-02 自动匹配（唯一命中才挂接）。
+
+    逐条读 ``raw_form``（历史行可能没有 ``customer_tax_no`` 列，用 getattr 兜底），
+    提取客户标识后调用 :func:`auto_match_customer`；命中即回写并留痕，仍匹配不上
+    的更新 ``field_missing`` 原因、留在未关联队列。单事务提交，失败整体回滚。
+
+    返回 ``{"scanned", "linked", "still_unmatched"}`` 统计。
+    """
+    query = SampleMail.query.filter(
+        or_(SampleMail.customer_id.is_(None),
+            SampleMail.link_status == sample_rules.LINK_UNMATCHED))
+    query = query.order_by(SampleMail.id)
+    if limit:
+        query = query.limit(limit)
+    rows = query.all()
+
+    linked = still = 0
+    operator = operator or "系统补关联"
+    for mail in rows:
+        identifiers = sample_rules.extract_customer_identifiers(mail.raw_form or "")
+        # 冗余名称兜底：老数据 raw_form 可能被截断，customer_name 列仍可读
+        if not identifiers["customer_name"] and (mail.customer_name or "").strip():
+            identifiers["customer_name"] = mail.customer_name
+        # 税号兜底：底座代理新增的 customer_tax_no 列（字段缺失时用 getattr 兼容）
+        if not identifiers["customer_tax_no"]:
+            identifiers["customer_tax_no"] = getattr(mail, "customer_tax_no", "") or ""
+        decision = auto_match_customer(identifiers)
+        if apply_match_decision(mail, decision, operator=operator, log=True):
+            linked += 1
+        else:
+            still += 1
+    if rows:
+        db.session.commit()
+    return {"scanned": len(rows), "linked": linked, "still_unmatched": still}
 
 
 # ------------------------------------------------------------------ 数据范围
@@ -227,21 +402,29 @@ def candidate_customers(ctx, q="", limit=PER_PAGE):
     return [row for row in rows if can_link_customer(row, ctx)][:limit]
 
 
-def link_sample(sample, customer):
-    """人工关联：回写 ``customer_id`` 与冗余名称、置「已关联」，并写 ``op_logs``。
+def link_sample(sample, customer, operator=None, basis=None):
+    """人工关联 / 纠正：回写客户 ID + 冗余名称 + 「已关联」，并写 ``op_logs``。
 
-    允许重新关联（覆盖旧客户），日志保留前后值以便追溯；「能否解除关联」属待确认项
-    （审计 §三），本波只做关联/改关联，不做解除。
+    ``operator`` / ``basis`` 由蓝图传入（关联人、依据），连同 ``op_logs`` 自动记录
+    的时间构成 P2-02 要求的「关联人、时间、依据」审计三要素；不传时 ``write_log``
+    在请求上下文中自动取当前登录人。
+
+    允许重新关联（覆盖旧客户），日志保留前后值与依据以便追溯；清掉旧的未关联
+    原因标注。「能否解除关联」属待确认项（审计 §三），本波只做关联 / 改关联。
     """
     before = sample.customer_name or (
         f"#{sample.customer_id}" if sample.customer_id else sample_rules.LINK_UNMATCHED)
     sample.customer_id = customer.id
     sample.customer_name = customer.name or ""
     sample.link_status = sample_rules.LINK_MATCHED
-    write_log(
-        "人工关联", "样品快递", sample.process_instance_id,
+    sample.field_missing = _strip_match_note(sample.field_missing)
+    detail = (
         f"关联客户：{before} → {customer.name}(#{customer.id})；"
-        f"审批单号 {sample.process_instance_id}",
+        f"审批单号 {sample.process_instance_id}"
     )
+    if basis:
+        detail += f"；依据：{basis}"
+    write_log("人工关联", "样品快递", sample.process_instance_id, detail,
+              operator=operator)
     db.session.commit()
     return sample

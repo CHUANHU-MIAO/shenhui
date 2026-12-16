@@ -667,21 +667,39 @@ def _missing_field_customers(ctx):
 
 # ---------------------------------------------------------------- 汇总
 
-def build_workbench_data(ctx):
-    """一次性组装四个页签与数字卡；模板只渲染，不做业务判断。"""
-    followups = _due_followups(ctx)
+def build_workbench_data(ctx, tab=None):
+    """一次性组装四个页签与数字卡；模板只渲染，不做业务判断。
+
+    P2-10 审批中心收口：``tab=approvals`` 只聚合认领、释放、移交、回收候选
+    四类审批事项，**不再组装**待跟进、停滞、缺字段客户清单；这些提醒留在
+    「待跟进 / 提醒」页签与客户看板。数字卡在各页签保持一致（仍是入口数字），
+    但审批中心页内不存在客户跟进清单。审批状态机与行内动作完全不改动。
+    """
+    tab = tab or _tab_arg()
+    approval_center = tab == "approvals"
+    # 卡片数字全页签一致；列表只在对应页签组装，避免审批中心混入客户提醒。
     due_plan_count = len(
         followup_plan_service.due_plans(current_user, ctx)
     )
+    followup_count = _due_followup_query(ctx).count() + due_plan_count
+    stale_days = recycle.stale_days()
+    stale_count = _stale_query(ctx).count()
+    if approval_center:
+        followups, stale_rows, missing_rows = [], [], []
+    else:
+        followups = _due_followups(ctx)
+        stale_rows, _stale_total, stale_days = _stale_customers(ctx)
+        stale_count = _stale_total
+        missing_rows = _missing_field_customers(ctx)
+
     claims = _pending_claims(ctx)
     releases = _pending_releases(ctx)
     transfers = _pending_transfers(ctx)
     candidates = _pending_recycle(ctx)
     approval_data = _approval_scope_data(ctx)
     unread = _unread_notifications()
-    stale_rows, stale_total, stale_days = _stale_customers(ctx)
-    missing_rows = _missing_field_customers(ctx)
     return {
+        "approval_center": approval_center,
         "followups": followups,
         "claims": claims,
         "releases": releases,
@@ -692,10 +710,10 @@ def build_workbench_data(ctx):
         "stale_customers": stale_rows,
         "missing_field_customers": missing_rows,
         # 卡片用精确计数；上面的列表只取前 ROW_LIMIT 行，避免工作台无限长。
-        "followup_count": _due_followup_query(ctx).count() + due_plan_count,
+        "followup_count": followup_count,
         "approval_count": approval_data["approval_scope_counts"]["mine"],
         "unread_count": _unread_query().count(),
-        "stale_count": stale_total,
+        "stale_count": stale_count,
         "stale_days": stale_days,
         "role": ctx.role,
     }
@@ -707,11 +725,12 @@ def build_workbench_data(ctx):
 @login_required
 def index():
     ctx = build_permission_context(current_user)
+    tab = _tab_arg()
     return render_template(
         "workbench.html",
-        tab=_tab_arg(),
+        tab=tab,
         batch_result=None,
-        **build_workbench_data(ctx),
+        **build_workbench_data(ctx, tab),
     )
 
 
@@ -808,7 +827,7 @@ def batch_approve_claims():
         "workbench.html",
         tab="approvals",
         batch_result={"ok": ok, "failed": failed},
-        **build_workbench_data(ctx),
+        **build_workbench_data(ctx, "approvals"),
     )
 
 

@@ -7,7 +7,7 @@
 <form method="post" class="card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="form-grid cols-3">
-    <div class="field"><label>工号</label><input name="employee_no" value="{{ get('employee_no', default_no) }}"></div>
+    <div class="field"><label>工号（账号关联键）</label><input name="employee_no" value="{{ get('employee_no', default_no) }}"><div class="sub2 muted">与系统账号以工号关联：修改姓名/邮箱/部门后会同步到同工号账号的基本信息。</div></div>
     <div class="field"><label>姓名 *</label><input name="name" value="{{ get('name') }}" required></div>
     <div class="field"><label>性别</label><select name="gender"><option value="">—</option>
       {% for s in ['男','女'] %}<option value="{{ s }}" {{ 'selected' if get('gender')==s }}>{{ s }}</option>{% endfor %}</select></div>

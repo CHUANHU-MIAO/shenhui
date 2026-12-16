@@ -486,12 +486,17 @@ class TestLeaderMigration(unittest.TestCase):
             return versioning._read_revision(connection)
 
     def drop_everything(self):
-        """模拟空库：删掉全部业务表 + 版本表（视图随 CASCADE 一起走）。"""
+        """模拟空库：整个 public schema 删掉重建（视图随 CASCADE 一起走）。
+
+        A1 删除合同/应收模块后，当前 ``db.metadata`` 不再含 invoices/contracts
+        等旧表，而 0001 baseline 仍会建它们——只按 metadata 删表会残留旧模块表，
+        导致空库 `upgrade head` 时 0001 撞 DuplicateTable。因此改为整 schema
+        重建，任何来源的残留都清干净。
+        """
         db.session.remove()
         with db.engine.begin() as conn:
-            for table in reversed(db.metadata.sorted_tables):
-                conn.execute(text(f'DROP TABLE IF EXISTS "{table.name}" CASCADE'))
-            conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
         db.session.remove()
 
     def structure(self):

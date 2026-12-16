@@ -244,7 +244,9 @@
             {% if atts %}
             <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px">
               {% for a in atts %}
-              <a class="badge" href="{{ url_for('attachments.download', aid=a.id) }}" title="{{ a.original_name }}">{{ a.original_name|truncate(18, True) }}</a>
+              {# P2-12：优先显示附件简称，原文件名/上传人/上传时间保留在悬停提示里。 #}
+              <a class="badge" href="{{ url_for('attachments.download', aid=a.id) }}"
+                 title="原名：{{ a.original_name }}{% if a.uploader_name %} · 上传人：{{ a.uploader_name }}{% endif %}{% if a.created_at %} · {{ a.created_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}">{{ (a.short_label or a.original_name)|truncate(18, True) }}</a>
               {% endfor %}
             </div>
             {% endif %}
@@ -253,9 +255,10 @@
             <div style="display:flex;align-items:center;gap:10px;margin-top:4px;flex-wrap:wrap">
               <details>
                 <summary class="btn link sm" style="font-size:12px">附件（{{ atts|length }}）</summary>
-                <form method="post" action="{{ url_for('customers.upload_followup_attachment', cid=customer.id, fid=f.id) }}" enctype="multipart/form-data" class="mt8" style="display:flex;gap:6px;align-items:center">
+                <form method="post" action="{{ url_for('customers.upload_followup_attachment', cid=customer.id, fid=f.id) }}" enctype="multipart/form-data" class="mt8" style="display:grid;gap:6px;max-width:320px">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input type="file" name="file" required style="max-width:210px">
+                  <input name="short_label" maxlength="64" placeholder="附件简称/说明（选填）" style="max-width:210px">
                   <button class="btn sm" type="submit">上传</button>
                 </form>
               </details>
@@ -367,9 +370,41 @@
           {% endif %}
         </h2>
         <dl class="dl">
-          {% for label, value, ftype in cf_rows %}
+          {% for label, value, ftype, structured, fkey in cf_rows %}
           <dt>{{ label }}</dt>
-          <dd class="{{ 'span3' if ftype == 'textarea' }}" {% if ftype != 'textarea' %}style="font-weight:400"{% endif %}>{{ value or '—' }}</dd>
+          {% if ftype == 'multi_select' and structured %}
+          <dd class="span3" style="font-weight:400">
+            {% for item in structured %}<span class="badge" style="margin-right:4px">{{ item }}</span>{% else %}<span class="badge warn">未选择</span>{% endfor %}
+          </dd>
+          {% elif ftype == 'table' and structured %}
+          <dd class="span3" style="font-weight:400">
+            <table class="tbl-wrap" style="width:100%;font-size:12.5px">
+              <tbody>
+              {% for row in structured %}
+              <tr>{% for col, cell in row.items() %}<td>{{ col }}：{{ cell }}</td>{% endfor %}</tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </dd>
+          {% elif ftype in ['image', 'attachment'] %}
+          <dd class="span3" style="font-weight:400">
+            {% for v in structured %}
+            <a class="badge" href="{{ url_for('attachments.download', aid=v.id) }}"
+               title="原名：{{ v.original_name }}">{{ v.name }}</a>
+            {% if ftype == 'image' %}<a class="btn link sm" href="{{ url_for('attachments.preview', aid=v.id) }}">预览</a>{% endif %}
+            {% else %}<span class="muted small">{{ value or '—' }}</span>{% endfor %}
+            {% if can_edit_scope %}
+            <form method="post" action="{{ url_for('attachments.upload_custom_field_attachment', cid=customer.id, field_key=fkey) }}" enctype="multipart/form-data" style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="file" name="file" required style="max-width:220px">
+              <input name="short_label" maxlength="64" placeholder="简称（选填）" style="max-width:150px">
+              <button class="btn sm" type="submit">上传{{ '图片' if ftype == 'image' else '附件' }}</button>
+            </form>
+            {% endif %}
+          </dd>
+          {% else %}
+          <dd class="{{ 'span3' if ftype in ['textarea', 'table'] }}" {% if ftype not in ['textarea', 'table'] %}style="font-weight:400"{% endif %}>{{ value or '—' }}</dd>
+          {% endif %}
           {% endfor %}
         </dl>
       </div>
@@ -444,7 +479,10 @@
         {% for a in attachments %}
         <div class="file">
           <div class="fi">{{ a.original_name.rsplit('.', 1)[-1][:3]|upper if '.' in a.original_name else 'FILE' }}</div>
-          <div class="fn"><b><a href="{{ url_for('attachments.download', aid=a.id) }}">{{ a.original_name }}</a></b><span>{{ (a.size/1024)|round(1) }} KB</span></div>
+          <div class="fn">
+            <b><a href="{{ url_for('attachments.download', aid=a.id) }}" title="原名：{{ a.original_name }}{% if a.uploader_name %} · 上传人：{{ a.uploader_name }}{% endif %}{% if a.created_at %} · {{ a.created_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}">{{ a.short_label or a.original_name }}</a></b>
+            <span>{{ (a.size/1024)|round(1) }} KB{% if a.short_label %} · {{ a.original_name }}{% endif %}</span>
+          </div>
         </div>
         {% else %}<div class="muted small">暂无附件</div>{% endfor %}
         {% if can_attach_scope %}
@@ -452,6 +490,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           {% call file_upload('file', 'custFile', required=True, empty='未选择文件',
                 hint='支持 PDF / 图片 / Word / Excel / 压缩包，单个文件不超过 20MB。') %}
+            <input name="short_label" maxlength="64" placeholder="附件简称/说明（选填，列表与下载处显示）" style="margin-bottom:8px">
             <button class="btn sm" type="submit">上传</button>
           {% endcall %}
         </form>
@@ -683,7 +722,7 @@
   </div>
   <div class="c360-dialog-body">
     
-    <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}">
+    <form method="post" action="{{ url_for('customers.add_followup', cid=customer.id) }}" enctype="multipart/form-data">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="form-grid cols-2">
         <div class="field"><label>跟进日期 *</label><input type="date" name="follow_date" value="{{ today }}" required></div>
@@ -691,6 +730,38 @@
         <div class="field"><label>下次跟进时间 *</label><input name="next_at" type="date" required></div>
         <div class="field full"><label>内容摘要 *（不少于 10 字）</label><textarea name="content" rows="4" minlength="10" required></textarea></div>
       </div>
+      {# P2-11：随单附件与跟进记录同一事务落库；保存后仍可在时间轴逐条补充。 #}
+      <div class="form-grid cols-2" style="margin-top:8px">
+        <div class="field full">
+          <label>随单附件（选填，可多选）</label>
+          <input type="file" name="followup_files" multiple style="max-width:100%">
+          <div class="sub2" style="margin-top:3px">与跟进记录一起提交；不合规文件会导致整单不保存。</div>
+        </div>
+        <div class="field full"><label>附件简称/说明（选填）</label><input name="short_label" maxlength="64" placeholder="应用于本次上传的全部附件"></div>
+      </div>
+      {# P2-13：记跟进时直达该客户样品，并可把未关联样品挂到当前客户。 #}
+      {% if sample_quick is defined and sample_quick.enabled %}
+      <div style="margin-top:10px;border-top:1px solid var(--line-2);padding-top:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <b style="font-size:13px">客户样品</b>
+          <a class="btn ghost sm" href="{{ url_for('samples.list_samples', customer_id=customer.id) }}">查看该客户寄样记录</a>
+        </div>
+        {% if sample_quick.rows %}
+        <div class="sub2" style="margin:6px 0">未关联样品 {{ sample_quick.rows|length }} 条，可直接关联到本客户：</div>
+        {% for s in sample_quick.rows %}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0;font-size:12.5px">
+          <span>{{ s.applicant_name or '—' }} · {{ s.customer_name or '未关联' }} · {{ s.started_at.strftime('%Y-%m-%d') if s.started_at else (s.created_at.strftime('%Y-%m-%d') if s.created_at else '—') }}</span>
+          {% if sample_quick.can_link %}
+          <form method="post" action="{{ url_for('customers.link_sample_from_followup', cid=customer.id, sid=s.id) }}" style="margin:0">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn link sm" type="submit">关联到本客户</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+        {% else %}<div class="sub2" style="margin-top:4px">当前范围内没有待关联的样品记录。</div>{% endif %}
+      </div>
+      {% endif %}
       <div class="c360-dialog-actions">
         <button class="btn sm c360-primary" type="submit">保存跟进</button>
         <button class="btn ghost sm" type="button" data-dialog-close>取消</button>

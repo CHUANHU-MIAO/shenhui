@@ -1,4 +1,4 @@
-"""维护看板聚合服务（V1.3 §8.3 表 8-2；缺陷 D55）。
+"""客户看板聚合服务（V1.3 §8.3 表 8-2；缺陷 D55）。
 
 本模块把表 8-2 的**八类指标**做成服务层纯查询聚合，**不新建统计表、不引入
 APScheduler**：V1.3 §8.4 的「每日定时任务写统计表」属 P1（看板日聚合表与性能
@@ -663,7 +663,7 @@ def board_stats(user=None, *, ctx: PermissionContext | None = None,
                 period_days: Optional[int] = None,
                 deal_window_days: Optional[int] = None,
                 week_days: int = WEEK_DAYS) -> dict:
-    """维护看板全部指标（V1.3 表 8-2；D55）。
+    """客户看板全部指标（V1.3 表 8-2；D55）。
 
     一次取数（``_scoped_customers``）后在本集合上聚合；停滞集合算一次后同时供
     停滞清单与板块对比的「停滞」列复用。``today`` 可注入以便测试固定日期。

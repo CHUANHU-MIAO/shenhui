@@ -351,7 +351,8 @@ class TestIdempotentUpsert(SampleLedgerBase):
 # ------------------------------------------------------------------ 2. 客户匹配
 class TestCustomerMatch(SampleLedgerBase):
     def test_03_name_and_region_matches_right_candidate(self):
-        """名称模糊命中两个候选时，用地址中的地区收窄到唯一客户。"""
+        """P2-02 新口径：名称/地址不再参与弱口径自动挂接——无法唯一命中即
+        未关联，由人工纠正（旧口径曾用地址地区收窄，已按 P2-02 移除）。"""
         # 名称都包含「T2-重名医药」，std_name 不同（唯一索引允许）
         self.customer("M-001", "T2-重名医药邯郸", self.user("a"), self.dept1,
                       region="河北省 邯郸市")
@@ -364,10 +365,14 @@ class TestCustomerMatch(SampleLedgerBase):
         db.session.commit()
 
         row = SampleMail.query.filter_by(process_instance_id="T2-M-001").one()
-        self.assertIsNotNone(row.customer_id, "名称+地区应能自动匹配到客户")
-        self.assertEqual(row.customer_id, qd.id,
-                         f"应命中青岛客户，实际 customer_id={row.customer_id}")
-        self.assertEqual(row.customer_name, qd.name, "必须回写冗余客户名称")
+        self.assertIsNone(row.customer_id, "无法唯一命中不得自动挂接（不猜）")
+        self.assertEqual(row.link_status, rules.LINK_UNMATCHED)
+        self.assertTrue((row.field_missing or "").strip(),
+                        "未关联原因应写入 field_missing 标注")
+        # 人工可纠正：按青岛客户手动关联后与台账口径一致
+        sample_service.link_sample(row, qd, operator="测试员",
+                                   basis="人工确认青岛客户")
+        self.assertEqual(row.customer_id, qd.id)
         self.assertEqual(row.link_status, rules.LINK_MATCHED)
 
     def test_04_unmatched_record_persisted_with_blank_fields(self):
@@ -807,8 +812,8 @@ class TestLedgerPageSmoke(SampleLedgerBase):
 
         page = self.client("a").get("/samples").get_data(as_text=True)
         self.assertIn("样品快递台账", page)
-        self.assertIn("共 <b>2</b> 条", page, "台账总行数应为 2（第 3 条越范围）")
-        self.assertIn("未关联 <b>1</b>", page)
+        self.assertIn("共 <b class=\"num\">2</b> 条", page, "台账总行数应为 2（第 3 条越范围）")
+        self.assertIn("未关联队列 1", page)
         self.assertIn("T2-PAGE-LINKED", page)
         self.assertIn("T2-PAGE-UNLINKED", page)
         self.assertNotIn("T2-PAGE-HIDDEN", page)

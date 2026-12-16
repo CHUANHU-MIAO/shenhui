@@ -9,19 +9,32 @@
     
   </div>
   <div class="act">
+    {% if current_user.has_permission('employee','view') %}
+    <a class="btn ghost" href="{{ url_for('employees.export_employees', **request.args.to_dict()) }}">导出 Excel</a>
+    {% endif %}
     {% if current_user.has_permission('employee','edit') %}
+    <a class="btn ghost" href="{{ url_for('employees.import_employees') }}">批量导入</a>
     <a class="btn" href="{{ url_for('employees.new_employee') }}">+ 登记员工</a>
     {% endif %}
   </div>
 </div>
 
 <div class="card tight">
-  <form method="get" class="flex" style="gap:10px">
-    <select name="status" style="max-width:160px">
-      <option value="">全部状态</option>
-      {% for s in ['在职','离职'] %}<option value="{{ s }}" {{ 'selected' if request.args.get('status')==s }}>{{ s }}</option>{% endfor %}
+  <form method="get" class="flex" style="gap:10px;flex-wrap:wrap">
+    <input name="employee_no" value="{{ filters.employee_no if filters is defined else '' }}" placeholder="工号" style="max-width:140px">
+    <input name="name" value="{{ filters.name if filters is defined else '' }}" placeholder="姓名" style="max-width:140px">
+    <input name="position" value="{{ filters.position if filters is defined else '' }}" placeholder="岗位" style="max-width:140px">
+    <select name="dept_id" style="max-width:160px">
+      <option value="">全部部门</option>
+      {% for d in depts or [] %}<option value="{{ d.id }}" {{ 'selected' if (filters.dept_id if filters is defined else '')|string==d.id|string }}>{{ d.name }}</option>{% endfor %}
     </select>
-    <button class="btn sm" type="submit">筛选</button>
+    <input name="phone" value="{{ filters.phone if filters is defined else '' }}" placeholder="电话" style="max-width:150px">
+    <select name="status" style="max-width:130px">
+      <option value="">全部状态</option>
+      {% for s in ['在职','离职'] %}<option value="{{ s }}" {{ 'selected' if (filters.status if filters is defined else '')==s }}>{{ s }}</option>{% endfor %}
+    </select>
+    <button class="btn sm" type="submit">搜索</button>
+    <a class="btn ghost sm" href="{{ url_for('employees.list_employees') }}">重置</a>
   </form>
 </div>
 
@@ -76,6 +89,15 @@
   </table>
   </div>
 </div>
+
+{% if paging is defined and paging and paging.pages > 1 %}
+<div class="card tight mt16 flex" style="gap:10px;align-items:center;flex-wrap:wrap">
+  <span class="muted small">共 {{ paging.total }} 条 / 第 {{ paging.page }}-{{ paging.pages }} 页</span>
+  <div class="grow"></div>
+  {% if paging.has_prev %}<a class="btn ghost sm" href="{{ url_for('employees.list_employees', **prev_args) }}">上一页</a>{% endif %}
+  {% if paging.has_next %}<a class="btn ghost sm" href="{{ url_for('employees.list_employees', **next_args) }}">下一页</a>{% endif %}
+</div>
+{% endif %}
 
 <div class="card mt16">
   <h2>离职交接清单</h2>

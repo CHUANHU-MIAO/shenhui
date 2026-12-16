@@ -12,6 +12,11 @@
   </div>
   <div class="act">
     {% if can_reconcile %}
+    <form method="post" action="{{ url_for('samples.rematch_unlinked') }}" style="display:inline"
+          onsubmit="return confirm('对未关联队列重跑自动匹配？唯一命中才挂接，逐条留痕。');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn ghost" type="submit">重跑客户匹配</button>
+    </form>
     <a class="btn ghost" href="{{ url_for('samples.reconcile_logs') }}">对账与补数记录</a>
     {% endif %}
   </div>
@@ -40,6 +45,12 @@
     </select>
   </div>
   <div class="fb-i">
+    <select name="followup_status" aria-label="处理状态">
+      <option value="">全部处理状态</option>
+      {% for s in followup_statuses %}<option value="{{ s }}" {{ 'selected' if args.get('followup_status')==s }}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="fb-i">
     <input type="date" name="date_from" value="{{ args.get('date_from','') }}" aria-label="起始日期" style="width:150px">
   </div>
   <div class="fb-i">
@@ -60,6 +71,7 @@
       <th style="width:140px">收件人 / 电话</th>
       <th style="width:150px">快递</th>
       <th style="width:90px">审批状态</th>
+      <th style="width:150px">处理状态 / 持续标注</th>
       <th style="width:150px">发起 / 完成</th>
       <th style="width:82px"></th>
     </tr></thead>
@@ -92,6 +104,25 @@
         <td>
           <span class="badge {{ 'ok' if r.approval_status=='已通过' else 'warn' if r.approval_status=='审批中' else 'danger' if r.approval_status in ['已拒绝','已撤销','已终止'] else '' }}">{{ r.approval_status or '—' }}</span>
         </td>
+        <td>
+          {% set cur_fu = r.followup_status or '未处理' %}
+          <span class="badge {{ 'ok' if cur_fu=='已处理' else 'warn' if cur_fu in ['未处理','跟进中'] else '' }}">{{ cur_fu }}</span>
+          {% if r.followup_note %}<div class="sub2" title="{{ r.followup_note }}">{{ r.followup_note.splitlines()[-1][:32] }}</div>{% endif %}
+          {% if can_followup %}
+          <details style="margin-top:4px">
+            <summary class="sub2" style="cursor:pointer">维护跟踪</summary>
+            <form method="post" action="{{ url_for('samples.save_followup', sid=r.id) }}" style="margin-top:6px;display:grid;gap:5px">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="next" value="{{ back_url }}">
+              <select name="followup_status" aria-label="处理状态">
+                {% for s in followup_statuses %}<option value="{{ s }}" {{ 'selected' if cur_fu==s }}>{{ s }}</option>{% endfor %}
+              </select>
+              <textarea name="followup_note" rows="2" placeholder="追加标注（自动记录时间与操作人）"></textarea>
+              <button class="btn sm" type="submit">保存跟踪</button>
+            </form>
+          </details>
+          {% endif %}
+        </td>
         <td class="nowrap sub2">
           {{ r.started_at.strftime('%Y-%m-%d %H:%M') if r.started_at else '—' }}<br>
           {{ r.finished_at.strftime('%Y-%m-%d %H:%M') if r.finished_at else '—' }}
@@ -103,7 +134,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="9">
+      <tr><td colspan="10">
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg>
           <p>没有符合条件的样品快递记录</p>

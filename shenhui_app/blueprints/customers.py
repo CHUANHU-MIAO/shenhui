@@ -1036,6 +1036,15 @@ def render_detail(customer, **extra):
         for att in rows:
             followup_atts.setdefault(att.biz_id, []).append(att)
     ctx = authz_context()
+    # P2-13：记跟进弹窗内的样品快捷入口数据（只取当前范围内未关联记录）。
+    sample_quick = {"enabled": False, "rows": [], "can_link": False}
+    from config import module_enabled as _module_enabled
+    from services import sample_service as _sample_svc
+    if _module_enabled("sample"):
+        sample_quick["enabled"] = True
+        sample_quick["can_link"] = _sample_svc.can_link_customer(customer, ctx)
+        sample_quick["rows"] = _sample_svc.ledger_query(
+            ctx, {"link_status": "未关联"}).limit(10).all()
     followup_plans = followup_plan_svc.plans_for_customer(customer)
     plan_manageable_ids = {
         plan.id for plan in followup_plans
@@ -1192,6 +1201,7 @@ def render_detail(customer, **extra):
         linked_supplier=party_service.supplier_of(customer),
         cf_rows=custom_field_service.display_rows("customer", customer.id),
         cf_all_fields=custom_field_service.definitions("customer"),
+        sample_quick=sample_quick,
         # §13 关联卡片（F7-3/F7-4、A-13.1~A-13.3）：每次请求按当前归属实时重算
         relation_rows=relation_svc.card_rows(customer, ctx),
         relation_max=relation_svc.max_active_relations(),
@@ -1482,6 +1492,87 @@ def delete_contact(cid, contact_id):
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
+def _short_label_from_form():
+    """P2-12：附件简称/说明；空值兼容，长度与 Attachment.short_label 对齐。"""
+    return (request.form.get("short_label") or "").strip()[:64]
+
+
+def _save_followup_with_attachments(customer, form, actor):
+    """P2-11：跟进记录与随单附件**同一事务**落库，任一失败整单回滚。
+
+    ``customer_service.add_followup`` 自带 commit，无法把附件纳入同一事务；
+    这里复用同一套校验 / R5-4 升级判定 / 写日志口径，只把落库动作收在单次
+    commit 内，避免「跟进成功但附件丢」或「附件成功但跟进丢」。
+    """
+    from datetime import date as _date
+    from models import CustomerFollowup
+    from utils.audit import write_log
+    from utils.dateutil_cn import parse_cn_date
+    from utils.people import user_name
+
+    way, content, next_at = svc._clean_followup_input(form)
+    choice = svc._followup_choice(form)
+    signal = svc._upgrade_signal(customer, content, actor)
+    if signal and choice not in (svc.UPGRADE_YES, svc.UPGRADE_NO):
+        raise svc.FollowupUpgradePrompt(
+            "该进展属于「已洽谈/已报价/已打样」类，是否将客户升级为意向阶段？"
+            "（V1.3 R5-4，由填写人确认）",
+            {
+                "way": way, "content": content,
+                "next_at": next_at.strftime("%Y-%m-%d %H:%M"),
+                "follow_date": (form.get("follow_date") or "").strip(),
+            },
+        )
+
+    follow_date = parse_cn_date(form.get("follow_date")) or _date.today()
+    follow = CustomerFollowup(
+        customer_id=customer.id,
+        follow_date=follow_date,
+        way=way,
+        content=content,
+        next_at=next_at,
+        next_date=next_at.date(),      # 旧字段双写（AGENTS §6.4）
+        user_id=getattr(actor, "id", None),
+        owner_id=getattr(actor, "id", None),
+        owner_name=user_name(getattr(actor, "id", None), ""),
+        status=rules.FOLLOWUP_ACTIVE,
+    )
+    db.session.add(follow)
+    db.session.flush()   # 先拿到 follow.id，附件才能以 biz_id 挂上来
+
+    if signal and choice == svc.UPGRADE_YES:
+        from services import customer_stage_service as stage_svc
+        stage_svc.change_stage(
+            customer, rules.STAGE_INTENT, actor,
+            reason="填写「已洽谈/已报价/已打样」类进展，填写人确认升级为意向阶段"
+                   "（V1.3 R5-4）",
+            commit=False,
+        )
+
+    short_label = _short_label_from_form()
+    attached = []
+    dept_name = customer.dept.name if customer.dept else None
+    for upload in request.files.getlist("followup_files"):
+        if not upload or not upload.filename:
+            continue
+        att = save_attachment(upload, "followup", follow.id,
+                              getattr(actor, "id", None), dept_name)
+        if att is None:
+            continue
+        att.short_label = short_label
+        attached.append(att)
+
+    svc.refresh_last_followup_times(customer)
+    write_log(
+        "新增跟进", "客户", customer.id,
+        f"跟进日期 {follow_date}；下次跟进 {next_at.date()}"
+        + (f"；随单附件 {len(attached)} 个" if attached else ""),
+    )
+    # 单次 commit：跟进记录 + 阶段升级 + 附件 + 日志同生共死。
+    db.session.commit()
+    return follow, len(attached)
+
+
 @bp.route("/customers/<int:cid>/followups", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
@@ -1490,16 +1581,69 @@ def add_followup(cid):
     customer = customer_visible_or_404(cid)
     require_followup_scope(customer)   # R5-2：协办人可填写进展
     try:
-        svc.add_followup(customer, request.form, current_user)
+        follow, n_files = _save_followup_with_attachments(
+            customer, request.form, current_user)
     except svc.FollowupUpgradePrompt as e:
         # R5-4：命中升级信号 → 本次**不落库**，回显确认面板；
         # 填写人确认后带着 upgrade_choice=yes/no 重新提交（提示与确认都走表单参数）。
         flash(e.message, "info")
         return render_detail(customer, upgrade_prompt=e.data, upgrade_message=e.message)
     except svc.ValidationError as e:
+        db.session.rollback()
         flash(e.message, "error")
         return redirect(url_for("customers.customer_detail", cid=cid))
-    flash("跟进记录已保存", "success")
+    except ValueError as e:
+        # 随单附件类型/大小不合规：整单回滚，跟进记录也不落库（P2-11）。
+        db.session.rollback()
+        flash(str(e), "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    flash("跟进记录已保存" + (f"，已上传 {n_files} 个附件" if n_files else ""), "success")
+    return redirect(url_for("customers.customer_detail", cid=cid))
+
+
+@bp.route("/customers/<int:cid>/samples/<int:sid>/link-from-followup", methods=["POST"])
+@login_required
+@module_permission("customer", "edit")
+def link_sample_from_followup(cid, sid):
+    """P2-13：从记跟进弹窗把一条未关联样品记录挂到当前客户。
+
+    权限走 sample_service 的关联判定（主负责/经理/GM/超管，协办人不可），
+    样品范围走台账同一查询，越权或已关联一律不落库。关联结果与样品台账同源。
+    """
+    from config import module_enabled
+    from domain import sample as sample_rules
+    from models import SampleMail
+    from services import sample_service as sample_svc
+    from utils.audit import write_log
+
+    if not module_enabled("sample"):
+        abort(404)
+    customer = customer_visible_or_404(cid)
+    ctx = authz_context()
+    if not sample_svc.can_link_customer(customer, ctx):
+        abort(403, description="无权把样品记录关联到该客户")
+    sample = sample_svc.ledger_query(ctx).filter(
+        SampleMail.id == sid,
+        SampleMail.customer_id.is_(None),
+        SampleMail.link_status == sample_rules.LINK_UNMATCHED,
+    ).first()
+    if sample is None:
+        flash("样品记录不存在、已关联或不在可见范围内", "error")
+        return redirect(url_for("customers.customer_detail", cid=cid))
+    if hasattr(sample_svc, "link_sample"):
+        sample_svc.link_sample(sample, customer)   # 服务内写日志 + commit
+    else:
+        # P2-02 服务尚未提供关联函数时的兜底：仍按同口径更新并记录操作人/依据。
+        sample.customer_id = customer.id
+        sample.customer_name = customer.name or ""
+        sample.link_status = sample_rules.LINK_MATCHED
+        write_log(
+            "人工关联", "样品快递", sample.process_instance_id,
+            f"记跟进弹窗关联客户：{customer.name}(#{customer.id})；"
+            f"操作人 {current_user.id}；审批单号 {sample.process_instance_id}",
+        )
+        db.session.commit()
+    flash(f"已将样品记录关联到「{customer.name}」（与样品台账一致）", "success")
     return redirect(url_for("customers.customer_detail", cid=cid))
 
 
@@ -1703,7 +1847,12 @@ def upload_followup_attachment(cid, fid):
         if not att:
             flash("未选择文件", "error")
         else:
-            write_log("上传附件", "客户跟进", fid, att.original_name)
+            # P2-12：简称/说明与附件同事务写入，空值保持 NULL（历史附件照常显示原文件名）。
+            short_label = _short_label_from_form()
+            if short_label:
+                att.short_label = short_label
+            write_log("上传附件", "客户跟进", fid,
+                      short_label or att.original_name)
             db.session.commit()
             flash("跟进附件已上传", "success")
     except ValueError as e:
@@ -1778,7 +1927,10 @@ def upload_attachment(cid):
         if not att:
             flash("未选择文件", "error")
         else:
-            write_log("上传附件", "客户", cid, att.original_name)
+            short_label = _short_label_from_form()
+            if short_label:
+                att.short_label = short_label
+            write_log("上传附件", "客户", cid, short_label or att.original_name)
             db.session.commit()
             flash("附件已上传", "success")
     except ValueError as e:

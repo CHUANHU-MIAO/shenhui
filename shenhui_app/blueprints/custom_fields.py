@@ -11,6 +11,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 
 from decorators import is_super_admin, module_permission
+from domain import custom_field as field_rules
 from domain.custom_field import FieldError, MAX_LIST_COLUMNS
 from repositories import custom_field_repo as repo
 from services import custom_field_service as svc
@@ -75,6 +76,10 @@ def _render(biz):
         rows=rows,
         editing=editing,
         type_labels=type_labels,
+        # P2-14：定义页按类型给说明，并据此显隐「选项/列名」输入框。
+        type_hints=svc.type_hints(),
+        option_types=field_rules.OPTION_TYPES,
+        file_types=field_rules.FILE_TYPES,
         max_list=MAX_LIST_COLUMNS,
         urls=_urls(biz),
         back_url=url_for(page["back"][0]),

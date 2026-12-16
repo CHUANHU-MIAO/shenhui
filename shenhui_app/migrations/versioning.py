@@ -65,7 +65,8 @@ CUSTOMER_HEALTH_SCORES_REVISION = "0022_customer_health_scores"
 CUSTOMER_IMPORT_JOBS_REVISION = "0023_customer_import_jobs"
 USER_LOGIN_LOCK_REVISION = "0024_user_login_lock"
 ARCHIVE_MANAGEMENT_REVISION = "0025_archive_management"
-HEAD_REVISION = ARCHIVE_MANAGEMENT_REVISION
+PHASE2_SHARED_FIELDS_REVISION = "0026_phase2_shared_fields"
+HEAD_REVISION = PHASE2_SHARED_FIELDS_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -111,6 +112,7 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     CUSTOMER_IMPORT_JOBS_REVISION,  # 0023_customer_import_jobs
     USER_LOGIN_LOCK_REVISION,  # 0024_user_login_lock
     ARCHIVE_MANAGEMENT_REVISION,  # 0025_archive_management
+    PHASE2_SHARED_FIELDS_REVISION,  # 0026_phase2_shared_fields
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -480,7 +482,17 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                 return (
                     "upgrade",
                     "库停在 0024，执行 0025 的档案管理工作台表 archives"
-                    "（幂等建表/索引）并按启用部门经理账号回填 depts.leader_id",
+                    "（幂等建表/索引）并按启用部门经理账号回填 depts.leader_id，"
+                    "以及 0026 的二阶段共享底座列（全部 IF NOT EXISTS 幂等加列）",
+                )
+            if probe.revision == ARCHIVE_MANAGEMENT_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0025，执行 0026 的二阶段共享底座列："
+                    "depts.function_desc / users.employee_no / attachments.short_label / "
+                    "sample_mails.customer_tax_no / followup_status / followup_note / "
+                    "custom_field_values.value_json（原生 PostgreSQL IF NOT EXISTS 幂等加列，"
+                    "无数据回填，旧字段保留）",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

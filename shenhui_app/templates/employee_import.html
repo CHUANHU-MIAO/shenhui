@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% from "_ui.html" import file_upload %}
+{% block title %}员工批量导入{% endblock %}
+{% block crumb %}<span>员工档案</span><i>/</i><a href="{{ url_for('employees.list_employees') }}">档案台账</a><i>/</i><b>批量导入</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>{% if ok is defined %}导入结果{% elif preview %}导入预览{% else %}员工批量导入{% endif %}</h1>
+    
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('employees.import_template') }}">下载模板</a>
+    <a class="btn ghost" href="{{ url_for('employees.list_employees') }}">返回员工档案</a>
+  </div>
+</div>
+
+{% if ok is defined %}
+<div class="stats">
+  <div class="stat v-ok">
+    <div class="top"><span class="label">成功导入</span></div>
+    <div class="num">{{ ok }}<span class="unit">条</span></div>
+    
+  </div>
+  <div class="stat {{ 'v-danger' if skipped else '' }}">
+    <div class="top"><span class="label">跳过</span></div>
+    <div class="num">{{ skipped }}<span class="unit">条</span></div>
+    
+  </div>
+</div>
+{% if errors %}
+<div class="card">
+  <h2>跳过的行</h2>
+  <ul class="hint-list">
+    {% for e in errors %}<li><span class="badge danger">跳过</span><span>{{ e }}</span></li>{% endfor %}
+  </ul>
+  
+</div>
+{% endif %}
+<div class="card">
+  <h2>下一步</h2>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn ghost" href="{{ url_for('employees.import_employees') }}">再导一批</a>
+    <a class="btn" href="{{ url_for('employees.list_employees') }}">查看员工档案</a>
+  </div>
+</div>
+
+{% elif preview %}
+<div class="stats">
+  <div class="stat"><div class="top"><span class="label">文件行数</span></div><div class="num">{{ preview.total }}<span class="unit">行</span></div></div>
+  <div class="stat v-ok"><div class="top"><span class="label">可导入</span></div><div class="num">{{ preview.ok }}<span class="unit">条</span></div></div>
+  <div class="stat {{ 'v-danger' if preview.bad else '' }}"><div class="top"><span class="label">有问题</span></div><div class="num">{{ preview.bad }}<span class="unit">条</span></div></div>
+</div>
+
+<div class="card">
+  <h2>校验说明</h2>
+  <ul class="hint-list">
+    <li>姓名为空、工号重复、日期格式错误的行会在确认时跳过；请下载预览核对后继续。</li>
+    <li>带提示（黄色）的行仍可导入，仅按提示做缺省处理。</li>
+  </ul>
+  
+</div>
+
+<div class="card flush">
+  <div class="card-head"><h2>前 {{ preview_rows|length }} 行预览</h2></div>
+  <div class="tbl-wrap tbl-scroll">
+    <table>
+      <thead><tr>
+        <th style="width:56px">行</th>
+        <th style="min-width:120px">姓名</th>
+        <th style="width:110px">工号</th>
+        <th style="width:110px">岗位</th>
+        <th style="width:110px">部门</th>
+        <th style="width:90px">状态</th>
+        <th style="min-width:220px">校验结果</th>
+      </tr></thead>
+      <tbody>
+        {% for it in preview_rows %}
+        <tr class="{{ 'row-bad' if it.errors }}">
+          <td class="mono">{{ it.line }}</td>
+          <td><b>{{ it.name }}</b></td>
+          <td class="mono">{{ it.data.get('employee_no') or '—' }}</td>
+          <td>{{ it.data.get('position') or '—' }}</td>
+          <td>{{ it.data.get('dept_id') or '—' }}</td>
+          <td>{{ it.data.get('status') or '—' }}</td>
+          <td>
+            {% if it.errors %}<span class="badge danger">{{ it.errors|join('；') }}</span>{% endif %}
+            {% if it.warnings %}<span class="badge warn">{{ it.warnings|join('；') }}</span>{% endif %}
+            {% if not it.errors and not it.warnings %}<span class="badge ok">可导入</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <form method="post" action="{{ url_for('employees.confirm_import') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="row-between" style="flex-wrap:wrap;gap:10px">
+      
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn ghost" href="{{ url_for('employees.import_employees') }}">取消</a>
+        <button class="btn" type="submit">确认导入 {{ preview.ok }} 条</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+{% else %}
+<div class="card">
+  <h2>上传 Excel</h2>
+  <p class="muted">单次最多 {{ max_rows }} 行。请先下载模板，按模板列填写；上传后先校验、确认才写入。</p>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% call file_upload('file', 'employeeImportFile', multiple=False, accept='.xlsx,.xlsm,.csv') %}{% endcall %}
+    <div class="form-actions">
+      <button class="btn" type="submit">上传并校验</button>
+      <a class="btn ghost" href="{{ url_for('employees.import_template') }}">下载模板</a>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+{% endblock %}
