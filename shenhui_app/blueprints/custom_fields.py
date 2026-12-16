@@ -1,16 +1,17 @@
 """自定义字段管理：在页面上增删改客户档案的扩展字段，不用改表结构。
 
-权限分两层（D47）：
-- 查看定义：跟着客户模块的编辑权限走 —— customer:edit 即可进列表页；
-- 维护定义（新建 / 编辑 / 启停 / 删除）：仅系统管理员（超管）。
-  定义是全局口径，改一次影响所有人的表单、台账列与导入模板，不能按部门各自为政。
+权限分两层（D47 + 2026-12-16 需求批次）：
+- 查看定义：跟着模块的编辑权限走，普通业务人员只使用字段；
+- 维护定义（新建 / 编辑 / 启停 / 删除）：系统管理员（超管）或持
+  ``admin.master_data`` 授权点的授权管理员。定义是全局口径，改一次影响所有人的
+  表单、台账列与导入模板，不能按部门各自为政。
 """
 from functools import wraps
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from decorators import is_super_admin, module_permission
+from decorators import is_master_data_admin, module_permission
 from domain import custom_field as field_rules
 from domain.custom_field import FieldError, MAX_LIST_COLUMNS
 from repositories import custom_field_repo as repo
@@ -19,17 +20,15 @@ from services import custom_field_service as svc
 bp = Blueprint("custom_fields", __name__)
 
 
-def admin_required(fn):
-    """字段定义维护入口只放系统管理员。
+def master_data_admin_required(fn):
+    """字段定义维护入口：超管或 ``admin.master_data`` 授权管理员。
 
-    判定口径与 ``blueprints/settings.py`` 的 ``admin_required`` 完全一致：都调用
-    ``decorators.is_super_admin``，不另外维护一套角色名单。列表页不加这道锁，
-    普通员工仍可按 customer:edit 只读查看。
+    列表页不加这道锁，普通员工仍可按模块编辑权限只读查看/使用字段。
     """
 
     @wraps(fn)
     def wrapper(*args, **kwargs):
-        if not current_user.is_authenticated or not is_super_admin():
+        if not current_user.is_authenticated or not is_master_data_admin():
             abort(403)
         return fn(*args, **kwargs)
 
@@ -98,7 +97,7 @@ def _render(biz):
         return_label=page["return_label"],
         hint=page["hint"],
         # 前端显隐只是观感：真正拦写在 admin_required 里（AGENTS §2.3）
-        can_manage=is_super_admin(),
+        can_manage=is_master_data_admin(),
     )
 
 
@@ -160,28 +159,28 @@ def list_fields():
 
 @bp.route("/customers/fields/new", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def create_field():
     return _create(svc.BIZ_CUSTOMER)
 
 
 @bp.route("/customers/fields/<int:fid>/edit", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def edit_field(fid):
     return _edit(svc.BIZ_CUSTOMER, fid)
 
 
 @bp.route("/customers/fields/<int:fid>/toggle", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def toggle_field(fid):
     return _toggle(svc.BIZ_CUSTOMER, fid)
 
 
 @bp.route("/customers/fields/<int:fid>/delete", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def delete_field(fid):
     return _delete(svc.BIZ_CUSTOMER, fid)
 
@@ -199,27 +198,27 @@ def list_supplier_fields():
 
 @bp.route("/suppliers/fields/new", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def create_supplier_field():
     return _create(svc.BIZ_SUPPLIER)
 
 
 @bp.route("/suppliers/fields/<int:fid>/edit", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def edit_supplier_field(fid):
     return _edit(svc.BIZ_SUPPLIER, fid)
 
 
 @bp.route("/suppliers/fields/<int:fid>/toggle", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def toggle_supplier_field(fid):
     return _toggle(svc.BIZ_SUPPLIER, fid)
 
 
 @bp.route("/suppliers/fields/<int:fid>/delete", methods=["POST"])
 @login_required
-@admin_required
+@master_data_admin_required
 def delete_supplier_field(fid):
     return _delete(svc.BIZ_SUPPLIER, fid)

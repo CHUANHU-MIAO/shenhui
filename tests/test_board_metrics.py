@@ -536,6 +536,16 @@ class BoardMetricsBase(unittest.TestCase):
         for label in ("客户总量与新增", "板块对比", "阶段分布", "跟进频次",
                       "本期释放", "认领转化", "停滞客户"):
             self.assertIn(label, body, f"看板缺少指标区块：{label}")
+        # 分区扩展位：结构稳定，供后续图表/部门视图挂载；本轮不改指标口径。
+        for section in ("overview", "trend", "distribution", "conversion", "stale"):
+            self.assertIn(f'data-board-section="{section}"', body)
+        self.assertIn('data-chart-slot="segment_stage"', body)
+        self.assertIn("维护类规则设置仍在客户维护设置中", body)
+        sections = self.board(self.user("u_manager_cn"))["board_sections"]
+        self.assertEqual(
+            [item["id"] for item in sections],
+            ["overview", "trend", "distribution", "conversion", "stale"],
+        )
 
     # ------------------------------------------------- 10. 统计窗口配置化
     def test_10_period_days_setting_changes_metrics(self):

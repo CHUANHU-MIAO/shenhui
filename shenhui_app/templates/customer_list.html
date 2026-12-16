@@ -125,6 +125,14 @@
       <option value="国际" {{ 'selected' if filters.get('market') == '国际' }}>国际客户</option>
     </select>
   </div>
+  <div class="fb-i">
+    <select name="product_category" aria-label="产品大类">
+      <option value="">全部产品大类</option>
+      {% for pc in product_categories or [] %}
+      <option value="{{ pc }}" {{ 'selected' if filters.get('product_category') == pc }}>{{ pc }}</option>
+      {% endfor %}
+    </select>
+  </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('customers.list_customers') }}">重置</a>
 </form>

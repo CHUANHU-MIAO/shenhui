@@ -40,10 +40,11 @@ def attachment_guard(att, action="view"):
     if att.biz_type == "archive":
         from services import archive_service
         archive = db.session.get(Archive, att.biz_id) or abort(404)
-        if action == "edit":
-            if not archive_service.can_manage(archive, current_user):
-                abort(403)
-        elif not archive_service.can_view(archive, current_user):
+        # 2026-12-16 按档案动作权限：下载走 perm_download，编辑走 perm_edit
+        action_map = {"view": "view", "download": "download", "edit": "edit"}
+        if not archive_service.can(
+            archive, current_user, action_map.get(action, "view")
+        ):
             abort(403)
         return att
     biz_model = BIZ_MODELS.get(att.biz_type)

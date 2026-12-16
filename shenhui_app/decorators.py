@@ -44,3 +44,22 @@ def is_super_admin():
         current_user.is_authenticated
         and current_user.has_effective_role(SUPER_ADMIN)
     )
+
+
+def is_master_data_admin():
+    """基础字典/自定义字段维护资格：超管，或被授权的管理员。
+
+    授权点 ``admin.master_data`` 只能由超管下发/收回；普通业务人员即使能进
+    字段列表页（使用字段），也改不了定义。这里做成本地导入，避免 decorators
+    在应用启动早期与 models/context_factory 形成循环依赖。
+    """
+    if is_super_admin():
+        return True
+    if not current_user.is_authenticated:
+        return False
+    from domain.context import PermissionCode
+    from utils.context_factory import build_permission_context
+
+    return build_permission_context(current_user).has_grant(
+        PermissionCode.ADMIN_MASTER_DATA
+    )

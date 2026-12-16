@@ -28,8 +28,9 @@ from extensions import db  # noqa: E402
 from models import (Customer, Dept, ExternalIdMap, OpLog, Permission,  # noqa: E402
                     Role, SampleMail, User, set_setting)
 from blueprints.samples import (FOLLOWUP_DONE, FOLLOWUP_IN_PROGRESS,  # noqa: E402
-                                FOLLOWUP_NO_NEED, FOLLOWUP_STATUSES,
-                                FOLLOWUP_UNHANDLED)
+                                FOLLOWUP_NO_NEED, FOLLOWUP_RECEIVED,
+                                FOLLOWUP_STATUSES, FOLLOWUP_TERMINAL,
+                                FOLLOWUP_TESTING, FOLLOWUP_UNHANDLED)
 
 DEPT1 = "P2F销售一部"
 DEPT2 = "P2F销售二部"
@@ -171,6 +172,10 @@ class SampleFollowupBase(unittest.TestCase):
 
     def setUp(self):
         db.session.rollback()
+        # 先清子表，避免上一轮残留明细触发外键约束（脏库可重跑）
+        from models import SampleCommunication, SampleExpressItem
+        SampleCommunication.query.delete(synchronize_session=False)
+        SampleExpressItem.query.delete(synchronize_session=False)
         SampleMail.query.delete()
         OpLog.query.filter(OpLog.object_type == "样品快递").delete(
             synchronize_session=False)
@@ -417,13 +422,15 @@ class TestFollowupPermission(SampleFollowupBase):
         for status in FOLLOWUP_STATUSES:
             self.assertIn(status, body)
 
-    def test_10_followup_enum_is_four_values(self):
-        """处理状态枚举口径：未处理 / 跟进中 / 已处理 / 无需处理。"""
+    def test_10_followup_enum_is_seven_values(self):
+        """处理状态枚举口径（2026-12-16 客户答复扩充）：
+        未处理 / 跟进中 / 已收件 / 检测中 / 已处理 / 无需处理 / 测试终结。"""
         self.assertEqual(set(FOLLOWUP_STATUSES), {
             FOLLOWUP_UNHANDLED, FOLLOWUP_IN_PROGRESS,
-            FOLLOWUP_DONE, FOLLOWUP_NO_NEED,
+            FOLLOWUP_RECEIVED, FOLLOWUP_TESTING, FOLLOWUP_DONE,
+            FOLLOWUP_NO_NEED, FOLLOWUP_TERMINAL,
         })
-        self.assertEqual(len(FOLLOWUP_STATUSES), 4)
+        self.assertEqual(len(FOLLOWUP_STATUSES), 7)
 
 
 if __name__ == "__main__":

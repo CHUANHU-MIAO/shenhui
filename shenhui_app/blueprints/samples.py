@@ -34,7 +34,7 @@ from decorators import module_permission
 from domain import sample as sample_rules
 from domain.context import GM, SUPER
 from extensions import db
-from models import SampleMail, SampleReconcileLog
+from models import SampleCommunication, SampleMail, SampleReconcileLog
 from services import dingtalk_sync_service as sync_svc
 from services import sample_service
 from utils.audit import write_log
@@ -47,11 +47,20 @@ bp = Blueprint("samples", __name__)
 # 审批仍在钉钉端进行，本系统只维护业务侧处理进度。枚举值见交付说明「待确认项」。
 FOLLOWUP_UNHANDLED = "未处理"
 FOLLOWUP_IN_PROGRESS = "跟进中"
+FOLLOWUP_RECEIVED = "已收件"       # 2026-12-16 客户答复：触发「提醒更新状态」
+FOLLOWUP_TESTING = "检测中"
 FOLLOWUP_DONE = "已处理"
 FOLLOWUP_NO_NEED = "无需处理"
+FOLLOWUP_TERMINAL = "测试终结"     # 终结后停止提醒
 FOLLOWUP_STATUSES = (
-    FOLLOWUP_UNHANDLED, FOLLOWUP_IN_PROGRESS, FOLLOWUP_DONE, FOLLOWUP_NO_NEED,
+    FOLLOWUP_UNHANDLED, FOLLOWUP_IN_PROGRESS, FOLLOWUP_RECEIVED,
+    FOLLOWUP_TESTING, FOLLOWUP_DONE, FOLLOWUP_NO_NEED, FOLLOWUP_TERMINAL,
 )
+# 需提醒业务人员继续更新状态的中间状态（终结/无需处理/已处理不提醒）
+REMIND_STATUSES = (FOLLOWUP_RECEIVED, FOLLOWUP_TESTING)
+# 手工补录来源标注与审批状态（不审批）
+MANUAL_SOURCE = "手工添加"
+MANUAL_APPROVAL_STATUS = "手工补录"
 
 
 def _ctx():
@@ -129,6 +138,7 @@ def _list_context(ctx):
         "can_link": current_user.has_permission("customer", "edit"),
         "can_followup": current_user.has_permission("customer", "edit"),
         "can_reconcile": ctx.role in (GM, SUPER),
+        "reminder_count": len(sample_service.pending_reminders(current_user, ctx)),
         "back_url": request.full_path.rstrip("?"),
     }
 
@@ -185,12 +195,94 @@ def save_followup(sid):
     before = row.followup_status or FOLLOWUP_UNHANDLED
     row.followup_status = status
     row.followup_note = _append_followup_note(row.followup_note, note, stamp, operator)
+    # 测试终结标记：状态设为「测试终结」即停止提醒；退出该状态则恢复提醒。
+    terminal_now = status == FOLLOWUP_TERMINAL
+    if row.followup_terminal != terminal_now:
+        sample_service.set_followup_terminal(row, terminal_now, current_user)
+        db.session.expire(row, ["followup_terminal"])
     write_log(
         "更新跟踪状态", "样品快递", row.process_instance_id,
-        f"处理状态：{before} → {status}；追加标注：{note or '（无）'}",
+        f"处理状态：{before} → {status}；追加标注：{note or '（无）'}；"
+        f"测试终结：{'是' if terminal_now else '否'}",
     )
     db.session.commit()
-    flash("跟踪信息已保存", "success")
+    flash("跟踪信息已保存" + ("（样品测试已终结，不再提醒）" if terminal_now else ""), "success")
+    return redirect(next_url)
+
+
+@bp.route("/samples/manual", methods=["GET", "POST"])
+@login_required
+@module_permission("sample", "edit")
+def manual_create():
+    """不审批的手工补录（客户答复 §三-2）：简化录入一条来源「手工添加」的记录。
+
+    只录入不审批；来源与钉钉同步明确区分。关联客户可选，关联走与人工关联相同的
+    数据范围校验。关键写操作留痕。
+    """
+    ctx = _ctx()
+    if request.method == "POST":
+        try:
+            row = sample_service.create_manual(request.form, current_user, ctx)
+        except PermissionError:
+            abort(403)
+        except ValueError as exc:
+            flash(str(exc), "error")
+        else:
+            flash(
+                f"已手工补录样品「{row.sample_name}」（来源：手工添加，无需审批）",
+                "success",
+            )
+            return redirect(url_for("samples.list_samples"))
+    return render_template(
+        "sample_manual.html",
+        followup_statuses=FOLLOWUP_STATUSES,
+        candidates=sample_service.candidate_customers(ctx, ""),
+    )
+
+
+@bp.route("/samples/<int:sid>/communication", methods=["POST"])
+@login_required
+@module_permission("sample", "edit")
+def add_communication(sid):
+    """登记沟通记录（客户答复 §三-2）：只增不改，留操作人/时间。"""
+    ctx = _ctx()
+    row = _scoped_sample_or_404(sid, ctx)
+    content = (request.form.get("content") or "").strip()
+    next_url = (request.form.get("next") or "").strip()
+    if not next_url.startswith("/samples") or next_url.startswith("//"):
+        next_url = url_for("samples.list_samples")
+    try:
+        sample_service.add_communication(row, content, current_user)
+    except ValueError as exc:
+        flash(str(exc), "error")
+    else:
+        flash("沟通记录已保存", "success")
+    return redirect(next_url)
+
+
+@bp.route("/samples/reminders")
+@login_required
+@module_permission("sample", "view")
+def reminders():
+    """状态提醒清单：已收件/检测中但未终结，提醒业务人员更新状态。"""
+    ctx = _ctx()
+    rows = sample_service.pending_reminders(current_user, ctx)
+    return render_template("samples_reminders.html", rows=rows)
+
+
+@bp.route("/samples/<int:sid>/terminal", methods=["POST"])
+@login_required
+@module_permission("sample", "edit")
+def toggle_terminal(sid):
+    """显式标记/取消测试终结（独立于状态列，便于「其它状态」也停止提醒）。"""
+    ctx = _ctx()
+    row = _scoped_sample_or_404(sid, ctx)
+    terminal = request.form.get("terminal") == "1"
+    sample_service.set_followup_terminal(row, terminal, current_user)
+    flash("测试终结标记已更新" + ("，已停止提醒" if terminal else "，已恢复提醒"), "success")
+    next_url = (request.form.get("next") or "").strip()
+    if not next_url.startswith("/samples") or next_url.startswith("//"):
+        next_url = url_for("samples.reminders")
     return redirect(next_url)
 
 

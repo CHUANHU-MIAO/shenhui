@@ -71,7 +71,8 @@ MODULE_SET_EXPAND_REVISION = "0028_module_set_expand"
 CUSTOMER_MARKET_REVISION = "0029_customer_market"
 MATERIALIZE_PRIMARY_REVISION = "0030_materialize_primary_role"
 USER_ROLES_CASCADE_REVISION = "0031_user_roles_fk_cascade"
-HEAD_REVISION = USER_ROLES_CASCADE_REVISION
+REQUIREMENT_BATCH2_REVISION = "0032_requirement_batch2"
+HEAD_REVISION = REQUIREMENT_BATCH2_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -123,6 +124,7 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     CUSTOMER_MARKET_REVISION,  # 0029_customer_market
     MATERIALIZE_PRIMARY_REVISION,  # 0030_materialize_primary_role
     USER_ROLES_CASCADE_REVISION,  # 0031_user_roles_fk_cascade
+    REQUIREMENT_BATCH2_REVISION,  # 0032_requirement_batch2
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -505,6 +507,13 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "sample_mails.customer_tax_no / followup_status / followup_note / "
                     "custom_field_values.value_json（原生 PostgreSQL IF NOT EXISTS 幂等加列，"
                     "无数据回填，旧字段保留）",
+                )
+            if probe.revision == USER_ROLES_CASCADE_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0031，执行 0032 的需求批次：联系人微信/其他联系方式、"
+                    "客户产品大类筛分列、档案可见范围+动作权限（默认 baseline/inherit 零收窄）、"
+                    "样品来源标注（存量回填钉钉同步）+测试终结标记+沟通记录表",
                 )
             if probe.revision == MATERIALIZE_PRIMARY_REVISION:
                 return (

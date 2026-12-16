@@ -6,7 +6,7 @@ domain 层不触库、不触 HTTP。PermissionGrant 的加载由 `utils/context_
 权限码闭集与严格模式（PK-02，施工包-权限与数据范围-V1.3 §PK-02）
 ----------------------------------------------------------------
 - **单一真源**：权限码只登记在 Python 里 —— 本文件的 `PermissionCode` 常量
-  （14 个）加 :data:`EXTRA_PERMISSION_CODES`（其它模块显式登记的编码，当前只有
+  （17 个）加 :data:`EXTRA_PERMISSION_CODES`（其它模块显式登记的编码，当前只有
   ``agent.customer_agent``）。一期**闭集**（客户清单 **C8** 建议默认）：不开放
   客户自定义新增，因此不建权限码表、不允许任意字符串。
 - **严格模式**（yudao B7 / 客户清单 B17）：`has_grant()` 与上下文构造都会先过
@@ -71,6 +71,8 @@ class PermissionCode:
     CUSTOMER_EDIT_DEPT = "customer.edit.dept"
     CUSTOMER_EDIT_ALL = "customer.edit.all"
     CUSTOMER_FOLLOWUP = "customer.followup"
+    CUSTOMER_FOLLOWUP_CORRECT = "customer.followup_correct"
+    CUSTOMER_FOLLOWUP_VOID = "customer.followup_void"
     CUSTOMER_TRANSFER = "customer.transfer"
     CUSTOMER_TRANSFER_CROSS_DEPT = "customer.transfer.cross_dept"
     CUSTOMER_RELEASE = "customer.release"
@@ -78,6 +80,8 @@ class PermissionCode:
     CUSTOMER_APPROVE_CLAIM = "customer.approve_claim"
     CUSTOMER_EXPORT = "customer.export"
     CUSTOMER_DELETE = "customer.delete"
+    # 授权管理员：基础字典与自定义字段定义维护（超管天然拥有）。
+    ADMIN_MASTER_DATA = "admin.master_data"
 
 
 # ---------------------------------------------------------------- 权限码闭集（PK-02）

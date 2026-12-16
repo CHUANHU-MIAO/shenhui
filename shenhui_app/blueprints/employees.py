@@ -7,6 +7,7 @@ from flask import (Blueprint, abort, flash, redirect, render_template, request,
 from flask_login import current_user, login_required
 
 from decorators import module_permission
+from domain.context import GM, SUPER, role_of
 from extensions import db
 from models import Employee, Dept, ExportLog, User
 from domain import people_ops as rules
@@ -48,6 +49,10 @@ def list_employees():
         issued={v for u in User.query.all()
                 for v in (u.username, u.employee_no) if v},
         checklist=rules.HANDOVER_CHECKLIST,
+        _handover_visible=(
+            current_user.has_permission("dept", "edit")
+            or role_of(current_user) in (SUPER, GM)
+        ),
     )
 
 
