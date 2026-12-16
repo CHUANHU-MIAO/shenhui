@@ -177,40 +177,62 @@ def can_offboard(target):
 @login_required
 @account_admin_required
 def admin_home():
-    """一级页面只放账号与部门；权限矩阵挪到 /admin/permissions 二级页。"""
+    """账号管理（复审后导航拆分：部门管理独立到 /admin/departments）。
+
+    权限矩阵已下线（收敛为角色管理）；本页只负责账号清单与新增/编辑/停用。
+    """
     depts = Dept.query.order_by(Dept.sort, Dept.id).all()
-    user_counts = {
-        dept_id: count for dept_id, count in
-        db.session.query(User.dept_id, db.func.count(User.id)).group_by(User.dept_id)
-    }
     return render_template(
         "admin.html",
         users=visible_users_query().order_by(User.id).all(),
         roles=Role.query.order_by(Role.id).all(),
         manageable_roles=manageable_roles(),
         depts=depts,
-        # P2-01：部门管理页内部按企业层级展示多级部门树（父子相邻 + 缩进层级）。
-        dept_rows=_dept_tree_rows(depts),
-        # 上级部门下拉候选：每位部门的候选都排除自身及其后代，杜绝选出环。
-        dept_parent_options={d.id: _dept_parent_options(d.id, depts) for d in depts},
-        user_counts=user_counts,
-        dept_type_labels=DEPT_TYPE_LABELS,
-        dept_type_of={d.id: dept_perms.normalize_type(d.dept_type) for d in depts},
         is_super=is_super_admin(),
         is_dept_admin=is_dept_admin(),
-        # P2-01：负责人区块已并入部门管理同一页面（表格下方），并新增负责人
-        # 展示列；总经理进不了 /admin，仍走 /admin/dept-leaders 兼容页，
-        # 两边共用同一份 dept_leader_service 与 set_dept_leader 路由。
-        can_set_dept_leader=can_set_dept_leader(),
-        leader_candidates=(
-            User.query.filter_by(status=USER_STATUS_ACTIVE).order_by(User.id).all()
-            if can_set_dept_leader() else []
-        ),
         scoped_admin=bool(
             not is_super_admin()
             and is_dept_admin()
             and current_user.has_permission("dept", "view")
         ),
+    )
+
+
+@bp.route("/admin/departments")
+@login_required
+@account_admin_required
+def departments_page():
+    """部门管理（2026-12-16 复审导航拆分）：只维护部门组织信息。
+
+    与账号管理（/admin）分离；部门经理由角色管理指定（用户决策：不再单独
+    维护「部门负责人」指派入口），页面展示各部门经理角色成员，权限按角色
+    分配。dept.leader_id 历史字段保留不删（AGENTS §5），不再作为判定口径。
+    """
+    depts = Dept.query.order_by(Dept.sort, Dept.id).all()
+    user_counts = {
+        dept_id: count for dept_id, count in
+        db.session.query(User.dept_id, db.func.count(User.id)).group_by(User.dept_id)
+    }
+    # 各部门的「部门经理」角色成员（部门负责人与部门经理角色统一后的展示口径）
+    from models import UserRole
+    mgr_role = Role.query.filter_by(name="部门经理").first()
+    dept_managers: dict[int, list] = {}
+    if mgr_role is not None:
+        for ur in UserRole.query.filter_by(role_id=mgr_role.id, enabled=True).all():
+            u = db.session.get(User, ur.user_id)
+            if u is not None and u.status == USER_STATUS_ACTIVE:
+                dept_managers.setdefault(u.dept_id, []).append(u)
+    return render_template(
+        "admin_departments.html",
+        depts=depts,
+        dept_rows=_dept_tree_rows(depts),
+        dept_parent_options={d.id: _dept_parent_options(d.id, depts) for d in depts},
+        user_counts=user_counts,
+        dept_type_labels=DEPT_TYPE_LABELS,
+        dept_type_of={d.id: dept_perms.normalize_type(d.dept_type) for d in depts},
+        dept_managers=dept_managers,
+        is_super=is_super_admin(),
+        is_dept_admin=is_dept_admin(),
     )
 
 
@@ -925,18 +947,15 @@ def _leader_redirect(origin):
 @login_required
 @dept_leader_required
 def dept_leaders_page():
-    """部门负责人维护页（仅总经理与超管）。
+    """部门负责人页已下线（2026-12-16 客户决策）。
 
-    独立页面而不是并进 ``/admin``：``/admin`` 由 ``account_admin_required`` 把关，
-    只放超管与部门经理，总经理进不去。负责人改的是**数据范围**（「我负责的部门
-    及子部门」），必须让总经理能直接维护。
+    「部门负责人」与「部门经理」角色统一：部门的负责人即其部门经理角色
+    成员，由「系统设置 → 角色管理」指定（账号编辑可变更角色，形成
+    员工 → 部门经理的提升通道）。旧链接统一跳转部门管理页；
+    ``depts.leader_id`` 历史字段与 set_dept_leader 路由保留（AGENTS §5，
+    存量数据兼容），不再作为判定口径，也不在页面暴露指派入口。
     """
-    return render_template(
-        "admin_dept_leaders.html",
-        depts=Dept.query.order_by(Dept.sort, Dept.id).all(),
-        leader_candidates=_leader_candidates(),
-        is_super=is_super_admin(),
-    )
+    return redirect(url_for("admin.departments_page"))
 
 
 @bp.route("/admin/depts/<int:did>/leader", methods=["POST"])

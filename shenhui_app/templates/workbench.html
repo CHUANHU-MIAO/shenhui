@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}{{ '审批中心' if tab == 'approvals' else '工作台' }}{% endblock %}
-{% block crumb %}<span>工作台</span><i>/</i><b>{{ '审批中心' if tab == 'approvals' else '今日工作' }}</b>{% endblock %}
+{% block title %}{{ '审批中心' if tab == 'approvals' else '首页' }}{% endblock %}
+{% block crumb %}<span>首页</span><i>/</i><b>{{ '审批中心' if tab == 'approvals' else '今日工作' }}</b>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/workbench.css') }}">
 

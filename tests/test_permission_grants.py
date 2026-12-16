@@ -554,10 +554,15 @@ class GrantRouteTest(PermissionGrantBase):
             self.assertEqual(self._grant_rows(), [])
 
     def test_05_admin_page_entry_visible_only_for_super(self):
-        super_body = self.super_client.get("/admin").get_data(as_text=True)
-        self.assertIn("/admin/grants", super_body, "超管在后台看得到授权点入口")
-        mgr_body = self._client(self.ids["mgr"]).get("/admin").get_data(as_text=True)
-        self.assertNotIn("/admin/grants", mgr_body, "部门经理不显示（且直达 403）")
+        """2026-12-16 导航重组：授权点入口统一在「系统设置」组，随角色显隐。"""
+        super_nav = self._extract_nav(self.super_client.get("/admin"))
+        self.assertIn("/admin/grants", super_nav, "超管在系统设置组看得到授权点入口")
+        mgr_nav = self._extract_nav(self._client(self.ids["mgr"]).get("/admin"))
+        self.assertNotIn("/admin/grants", mgr_nav, "部门经理不显示（且直达 403）")
+
+    def _extract_nav(self, resp):
+        html = resp.get_data(as_text=True)
+        return html.split('<nav>', 1)[1].split('</nav>', 1)[0]
 
     def test_06_admin_page_still_renders_without_blueprint_registered(self):
         """app.py 尚未接入时的安全性：入口变量缺失 → 隐藏，而不是 url_for 崩成 500。

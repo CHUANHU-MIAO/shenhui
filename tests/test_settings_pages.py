@@ -58,16 +58,16 @@ class SettingsPagesTest(unittest.TestCase):
     def test_sidebar_subnav_collapses_by_default(self):
         """只有系统设置带二级导航：默认收起，进入设置页或点击父项才展开。"""
         html = self.client.get("/workbench").get_data(as_text=True)
-        self.assertIn('data-nav-toggle="system" aria-expanded="false"', html)
+        self.assertIn('data-nav-toggle="settings" aria-expanded="false"', html)
         match = re.search(
-            r'data-nav-toggle="system".*?<div class="subnav"([^>]*)>', html, re.S)
+            r'data-nav-toggle="settings".*?<div class="subnav"([^>]*)>', html, re.S)
         self.assertIsNotNone(match)
         self.assertIn("hidden", match.group(1))
 
         html = self.client.get("/settings/ai").get_data(as_text=True)
-        self.assertIn('data-nav-toggle="system" aria-expanded="true"', html)
+        self.assertIn('data-nav-toggle="settings" aria-expanded="true"', html)
         match = re.search(
-            r'data-nav-toggle="system".*?<div class="subnav"([^>]*)>', html, re.S)
+            r'data-nav-toggle="settings".*?<div class="subnav"([^>]*)>', html, re.S)
         self.assertIsNotNone(match)
         self.assertNotIn("hidden", match.group(1))
 

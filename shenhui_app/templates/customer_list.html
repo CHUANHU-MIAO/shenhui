@@ -1,26 +1,31 @@
 {% extends "base.html" %}
-{% block title %}客户维护{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><b>客户档案</b>{% endblock %}
+{% block title %}{{ '客户管理' if g.get('manage_view', True) else '客户维护' }}{% endblock %}
+{% block crumb %}{% if g.get('manage_view', True) %}<span>资料管理</span><i>/</i><b>客户管理</b>{% else %}<span>业务管理</span><i>/</i><b>客户维护</b>{% endif %}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/customer_list.css') }}">
 
 <div class="page-head">
   <div>
-    <h1>客户维护</h1>
+    <h1>{{ '客户管理' if g.get('manage_view', True) else '客户维护' }}</h1>
     <div class="sub">共 <b>{{ total }}</b> 家客户{% if has_filter %} · 已按筛选条件过滤{% endif %}</div>
   </div>
   <div class="act">
     {% if current_user.has_permission('customer','edit') %}
     <a class="btn ghost" href="{{ url_for('custom_fields.list_fields') }}" title="增删客户的扩展字段">字段设置</a>
+    {% if g.get('manage_view', True) %}
     <a class="btn ghost" href="{{ url_for('customers.import_customers') }}">批量导入</a>
     {% endif %}
     {# D44：导出受「导出授权」约束（协办人默认不可导出），无授权时不渲染入口；
-       服务端 export_customers 仍会独立 403，前端只是配合（AGENTS §2.3）。 #}
-    {% if can_export %}
+       服务端 export_customers 仍会独立 403，前端只是配合（AGENTS §2.3）。
+       复审导航重组：导出/批量导入/新建统一收口到「资料管理→客户管理」，
+       业务维护视图（g.manage_view=False）不渲染这些入口。 #}
+    {% set _manage = g.get('manage_view', True) %}
+    {% if _manage and can_export %}
     <a class="btn ghost" href="{{ url_for('customers.export_customers', **filters) }}">导出 Excel</a>
     {% endif %}
-    {% if current_user.has_permission('customer','edit') %}
+    {% if _manage and current_user.has_permission('customer','edit') %}
     <a class="btn" href="{{ url_for('customers.new_customer') }}" onclick="shOpen('{{ url_for('customers.new_customer') }}?embed=1','新建客户');return false">+ 新建客户</a>
+    {% endif %}
     {% endif %}
   </div>
 </div>
@@ -167,7 +172,7 @@
   <button class="btn ghost sm" type="button" data-bulk-toggle>全选 / 反选</button>
   <div class="grow"></div>
   {% if can_export %}
-  <a class="btn sm" href="/customers/export" data-bulk-export>导出选中</a>
+  {% if g.get('manage_view', True) %}<a class="btn sm" href="/customers/export" data-bulk-export>导出选中</a>{% endif %}
   {% endif %}
   <a class="btn ghost sm"
      href="/crm/transfer/batch"

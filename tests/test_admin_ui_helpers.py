@@ -42,20 +42,25 @@ class AdminUiHelpersTest(unittest.TestCase):
 
     # ------------------------------------------------------- 管理页：搜索 + 折叠
     def test_admin_cards_have_search_and_collapse(self):
+        """2026-12-16 导航拆分：/admin=账号管理（userTable）；deptTable 在部门管理页。"""
         html = self.client.get("/admin").get_data(as_text=True)
-
-        for table_id in ("userTable", "deptTable"):
+        for table_id in ("userTable",):
             with self.subTest(table=table_id):
                 self.assertIn('data-card-search="%s"' % table_id, html)
                 self.assertIn('data-card-toggle="%s"' % table_id, html)
                 self.assertIn('id="%s" data-collapse="3"' % table_id, html)
+        dept_html = self.client.get("/admin/departments").get_data(as_text=True)
+        self.assertIn('data-card-search="deptTable"', dept_html)
+        self.assertIn('data-card-toggle="deptTable"', dept_html)
+        self.assertIn('id="deptTable" data-collapse="3"', dept_html)
 
         # 无匹配占位行存在（由 JS 按筛选结果显隐），表头保留
         self.assertIn("没有匹配的记录", html)
         self.assertIn("<thead>", html)
 
-        # 每行都带过滤文本（账号：工号/姓名/部门/角色；部门：部门名/负责人）
-        self.assertGreaterEqual(html.count('data-filter="'), 2)
+        # 每行都带过滤文本（账号：工号/姓名/部门/角色；部门：部门名/上级/简介）
+        self.assertGreaterEqual(html.count('data-filter="'), 1)
+        self.assertGreaterEqual(dept_html.count('data-filter="'), 1)
         self.assertRegex(html, r'data-filter="[^"]+"')
 
     def test_admin_page_loads_cards_script(self):

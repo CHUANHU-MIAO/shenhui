@@ -215,7 +215,8 @@ class TestDeptTreeView(DeptEnhanceBase):
         root_id = self.make_dept("ROOT-页面")
         self.make_dept("CHILD-页面", parent_id=root_id, desc="页面职能")
         client = self.login_admin()
-        html = client.get("/admin").get_data(as_text=True)
+        # 2026-12-16 导航拆分：部门树在「资料管理 → 部门管理」页
+        html = client.get("/admin/departments").get_data(as_text=True)
         self.assertIn("部门（按组织层级）", html)
         self.assertIn("职能简介", html)
         self.assertIn("上级部门", html)

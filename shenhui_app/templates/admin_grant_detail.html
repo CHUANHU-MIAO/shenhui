@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}授权点下发 · {{ subject_kind_label }} · {{ subject_name }}{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">成员管理</a><i>/</i><a href="{{ grants_nav_home }}">授权点下发</a><i>/</i><b>{{ subject_kind_label }} · {{ subject_name }}</b>{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><span>权限设置</span><i>/</i><a href="{{ grants_nav_home }}">成员授权</a><i>/</i><b>{{ subject_kind_label }} · {{ subject_name }}</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}公共客户池{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><b>公共客户池</b>{% endblock %}
+{% block crumb %}<span>业务管理</span><i>/</i><b>公共客户池</b>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/pool_claims.css') }}">
 {% set _pool_exporter = current_user.is_authenticated and current_user.role

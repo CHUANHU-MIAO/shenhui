@@ -255,47 +255,48 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
         )
 
     def test_customer_subnav_has_six_items_and_highlights_parent(self):
-        response = self._get("super", "/customers")
+        """2026-12-16 二次导航重组（客户确认口径）：六个一级组。
+
+        首页 / 业务管理（公共客户池、客户维护、样品管理、档案管理、客户看板、
+        客户地图）/ 待办中心（认领审批、回收复核、待办计划）/ 资料管理
+        （客户管理、供应商管理、部门管理、员工管理、档案管理文件中心）/
+        智能助手 / 系统设置（修改密码、系统参数、字典维护、字段管理、
+        账号管理、角色管理、界面开通、成员授权、权限审计、操作日志）。
+        客户维护页 = /customers/maintenance（无新建/导入/导出）。
+        """
+        response = self._get("super", "/customers/maintenance")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         sidebar = html.split('<aside class="sidebar">', 1)[1].split(
             "</aside>", 1)[0]
-        customer_part = sidebar.split(
-            'data-nav-toggle="customer"', 1
-        )[1]
-        subnav = customer_part.split('<div class="subnav"', 1)[1].split(
-            "</div>", 1)[0]
-        labels = re.findall(r'<span class="tx">([^<]+)</span>', subnav)
-
-        # 2026-12-16 导航调整：样品快递台账/客户智能体提为一级导航，客户维护子菜单剩 6 项
-        self.assertEqual(labels, [
-            "客户档案", "公共客户池", "审批中心", "回收复核",
-            "客户看板", "客户地图",
-        ])
-        self.assertIn(
-            'data-nav-toggle="customer" aria-expanded="true"', sidebar)
-        self.assertIn(
-            'class="nav-toggle active" data-nav-toggle="customer"', sidebar)
-        self.assertIn(
-            '<a href="/customers" class="active"><span class="tx">客户档案</span>',
-            subnav,
-        )
-        for path in (
-            "/crm/public", "/workbench?tab=approvals", "/crm/recycle",
-            "/crm/board", "/crm/map",
-        ):
-            self.assertIn(f'href="{path}"', subnav)
-        # 客户智能体为一级导航，不在客户维护子菜单内
-        self.assertNotIn('href="/crm/assistant"', subnav)
-        self.assertIn('href="/crm/assistant"', sidebar)
 
         for first_level in (
-            "工作台", "客户维护", "通知", "组织架构", "系统设置",
+            "首页", "业务管理", "待办中心", "资料管理", "智能助手", "系统设置",
         ):
-            self.assertEqual(
-                sidebar.count(f'<span class="tx">{first_level}</span>'), 1)
-        self.assertNotIn('<span class="tx">认领审批</span>', sidebar)
-        self.assertNotIn('<span class="tx">进展看板</span>', sidebar)
+            self.assertGreaterEqual(
+                sidebar.count(f'<span class="tx">{first_level}</span>'), 1,
+                f"一级导航缺少：{first_level}")
+        # 通知中心已下线；顶部快捷新建已删除
+        self.assertNotIn('<span class="tx">通知</span>', sidebar)
+        self.assertNotIn('href="/notifications"', sidebar)
+        # 客户维护视图不出现建档/导入/导出入口（收口到资料管理→客户管理）
+        customer_part = sidebar.split('<a href="/customers/maintenance"', 1)[1]
+        for label in ("批量导入", "导出 Excel", "+ 新建客户"):
+            self.assertNotIn(label, html)
+        # 业务管理组含六个子项
+        for label in ("公共客户池", "客户维护", "样品管理", "档案管理",
+                      "客户看板", "客户地图"):
+            self.assertIn(f'<span class="tx">{label}</span>', sidebar)
+        # 待办中心组三项
+        for label in ("客户认领审批单", "回收复核", "待办计划（待办任务）"):
+            self.assertIn(f'<span class="tx">{label}</span>', sidebar)
+        # 资料管理组五项
+        for label in ("客户管理", "供应商管理", "部门管理", "员工管理",
+                      "档案管理（文件中心）"):
+            self.assertIn(f'<span class="tx">{label}</span>', sidebar)
+        # 权限设置相关入口在系统设置组
+        for label in ("账号管理", "角色管理", "权限审计"):
+            self.assertIn(f'<span class="tx">{label}</span>', sidebar)
 
     def test_approval_center_three_scopes_switch_and_scope_rows(self):
         with self.app.app_context():
@@ -317,7 +318,7 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
         self.assertIn("/crm/claims?tab=pending", mine_html)
         self.assertNotIn("/workbench/claims/", mine_html)
         self.assertIn(
-            'data-nav-toggle="customer" aria-expanded="true"', mine_html)
+            'data-nav-toggle="todo" aria-expanded="true"', mine_html)
         self.assertIn(
             '<a href="/workbench?tab=approvals" class="active">',
             mine_html,

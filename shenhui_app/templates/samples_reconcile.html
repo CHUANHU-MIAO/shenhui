@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}对账与补数记录 · 样品快递{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('samples.list_samples') }}">样品快递台账</a><i>/</i><b>对账与补数</b>{% endblock %}
+{% block crumb %}<span>业务管理</span><i>/</i><a href="{{ url_for('samples.list_samples') }}">样品管理</a><i>/</i><b>对账与补数</b>{% endblock %}
 {% block content %}
 
 {# V1.3 L873-876：每日对比最近 7 天完整性，缺失自动补拉；差异写补数日志，

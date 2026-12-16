@@ -782,6 +782,13 @@ def delete_customer_saved_view():
 @login_required
 @module_permission("customer", "view")
 def list_customers():
+    """客户管理（2026-12-16 导航重组·资料管理视图，含建档/导入/导出全功能）。
+
+    业务维护视图（/customers/maintenance）复用本逻辑，模板按请求路径
+    区分：仅 /customers 自身渲染建档/导入/导出入口。
+    """
+    from flask import g
+    g.manage_view = request.path == "/customers"
     from sqlalchemy import func
     from models import Customer, Dept, User
     role = role_of(current_user)
@@ -948,6 +955,19 @@ def new_customer():
     for msg in file_errors:
         flash(msg, "error")
     return redirect(url_for("customers.customer_detail", cid=customer.id))
+
+
+@bp.route("/customers/maintenance")
+@login_required
+@module_permission("customer", "view")
+def list_maintenance():
+    """客户维护（2026-12-16 导航重组·业务管理视图）。
+
+    与资料管理→客户管理（list_customers，含建档/批量导入/导出）共用同一
+    列表逻辑与数据范围；模板按请求路径判定 ``g.manage_view``：本路径隐藏
+    新建/批量导入/导出入口，只保留日常维护、跟进、归属、移交等业务操作。
+    """
+    return list_customers()
 
 
 @bp.route("/customers/<int:cid>")

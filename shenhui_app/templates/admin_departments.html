@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}部门管理{% endblock %}
+{% block crumb %}<span>资料管理</span><i>/</i><b>部门管理</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>部门管理</h1>
+    <span class="muted small">只维护部门组织信息（上级部门 / 职能简介 / 排序 / 状态）；部门经理由「系统设置 → 角色管理」中的角色指定，权限按角色分配。</span>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-titlerow">
+    <h2>部门管理 </h2>
+    <div class="card-tools">
+      <input type="search" data-card-search="deptTable" placeholder="搜索部门" aria-label="搜索部门">
+      <button class="btn ghost sm" type="button" data-card-toggle="deptTable" aria-expanded="false">展开全部（{{ depts|length }}）</button>
+    </div>
+  </div>
+  <div class="tbl-wrap"><table id="deptTable" data-collapse="3">
+    <thead><tr><th>部门（按组织层级）</th><th style="width:110px">类型</th><th style="width:120px">上级部门</th><th style="width:180px">职能简介</th><th style="width:70px">排序</th><th style="width:80px">状态</th><th style="width:70px">账号数</th><th style="width:120px">部门经理</th><th style="width:88px"></th></tr></thead>
+    <tbody>
+      {% for d, level in dept_rows %}<tr data-filter="{{ d.name }} {{ d.parent.name if d.parent else '' }} {{ d.function_desc or '' }} " data-depth="{{ level }}" data-parent="{{ d.parent.id if d.parent else '' }}" data-dept-row="{{ d.id }}">
+        <td class="nowrap" style="padding-left:{{ 10 + level * 18 }}px"><span class="dept-fold" data-fold="{{ d.id }}" style="cursor:pointer;display:none;margin-right:4px;color:var(--ink-3)">▾</span>{% if level %}<span class="muted">└─ </span>{% endif %}<b>{{ d.name }}</b></td>
+        <td class="nowrap">{{ dept_type_labels[dept_type_of[d.id]] }}</td>
+        <td class="nowrap muted">{{ d.parent.name if d.parent else '—' }}</td>
+        <td class="muted small" title="{{ d.function_desc or '' }}">{{ (d.function_desc or '—')|truncate(24, true) }}</td>
+        <td class="num">{{ d.sort }}</td>
+        <td><span class="badge {{ 'ok' if d.status=='启用' else 'danger' }}">{{ d.status }}</span></td>
+        <td class="num">{{ user_counts.get(d.id, 0) }}</td>
+        <td class="nowrap muted small">{% for u in dept_managers.get(d.id, []) %}{{ u.real_name }}{% if not loop.last %}、{% endif %}{% endfor %}{% if not dept_managers.get(d.id) %}未指派（由角色管理指定）{% endif %}</td>
+        <td class="actions nowrap">
+          <details>
+            <summary class="btn link sm">管理</summary>
+            <form method="post" action="{{ url_for('admin.edit_dept', did=d.id) }}" class="mt8">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <div class="form-grid cols-2">
+                <div class="field"><label>部门名称</label><input name="name" value="{{ d.name }}" required></div>
+                <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}"></div>
+                <div class="field"><label>上级部门</label><select name="parent_id">
+                  <option value="">— 顶级部门 —</option>
+                  {% for p in dept_parent_options[d.id] %}<option value="{{ p.id }}" {{ 'selected' if p.id==d.parent_id }}>{{ p.name }}</option>{% endfor %}
+                </select></div>
+                {% if is_super %}<div class="field"><label>部门类型</label><select name="dept_type">{% for k, label in dept_type_labels.items() %}<option value="{{ k }}" {{ 'selected' if k==dept_type_of[d.id] }}>{{ label }}</option>{% endfor %}</select></div>{% endif %}
+                <div class="field" style="grid-column:1 / -1"><label>职能简介</label><textarea name="function_desc" rows="2" placeholder="该部门的主要职责">{{ d.function_desc or '' }}</textarea></div>
+              </div><button class="btn sm mt8" type="submit">保存</button>
+            </form>
+            {% if is_super %}
+            <div class="row-acts">
+              <form method="post" action="{{ url_for('admin.toggle_dept', did=d.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用部门' if d.status=='启用' else '启用部门' }}</button></form>
+              <form method="post" action="{{ url_for('admin.delete_dept', did=d.id) }}" onsubmit="return confirm('确认删除部门 {{ d.name }}？仍被引用的部门无法删除。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除部门</button></form>
+            </div>
+            {% endif %}
+          </details>
+        </td></tr>
+      {% endfor %}
+      <tr class="filter-empty" data-empty-row hidden><td colspan="9" class="muted small">没有匹配的记录</td></tr>
+    </tbody></table></div>
+  {% if is_super %}
+  <details class="addbox">
+    <summary><span class="plus">+</span>新增部门</summary>
+    <form method="post" action="{{ url_for('admin.create_dept') }}" class="mt8">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid cols-2">
+        <div class="field"><label>部门名称</label><input name="name" placeholder="新部门名称" required></div>
+        <div class="field"><label>上级部门</label><select name="parent_id">
+          <option value="">— 顶级部门 —</option>
+          {% for d in depts %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
+        </select></div>
+        <div class="field"><label>部门类型</label><select name="dept_type">{% for k, label in dept_type_labels.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
+        <div class="field"><label>排序</label><input name="sort" type="number" value="99"></div>
+        <div class="field" style="grid-column:1 / -1"><label>职能简介</label><textarea name="function_desc" rows="2" placeholder="该部门的主要职责"></textarea></div>
+      </div><button class="btn sm mt8" type="submit">新增部门</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
+
+
+<script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
+<script>
+(function () {
+  var KEY = "sh.deptFold";
+  var folded = {};
+  try { folded = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var rows = document.querySelectorAll("tr[data-dept-row]");
+  rows.forEach(function (row) {
+    var id = row.getAttribute("data-dept-row");
+    var depth = Number(row.getAttribute("data-depth") || 0);
+    if (depth === 0) return;
+    var hasKids = Array.prototype.some.call(rows, function (r) {
+      return r.getAttribute("data-parent") === id;
+    });
+    if (!hasKids) return;
+    var fold = row.querySelector(".dept-fold");
+    if (!fold) return;
+    fold.style.display = "inline";
+    var closed = !!folded[id];
+    function apply() {
+      var hide = [];
+      (function collect(pid) {
+        rows.forEach(function (r) {
+          if (r.getAttribute("data-parent") === pid) {
+            hide.push(r);
+            collect(r.getAttribute("data-dept-row"));
+          }
+        });
+      })(id);
+      hide.forEach(function (r) { r.hidden = closed; });
+      fold.textContent = closed ? "▸" : "▾";
+    }
+    if (closed) apply();
+    row.addEventListener("click", function (ev) {
+      if (ev.target.closest("details") || ev.target.closest("a")) return;
+      closed = !closed;
+      folded[id] = closed;
+      try { localStorage.setItem(KEY, JSON.stringify(folded)); } catch (e) {}
+      apply();
+    });
+  });
+})();
+</script>
+{% endblock %}

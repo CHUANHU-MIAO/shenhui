@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}合并客户 · {{ primary.name }}{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><a href="{{ url_for('customers.customer_detail', cid=primary.id) }}">{{ primary.name }}</a><i>/</i><b>合并客户</b>{% endblock %}
+{% block crumb %}<span>业务管理</span><i>/</i><a href="{{ url_for('customers.list_maintenance') }}">客户维护</a><i>/</i><a href="{{ url_for('customers.customer_detail', cid=primary.id) }}">{{ primary.name }}</a><i>/</i><b>合并客户</b>{% endblock %}
 {% block content %}
 <style>
   .merge-page { display: grid; gap: 16px; max-width: 1120px; }

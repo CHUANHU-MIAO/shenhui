@@ -435,22 +435,22 @@ class TestDeptLeaderNav(GovernanceBase):
         return resp.get_data(as_text=True)
 
     def test_01_nav_entry_visible_only_for_gm(self):
-        # 超管在 /admin 页内已有「部门负责人」区块，导航不再重复给入口；
-        # 总经理进不了 /admin，才需要独立导航入口。
-        self.assertIn("/admin/dept-leaders", self._page(self.gm_id),
-                      "总经理必须在导航里看到部门负责人入口")
-        self.assertNotIn("/admin/dept-leaders", self._page(self.super_id),
-                         "超管不应看到重复入口，改从 /admin 页内区块进入")
-        self.assertIn("部门负责人", self._page(self.super_id, "/admin"),
-                      "超管必须在 /admin 页内看到部门负责人区块")
-        self.assertNotIn("/admin/dept-leaders", self._page(self.user_id),
-                         "员工不该看到入口（且直达 403）")
+        """2026-12-16 客户决策：负责人页下线（与部门经理角色统一）。
+
+        导航不再出现 /admin/dept-leaders；旧链接 302 重定向到部门管理页。
+        """
+        for u in (self.gm_id, self.super_id, self.user_id):
+            self.assertNotIn("/admin/dept-leaders", self._page(u),
+                             "导航不应再出现部门负责人入口")
+        self.assertIn("部门经理", self._page(self.super_id, "/admin/departments"),
+                      "部门管理页应展示部门经理角色成员")
 
     def test_02_entry_reachable_but_gate_stays_server_side(self):
+        # 旧链接对授权角色 302 重定向（不是 404，保留书签兼容）
         self.assertEqual(
-            self._client(self.gm_id).get("/admin/dept-leaders").status_code, 200)
+            self._client(self.gm_id).get("/admin/dept-leaders").status_code, 302)
         self.assertEqual(
-            self._client(self.super_id).get("/admin/dept-leaders").status_code, 200)
+            self._client(self.super_id).get("/admin/dept-leaders").status_code, 302)
         self.assertEqual(
             self._client(self.user_id).get("/admin/dept-leaders").status_code, 403,
             "隐藏按钮不是权限控制：员工直达必须 403")

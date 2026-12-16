@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ customer.name }}{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><a href="{{ url_for('customers.list_customers') }}">客户档案</a><i>/</i><b>{{ customer.name }}</b>{% endblock %}
+{% block crumb %}<span>业务管理</span><i>/</i><a href="{{ url_for('customers.list_maintenance') }}">客户维护</a><i>/</i><b>{{ customer.name }}</b>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/customer360.css') }}">
 

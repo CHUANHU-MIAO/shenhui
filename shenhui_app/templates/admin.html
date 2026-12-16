@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}成员管理{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><b>成员管理</b>{% endblock %}
+{% block title %}账号管理{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><b>账号管理</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
-    <h1>成员管理</h1>
+    <h1>账号管理</h1>
     
   </div>
   <div class="act">
@@ -80,74 +80,7 @@
   </details>
 </div>
 
-<div class="card">
-  <div class="card-titlerow">
-    <h2>部门管理 </h2>
-    <div class="card-tools">
-      <input type="search" data-card-search="deptTable" placeholder="搜索部门 / 负责人" aria-label="搜索部门">
-      <button class="btn ghost sm" type="button" data-card-toggle="deptTable" aria-expanded="false">展开全部（{{ depts|length }}）</button>
-    </div>
-  </div>
-  <div class="tbl-wrap"><table id="deptTable" data-collapse="3">
-    <thead><tr><th>部门（按组织层级）</th><th style="width:110px">类型</th><th style="width:120px">上级部门</th><th style="width:180px">职能简介</th><th style="width:70px">排序</th><th style="width:80px">状态</th><th style="width:70px">账号数</th><th style="width:120px">负责人</th><th style="width:88px"></th></tr></thead>
-    <tbody>
-      {% for d, level in dept_rows %}<tr data-filter="{{ d.name }} {{ d.parent.name if d.parent else '' }} {{ d.function_desc or '' }} {{ d.leader.real_name if d.leader else '' }}" data-depth="{{ level }}" data-parent="{{ d.parent.id if d.parent else '' }}" data-dept-row="{{ d.id }}">
-        <td class="nowrap" style="padding-left:{{ 10 + level * 18 }}px"><span class="dept-fold" data-fold="{{ d.id }}" style="cursor:pointer;display:none;margin-right:4px;color:var(--ink-3)">▾</span>{% if level %}<span class="muted">└─ </span>{% endif %}<b>{{ d.name }}</b></td>
-        <td class="nowrap">{{ dept_type_labels[dept_type_of[d.id]] }}</td>
-        <td class="nowrap muted">{{ d.parent.name if d.parent else '—' }}</td>
-        <td class="muted small" title="{{ d.function_desc or '' }}">{{ (d.function_desc or '—')|truncate(24, true) }}</td>
-        <td class="num">{{ d.sort }}</td>
-        <td><span class="badge {{ 'ok' if d.status=='启用' else 'danger' }}">{{ d.status }}</span></td>
-        <td class="num">{{ user_counts.get(d.id, 0) }}</td>
-        <td class="nowrap">{% if d.leader %}{{ d.leader.real_name }}<span class="muted small">（{{ d.leader.username }}）</span>{% else %}<span class="muted">未指派</span>{% endif %}</td>
-        <td class="actions nowrap">
-          <details>
-            <summary class="btn link sm">管理</summary>
-            <form method="post" action="{{ url_for('admin.edit_dept', did=d.id) }}" class="mt8">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <div class="form-grid cols-2">
-                <div class="field"><label>部门名称</label><input name="name" value="{{ d.name }}" required></div>
-                <div class="field"><label>排序</label><input name="sort" type="number" value="{{ d.sort }}"></div>
-                <div class="field"><label>上级部门</label><select name="parent_id">
-                  <option value="">— 顶级部门 —</option>
-                  {% for p in dept_parent_options[d.id] %}<option value="{{ p.id }}" {{ 'selected' if p.id==d.parent_id }}>{{ p.name }}</option>{% endfor %}
-                </select></div>
-                {% if is_super %}<div class="field"><label>部门类型</label><select name="dept_type">{% for k, label in dept_type_labels.items() %}<option value="{{ k }}" {{ 'selected' if k==dept_type_of[d.id] }}>{{ label }}</option>{% endfor %}</select></div>{% endif %}
-                <div class="field" style="grid-column:1 / -1"><label>职能简介</label><textarea name="function_desc" rows="2" placeholder="该部门的主要职责">{{ d.function_desc or '' }}</textarea></div>
-              </div><button class="btn sm mt8" type="submit">保存</button>
-            </form>
-            {% if is_super %}
-            <div class="row-acts">
-              <form method="post" action="{{ url_for('admin.toggle_dept', did=d.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用部门' if d.status=='启用' else '启用部门' }}</button></form>
-              <form method="post" action="{{ url_for('admin.delete_dept', did=d.id) }}" onsubmit="return confirm('确认删除部门 {{ d.name }}？仍被引用的部门无法删除。');"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm danger" type="submit">删除部门</button></form>
-            </div>
-            {% endif %}
-          </details>
-        </td></tr>
-      {% endfor %}
-      <tr class="filter-empty" data-empty-row hidden><td colspan="9" class="muted small">没有匹配的记录</td></tr>
-    </tbody></table></div>
-  {% if is_super %}
-  <details class="addbox">
-    <summary><span class="plus">+</span>新增部门</summary>
-    <form method="post" action="{{ url_for('admin.create_dept') }}" class="mt8">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <div class="form-grid cols-2">
-        <div class="field"><label>部门名称</label><input name="name" placeholder="新部门名称" required></div>
-        <div class="field"><label>上级部门</label><select name="parent_id">
-          <option value="">— 顶级部门 —</option>
-          {% for d in depts %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
-        </select></div>
-        <div class="field"><label>部门类型</label><select name="dept_type">{% for k, label in dept_type_labels.items() %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></div>
-        <div class="field"><label>排序</label><input name="sort" type="number" value="99"></div>
-        <div class="field" style="grid-column:1 / -1"><label>职能简介</label><textarea name="function_desc" rows="2" placeholder="该部门的主要职责"></textarea></div>
-      </div><button class="btn sm mt8" type="submit">新增部门</button>
-    </form>
-  </details>
-  {% endif %}
-</div>
-
-{# P2-01：部门负责人并入部门管理同一页面（仅总经理与超管可见/可改）。
+（仅总经理与超管可见/可改）。
    部门表格已内嵌负责人展示列；此处为指派入口。总经理进不了 /admin，
    仍保留 /admin/dept-leaders 路由兼容；两边共用同一区块与同一份
    dept_leader_service，减少来回跳转。 #}

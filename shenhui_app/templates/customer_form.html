@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import file_upload %}
 {% block title %}{{ '编辑客户' if customer else '新建客户' }}{% endblock %}
-{% block crumb %}<span>客户维护</span><i>/</i><b>{{ '编辑客户' if customer else '新建客户' }}</b>{% endblock %}
+{% block crumb %}<span>业务管理</span><i>/</i><a href="{{ url_for('customers.list_maintenance') }}">客户维护</a><i>/</i><b>{{ '编辑客户' if customer else '新建客户' }}</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">

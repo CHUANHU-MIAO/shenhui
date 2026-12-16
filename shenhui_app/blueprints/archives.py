@@ -33,6 +33,22 @@ def _render_index(category="", keyword="", page=1):
     )
 
 
+@bp.route("/archives/library")
+@login_required
+@module_permission("archive", "view")
+def library():
+    """档案管理（2026-12-16 导航重组·业务管理只读视图）。
+
+    与资料管理→档案管理（文件中心 index，含上传/删除/分享/开放范围）共用
+    同一数据与可见范围口径；本视图 ``g.archive_library=True``：模板隐藏
+    上传/删除/分享等管理入口，只保留查看与下载——用户决策「业务管理用来
+    办理业务，编辑和增删改在资料管理」。
+    """
+    from flask import g
+    g.archive_library = True
+    return index()
+
+
 @bp.route("/archives")
 @login_required
 @module_permission("archive", "view")

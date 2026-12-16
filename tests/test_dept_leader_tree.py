@@ -327,19 +327,21 @@ class TestLeaderPermissionMatrix(LeaderBase):
         self.assertEqual(self.log_count(), before_logs)
 
     def test_03_general_manager_can_open_and_assign(self):
+        """2026-12-16 客户决策：负责人页下线（与部门经理角色统一）。
+
+        GET /admin/dept-leaders 现在 302 重定向到 /admin/departments；
+        set_dept_leader 服务端路由保留（存量兼容），总经理仍可指派。
+        """
         client, dept_id, target_id = self._matrix(GENERAL_MANAGER)
         page = client.get("/admin/dept-leaders")
-        self.assertEqual(page.status_code, 200)
-        html = page.get_data(as_text=True)
-        self.assertIn("部门负责人", html)
-        self.assertIn(str(target_id), html, "候选负责人下拉里应出现该账号")
+        self.assertEqual(page.status_code, 302)
+        self.assertEqual(page.headers["Location"], "/admin/departments")
 
         before_logs = self.log_count()
         resp = client.post(f"/admin/depts/{dept_id}/leader",
                            data={"leader_id": str(target_id),
                                  "origin": "admin.dept_leaders_page"})
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.headers["Location"], "/admin/dept-leaders")
         self.assertEqual(self.leader_of(dept_id), target_id)
         self.assertEqual(self.log_count(), before_logs + 1, "变更必须写 op_logs")
         log = self.last_log()
@@ -349,13 +351,13 @@ class TestLeaderPermissionMatrix(LeaderBase):
         self.assertIn("→", log.detail)
 
     def test_04_super_admin_can_assign_and_clear(self):
+        """2026-12-16 客户决策：负责人页下线；指派 API 保留但页面不暴露。"""
         client, dept_id, target_id = self._matrix(SUPER_ADMIN)
-        self.assertEqual(client.get("/admin/dept-leaders").status_code, 200)
-        # 超管的 /admin 部门区也带同一份负责人区块（模板 include）
+        self.assertEqual(client.get("/admin/dept-leaders").status_code, 302)
+        # /admin 现为账号管理页，不再渲染负责人区块（deptLeaders id 已移除）
         home = client.get("/admin").get_data(as_text=True)
-        self.assertIn('id="deptLeaders"', home,
-                      "超管的部门区必须有部门负责人区块")
-        self.assertIn("未指派", home)
+        self.assertNotIn('id="deptLeaders"', home,
+                         "账号管理页不应再暴露部门负责人指派区块")
         self.assertEqual(client.post(
             f"/admin/depts/{dept_id}/leader",
             data={"leader_id": str(target_id)}).status_code, 302)

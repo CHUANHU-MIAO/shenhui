@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ '编辑员工' if employee else '登记员工' }}{% endblock %}
-{% block crumb %}员工档案 / {{ '编辑' if employee else '登记' }}{% endblock %}
+{% block crumb %}<span>资料管理</span><i>/</i><a href="{{ url_for('employees.list_employees') }}">员工管理</a><i>/</i><b>{{ '编辑' if employee else '登记' }}</b>{% endblock %}
 {% block content %}
 
 <h1 class="mb16">{{ '编辑员工' if employee else '登记员工' }}</h1>

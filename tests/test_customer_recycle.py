@@ -876,9 +876,16 @@ class TestRecycleHttp(RecycleBase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(self.fresh(second.id).owner_id, u["staff_b"].id)
     def test_public_pool_entry_visibility(self):
-        self._setup_candidate(no="H005")
-        mgr_body = self._login("u_manager_a").get("/crm/public").get_data(as_text=True)
-        self.assertIn("/crm/recycle", mgr_body, "经理可从公共池进入复核页")
+        """2026-12-16 导航重组：回收复核入口移到「待办中心」组（按权限显隐），
+        公共池页面内的复核入口按钮改为对经理角色保留（导航侧全员可见性由
+        role_of 判定）。本用例改验导航与页面两处的可见性分工。"""
+        def _nav(resp):
+            html = resp.get_data(as_text=True)
+            return html.split('<nav>', 1)[1].split('</nav>', 1)[0]
+        mgr_body = self._login("u_manager_a").get("/crm/public")
+        self.assertIn("/crm/recycle", _nav(mgr_body), "导航待办中心组含回收复核")
+        self.assertIn("/crm/recycle", mgr_body.get_data(as_text=True),
+                      "经理可从公共池进入复核页")
         staff_body = self._login("u_staff_a").get("/crm/public").get_data(as_text=True)
         self.assertNotIn("/crm/recycle", staff_body, "员工不显示复核入口")
 

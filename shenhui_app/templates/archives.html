@@ -10,6 +10,8 @@
 </div>
 
 <div class="card">
+  {% set _library = g.get('archive_library', False) %}
+  {% if not _library %}
   <h2>上传档案</h2>
   <form method="post" action="{{ url_for('archives.upload') }}" enctype="multipart/form-data" class="mt8">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -39,6 +41,7 @@
     <button class="btn sm mt8" type="submit">上传档案</button>
   </form>
 </div>
+{% endif %}
 
 <form method="get" class="fbar" role="search" aria-label="档案筛选">
   <div class="fb-i">
@@ -94,6 +97,7 @@
           <td class="actions nowrap">
             {% if att %}
             <a class="btn ghost sm" href="{{ url_for('archives.download', aid=a.id) }}">下载</a>
+            {% if not _library %}
             <details style="display:inline-block">
               <summary class="btn ghost sm">生成下载链接</summary>
               <form method="post" action="{{ url_for('archives.create_share', aid=a.id) }}" class="mt8">
@@ -104,10 +108,13 @@
               </form>
             </details>
             {% endif %}
+            {% if not _library %}
             <form method="post" action="{{ url_for('archives.delete', aid=a.id) }}" onsubmit="return confirm('确认作废档案 {{ a.archive_no }}？');" style="display:inline-block">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn link sm danger" type="submit">作废</button>
             </form>
+            {% endif %}
+            {% endif %}
           </td>
         </tr>
       {% else %}
@@ -120,14 +127,15 @@
     <span>第 {{ page }} / {{ pages }} 页 · 共 {{ total }} 份</span>
     <span class="grow"></span>
     {% if page > 1 %}
-    <a class="btn ghost sm" href="{{ url_for('archives.index', category=category, q=keyword, page=page-1) }}">上一页</a>
+    <a class="btn ghost sm" href="{{ url_for('archives.library' if _library else 'archives.index', category=category, q=keyword, page=page-1) }}">上一页</a>
     {% endif %}
     {% if page < pages %}
-    <a class="btn ghost sm" href="{{ url_for('archives.index', category=category, q=keyword, page=page+1) }}">下一页</a>
+    <a class="btn ghost sm" href="{{ url_for('archives.library' if _library else 'archives.index', category=category, q=keyword, page=page+1) }}">下一页</a>
     {% endif %}
   </div>
 </div>
 
+{% if not _library %}
 <div class="card mt16">
   <h2>已生成的下载链接</h2>
   <div class="tbl-wrap">
@@ -167,4 +175,5 @@
     </table>
   </div>
 </div>
+{% endif %}
 {% endblock %}

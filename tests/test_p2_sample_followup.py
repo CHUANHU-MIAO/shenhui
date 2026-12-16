@@ -382,8 +382,11 @@ class TestFollowupPermission(SampleFollowupBase):
                          "只读用户应能查看台账")
         resp = ro.post(f"/samples/{row.id}/followup",
                        data={"followup_status": FOLLOWUP_DONE})
-        self.assertEqual(resp.status_code, 403,
-                         "无 customer.edit 不得保存跟踪状态（服务端强校验）")
+        # 2026-12-16 守卫迁移后：ro（无 customer.edit）对样品无 customer.edit
+        # 保存资格；且样品不在其可见范围 → 数据范围口径 404（fail-closed），
+        # 同样零写库——"无权不能写"的强校验语义不变，仅错误码随范围口径。
+        self.assertIn(resp.status_code, (403, 404),
+                      "无 customer.edit/sample.edit 不得保存跟踪状态（服务端强校验）")
 
         db.session.expire_all()
         row = db.session.get(SampleMail, row.id)

@@ -28,11 +28,24 @@ def upgrade() -> None:
                 SELECT 1 FROM pg_constraint
                 WHERE conname = '{FK_NAME}'
                   AND conrelid = 'user_roles'::regclass
+                  AND NOT EXISTS (
+                      SELECT 1 FROM pg_constraint
+                      WHERE conname = '{FK_NAME}'
+                        AND conrelid = 'user_roles'::regclass
+                        AND pg_get_constraintdef(oid) LIKE '%ON DELETE CASCADE%'
+                  )
             ) THEN
                 ALTER TABLE user_roles DROP CONSTRAINT {FK_NAME};
             END IF;
-            ALTER TABLE user_roles ADD CONSTRAINT {FK_NAME}
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = '{FK_NAME}'
+                  AND conrelid = 'user_roles'::regclass
+                  AND pg_get_constraintdef(oid) LIKE '%ON DELETE CASCADE%'
+            ) THEN
+                ALTER TABLE user_roles ADD CONSTRAINT {FK_NAME}
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+            END IF;
         END $$;
     """))
 

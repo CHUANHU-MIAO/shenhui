@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}部门负责人{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><b>部门负责人</b>{% endblock %}
+{% block crumb %}<span>资料管理</span><i>/</i><a href="{{ url_for('admin.departments_page') }}">部门管理</a><i>/</i><b>部门负责人</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
     <h1>部门负责人</h1>
-    
+    <p class="muted small">部门负责人已与部门经理角色统一：部门的负责人即其部门经理角色成员，请通过系统设置→角色管理调整。</p>
   </div>
   <div class="act">
     {% if is_super %}
