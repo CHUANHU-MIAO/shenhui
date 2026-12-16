@@ -14,6 +14,7 @@
   var apiUrl = root.getAttribute('data-api-url') || '/crm/map/data';
   var echartsUrl = root.getAttribute('data-echarts-url') || '';
   var geoUrl = root.getAttribute('data-geo-url') || '';
+  var worldGeoUrl = root.getAttribute('data-geo-world-url') || '';
 
   var initNode = root.querySelector('script[data-crm-map-init]');
   var currentData = {};
@@ -31,6 +32,7 @@
     city: '',
     dept_id: '',
     owner_id: '',
+    mode: 'china',
   }, normalizeFilters(currentData.filters || {}));
 
   var seq = 0;
@@ -84,6 +86,24 @@
     return window.__shEchartsPromise;
   }
 
+  function loadWorldGeo(echarts) {
+    if (echarts.getMap && echarts.getMap('world')) return Promise.resolve();
+    if (window.__shWorldGeoPromise) return window.__shWorldGeoPromise;
+    window.__shWorldGeoPromise = fetch(worldGeoUrl, { credentials: 'same-origin' })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error('世界地图数据加载失败（HTTP ' + resp.status + '）');
+        return resp.json();
+      })
+      .then(function (geo) {
+        echarts.registerMap('world', geo);
+      })
+      .catch(function (err) {
+        window.__shWorldGeoPromise = null;
+        throw err;
+      });
+    return window.__shWorldGeoPromise;
+  }
+
   function loadChinaGeo(echarts) {
     if (echarts.getMap && echarts.getMap('china')) return Promise.resolve();
     if (window.__shChinaGeoPromise) return window.__shChinaGeoPromise;
@@ -107,6 +127,7 @@
     ['stage', 'type', 'segment', 'biz_segment', 'province', 'city', 'dept_id', 'owner_id'].forEach(function (k) {
       if (state[k]) params.set(k, state[k]);
     });
+    if (state.mode === 'world') params.set('mode', 'world');
     return params.toString();
   }
 
@@ -336,6 +357,79 @@
     }).join('');
   }
 
+  function renderWorld() {
+    if (!chart || !window.echarts) return;
+    var countries = currentData.countries || [];
+    var nameMap = currentData.name_map || {};
+    var total = currentData.total || 0;
+    // 中文国家名 → 世界地图英文国名；未映射的按原样匹配
+    var byEn = {};
+    countries.forEach(function (c) {
+      var en = nameMap[c.name] || c.name;
+      byEn[en] = (byEn[en] || 0) + c.count;
+    });
+    var seriesData = Object.keys(byEn).filter(function (k) { return byEn[k] > 0; })
+      .map(function (en) {
+        return {
+          name: en,
+          value: byEn[en],
+          label: {
+            show: true,
+            position: 'inside',
+            formatter: function () { return byEn[en] + ' 家'; },
+            color: '#0F1E36',
+            fontSize: 12,
+            fontWeight: 'bold',
+          },
+        };
+      });
+    var named = countries.map(function (c) {
+      var en = nameMap[c.name] || c.name;
+      return esc(c.name) + ' ' + c.count;
+    }).join(' · ');
+    chart.setOption({
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: '#FFFFFF',
+        borderColor: '#E7DFD1',
+        borderWidth: 1,
+        textStyle: { color: '#0F1E36', fontSize: 13 },
+        formatter: function (params) {
+          var val = typeof params.value === 'number' ? params.value : 0;
+          return '<b>' + esc(params.name) + '</b>：<b>' + val + '</b> 家';
+        },
+      },
+      title: {
+        text: '国际客户 ' + total + ' 家',
+        subtext: named || '暂无已标注国家的国际客户',
+        left: 16,
+        top: 12,
+        textStyle: { color: '#0F1E36', fontSize: 16, fontWeight: 'bold' },
+        subtextStyle: { color: '#4C5A72', fontSize: 12 },
+      },
+      visualMap: { show: false },
+      series: [{
+        name: '国际客户分布',
+        type: 'map',
+        map: 'world',
+        roam: true,
+        scaleLimit: { min: 1, max: 6 },
+        label: { show: false },
+        emphasis: {
+          label: { show: true, color: '#0F1E36', fontWeight: 'bold' },
+          itemStyle: { areaColor: '#D8B478', borderColor: '#A9823F', borderWidth: 1.2 },
+        },
+        itemStyle: {
+          borderColor: '#FFFFFF',
+          borderWidth: 0.6,
+          areaColor: '#F3EEE3',
+        },
+        data: seriesData,
+      }],
+    }, true);
+    if (statusEl) statusEl.textContent = '';
+  }
+
   function renderMap() {
     if (!chart || !window.echarts) return;
     var provinces = currentData.provinces || [];
@@ -414,6 +508,10 @@
   }
 
   function renderAll() {
+    if (state.mode === 'world') {
+      renderWorld();
+      return;
+    }
     syncFilterControls();
     renderSummary();
     renderBreadcrumb();
@@ -427,9 +525,12 @@
 
   function initChart() {
     if (!chartDom) return;
+    var geoLoader = state.mode === 'world'
+      ? function (ec) { return loadWorldGeo(ec); }
+      : function (ec) { return loadChinaGeo(ec).then(function () { return ec; }); };
     loadEcharts()
       .then(function (echarts) {
-        return loadChinaGeo(echarts).then(function () { return echarts; });
+        return geoLoader(echarts);
       })
       .then(function (echarts) {
         if (!document.body.contains(chartDom)) return;
@@ -446,7 +547,27 @@
             state.city = '';
           }
           state.owner_id = '';
-          fetchData();
+          var modeBtn = document.getElementById('mapModeBtn');
+  if (modeBtn) {
+    modeBtn.addEventListener('click', function () {
+      state.mode = state.mode === 'world' ? 'china' : 'world';
+      modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
+      // 切换需重载对应 geo 并强制重建 series
+      var echarts = window.echarts;
+      if (echarts && chart) {
+        (state.mode === 'world' ? loadWorldGeo(echarts) : loadChinaGeo(echarts))
+          .then(function () { fetchData(); })
+          .catch(function (err) {
+            if (statusEl) statusEl.textContent = '地图数据加载失败：' + (err && err.message ? err.message : '');
+          });
+      } else {
+        fetchData();
+      }
+    });
+    modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
+  }
+
+  fetchData();
         });
         renderMap();
 

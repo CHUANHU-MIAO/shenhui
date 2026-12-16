@@ -93,6 +93,46 @@
       <div class="field"><label>地区</label><input name="region" value="{{ get('region') }}" data-region-picker autocomplete="off" placeholder="输入省/市/区县，如：肥乡"></div>
       <div class="field"><label>地区编码</label><input name="region_code" value="{{ get('region_code') }}" class="mono" placeholder="行政区划代码，如 130400，选填"></div>
       <div class="field"><label>行业</label><input name="industry" value="{{ get('industry') }}"></div>
+      <div class="field"><label>市场</label>
+        <label class="form-inline" style="gap:6px;flex-wrap:nowrap;">
+          <input type="checkbox" name="international" value="1" id="intlCheck"
+                 {{ 'checked' if get('market') == '国际' }}>
+          <span>登记为国际客户</span>
+        </label>
+        <span class="muted small" style="display:block;margin-top:4px;">
+          填了国内地区即自动判为国内客户；勾选后请填国家/地区。
+        </span>
+      </div>
+      <div class="field" id="countryField" {{ 'hidden' if get('market') != '国际' }}>
+        <label>国家 / 地区</label>
+        <input name="country" value="{{ get('country') or '' }}" list="countryList"
+               placeholder="国际客户的国家/地区，如：美国">
+        <datalist id="countryList">
+          <option value="美国"><option value="德国"><option value="日本">
+          <option value="韩国"><option value="英国"><option value="法国">
+          <option value="意大利"><option value="荷兰"><option value="瑞士">
+          <option value="新加坡"><option value="马来西亚"><option value="泰国">
+          <option value="越南"><option value="印度"><option value="印度尼西亚">
+          <option value="澳大利亚"><option value="加拿大"><option value="俄罗斯">
+          <option value="巴西"><option value="沙特阿拉伯"><option value="阿联酋">
+          <option value="西班牙"><option value="比利时"><option value="瑞典">
+          <option value="奥地利"><option value="土耳其"><option value="墨西哥">
+          <option value="菲律宾"><option value="柬埔寨"><option value="缅甸">
+          <option value="其他">
+        </datalist>
+      </div>
+      <script>
+      /* 0029 市场维度联动：勾选「登记为国际客户」展开国家/地区输入；
+         地区选择器只会返回国内区划，勾选国际时提示地区可留空。 */
+      (function () {
+        var check = document.getElementById("intlCheck");
+        var field = document.getElementById("countryField");
+        if (!check || !field) return;
+        function sync() { field.hidden = !check.checked; }
+        check.addEventListener("change", sync);
+        sync();
+      })();
+      </script>
       <div class="field"><label>联系人</label><input name="contact_name" value="{{ get('contact_name') }}" placeholder="选填，建档即写主联系人" {{ ro }} title="{{ ro_title }}"></div>
       <div class="field"><label>联系电话</label><input name="contact_phone" value="{{ get('contact_phone') }}" class="mono" placeholder="选填；查重会按标准化后精确比对" {{ ro }} title="{{ ro_title }}"></div>
       {% if customer %}

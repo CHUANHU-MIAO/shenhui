@@ -685,6 +685,11 @@ class Customer(db.Model):
     industry = db.Column(db.String(64))
     region = db.Column(db.String(64))
     region_code = db.Column(db.String(32))
+    # 市场维度（0029，2026-12-16）：国内 / 国际。录入时按地区自动判国内，
+    # 勾选「登记为国际客户」强制国际；国际客户可填国家/地区（地图世界模式聚合用）。
+    market = db.Column(db.String(8), nullable=False, server_default="国内",
+                       default="国内")
+    country = db.Column(db.String(64))
     level = db.Column(db.String(16))
     status = db.Column(db.String(16), default="合作中")
     stage = db.Column(

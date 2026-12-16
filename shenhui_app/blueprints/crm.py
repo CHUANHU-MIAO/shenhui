@@ -1788,7 +1788,11 @@ def _map_params():
 @login_required
 @module_permission("customer", "view")
 def map_page():
-    """客户分布地图（ECharts）：按登录人数据范围聚合并支持省市/部门/主负责人下钻。"""
+    """客户分布地图（ECharts）：按登录人数据范围聚合并支持省市/部门/主负责人下钻。
+
+    0029：右上角「全国 / 世界」切换——世界模式按国际客户的国家/地区标注数量
+    （不用颜色浓度），入口与数据接口共用同一权限守卫。
+    """
     _guard()
     data = map_svc.build_map_data(current_user, **_map_params())
     return render_template("crm_map.html", initial_data=data)
@@ -1798,8 +1802,17 @@ def map_page():
 @login_required
 @module_permission("customer", "view")
 def map_data():
-    """客户分布地图 JSON 接口：供筛选切换与下钻异步拉取。"""
+    """客户分布地图 JSON 接口：供筛选切换与下钻异步拉取。
+
+    ``mode=world``：国际客户按国家聚合（0029 世界模式）。
+    """
     _guard()
+    if (request.args.get("mode") or "").strip() == "world":
+        return jsonify(map_svc.build_world_data(
+            current_user,
+            stage=request.args.get("stage") or "",
+            biz_segment=request.args.get("biz_segment") or "",
+        ))
     return jsonify(map_svc.build_map_data(current_user, **_map_params()))
 
 

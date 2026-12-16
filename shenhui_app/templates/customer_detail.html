@@ -118,6 +118,7 @@
   </section>
 
   <div class="card c360-facts">
+    <div class="c360-fact"><span>市场</span><b>{{ customer.market or '国内' }}{% if customer.market == '国际' and customer.country %} · {{ customer.country }}{% endif %}</b></div>
     <div class="c360-fact"><span>客户类型</span><b>{{ customer.type or '—' }}</b></div>
     <div class="c360-fact"><span>所属行业</span><b>{{ customer.industry or '—' }}</b></div>
     <div class="c360-fact"><span>地区编码</span><b class="mono">{{ customer.region_code or '—' }}</b></div>

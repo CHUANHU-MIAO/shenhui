@@ -6,7 +6,8 @@
 <div id="crmMapApp"
      data-api-url="{{ url_for('crm.map_data') }}"
      data-echarts-url="{{ asset_url('js/echarts.min.js') }}"
-     data-geo-url="{{ asset_url('js/china.json') }}">
+     data-geo-url="{{ asset_url('js/china.json') }}"
+     data-geo-world-url="{{ asset_url('js/world.json') }}">
   <script type="application/json" data-crm-map-init>{{ initial_data|tojson }}</script>
 
   <div class="page-head">
@@ -23,6 +24,10 @@
 
   {# P2-09：加载/数据状态显式提示。crm-map.js 会把异步抓取状态写入 #crmMapStatus。 #}
   <div id="crmMapStatus" class="map-status" role="status" aria-live="polite" hidden></div>
+  {# 0029：全国 / 世界地图切换（右上角）——世界模式按国际客户国家标注数量 #}
+  <div style="position:absolute;top:12px;right:16px;z-index:5;">
+    <button id="mapModeBtn" class="btn sm" type="button">切换世界地图</button>
+  </div>
   {% set map_status = initial_data.data_status if initial_data.data_status is defined else none %}
   <div id="crmMapDataStatus" class="card map-data-status" role="status" {{ '' if map_status and map_status.message else 'hidden' }}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v5m0 3h.01"/></svg>

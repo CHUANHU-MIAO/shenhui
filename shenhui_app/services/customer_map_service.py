@@ -425,3 +425,76 @@ def build_map_data(
         "customers": customer_items,
         "customers_total": len(final_rows),
     }
+
+# -------------------------------------------------------------- 世界模式（0029）
+
+#: 国际客户「国家/地区」中文 → world.json（echarts 4 world）英文国名映射。
+#: 客户表 country 存中文（表单 datalist 常用国家），世界地图按英文国名渲染，
+#: 未命中映射的按原样尝试（前端再兜一层模糊匹配）。
+COUNTRY_NAME_MAP = {
+    "美国": "United States", "德国": "Germany", "日本": "Japan",
+    "韩国": "Korea", "英国": "United Kingdom", "法国": "France",
+    "意大利": "Italy", "荷兰": "Netherlands", "瑞士": "Switzerland",
+    "新加坡": "Singapore", "马来西亚": "Malaysia", "泰国": "Thailand",
+    "越南": "Vietnam", "印度": "India", "印度尼西亚": "Indonesia",
+    "澳大利亚": "Australia", "加拿大": "Canada", "俄罗斯": "Russia",
+    "巴西": "Brazil", "沙特阿拉伯": "Saudi Arabia", "阿联酋": "United Arab Emirates",
+    "西班牙": "Spain", "比利时": "Belgium", "瑞典": "Sweden",
+    "奥地利": "Austria", "土耳其": "Turkey", "墨西哥": "Mexico",
+    "菲律宾": "Philippines", "柬埔寨": "Cambodia", "缅甸": "Myanmar",
+    "波兰": "Poland", "芬兰": "Finland", "挪威": "Norway",
+    "丹麦": "Denmark", "爱尔兰": "Ireland", "新西兰": "New Zealand",
+    "南非": "South Africa", "埃及": "Egypt", "阿根廷": "Argentina",
+    "智利": "Chile", "哥伦比亚": "Colombia", "秘鲁": "Peru",
+    "卡塔尔": "Qatar", "科威特": "Kuwait", "以色列": "Israel",
+    "巴基斯坦": "Pakistan", "孟加拉国": "Bangladesh", "斯里兰卡": "Sri Lanka",
+    "老挝": "Laos", "尼泊尔": "Nepal", "蒙古": "Mongolia",
+    "捷克": "Czech Rep.", "匈牙利": "Hungary", "罗马尼亚": "Romania",
+    "希腊": "Greece", "葡萄牙": "Portugal", "乌克兰": "Ukraine",
+    "尼日利亚": "Nigeria", "肯尼亚": "Kenya", "摩洛哥": "Morocco",
+    "阿尔及利亚": "Algeria", "突尼斯": "Tunisia", "伊拉克": "Iraq",
+    "伊朗": "Iran", "约旦": "Jordan", "黎巴嫩": "Lebanon",
+    "其他": "",
+}
+
+
+def build_world_data(user, *, stage: str = "", biz_segment: str = "") -> dict:
+    """世界模式聚合（0029）：权限范围内国际客户按国家/地区计数。
+
+    - 只统计 ``market == '国际'`` 的客户；``country`` 空的归「未标注国家」；
+    - 返回 ``countries: [{name: 中文名, count: n}]``，前端按
+      ``COUNTRY_NAME_MAP`` 映射到世界地图英文国名后标注数量；
+    - 数据范围与国内模式共用 ``visible_customer_query``（含已删除排除）。
+    """
+    ctx = build_permission_context(user)
+    stage_f = (stage or "").strip()
+    biz_f = (biz_segment or "").strip()
+
+    query = visible_customer_query(user).filter(
+        Customer.is_deleted.is_(False),
+        Customer.market == "国际",
+    )
+    if stage_f and stage_f in CUSTOMER_STAGES:
+        query = query.filter(Customer.stage == stage_f)
+    if biz_f:
+        query = query.filter(Customer.segment == biz_f)
+
+    counter: Counter = Counter()
+    for country, in query.with_entities(Customer.country):
+        key = (country or "").strip() or "未标注国家"
+        counter[key] += 1
+
+    countries = [
+        {"name": name, "count": count}
+        for name, count in counter.most_common()
+    ]
+    total = sum(c["count"] for c in countries)
+    return {
+        "mode": "world",
+        "total": total,
+        "countries": countries,
+        "name_map": {k: v for k, v in COUNTRY_NAME_MAP.items() if v},
+        "stage": stage_f,
+        "biz_segment": biz_f,
+    }
+

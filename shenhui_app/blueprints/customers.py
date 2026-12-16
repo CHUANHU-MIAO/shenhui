@@ -42,6 +42,11 @@ bp = Blueprint("customers", __name__)
 FORM_FIELDS = [
     "customer_no", "name", "credit_code", "tax_no", "type", "stage",
     "industry", "region", "region_code",
+    # 0029 市场维度（2026-12-16）：国内/国际 + 国际客户的国家/地区。
+    # 「登记为国际客户」勾选框由 form_data 读为 international=1，服务层据此
+    # 派生 market（勾选强制国际；未勾选一律国内——地区选择器只有国内区划，
+    # 正好满足「国内地区 = 国内客户」的自动判定）。
+    "market", "country",
     "level", "status", "owner_id", "dept_id", "address", "remark",
     # R1-6：建档即判「成交」时必须同时提交成交日期与判定依据（服务端强制校验）。
     # 当前 customer_form.html 还没有这两个控件（该模板不在本波允许修改的清单内），
@@ -62,6 +67,8 @@ def form_data():
     data["dept_id"] = int(data["dept_id"]) if data["dept_id"].isdigit() else None
     # 双身份开关：表单没勾即 False（服务层据此解除关联）
     data["also_supplier"] = request.form.get("also_supplier") == "1"
+    # 0029：登记为国际客户勾选框（虚拟键，不落列；服务层派生 market）
+    data["international"] = request.form.get("international") == "1"
     # A4 二次确认标记：表单路径恒定带上这个键（未勾选为空），服务层据此拦截
     # 关键字段变更；直接调用服务的旧调用方不带该键，行为不变。
     data["confirm"] = "1" if request.form.get("confirm") == "1" else ""
@@ -425,6 +432,10 @@ def _apply_customer_filters(query, args, *, include_stage=True):
         query = query.filter(Customer.stage == stage)
     if region_code:
         query = query.filter(Customer.region_code == region_code)
+    # 0029 市场维度筛选（国内/国际），非法值忽略
+    market = (args.get("market") or "").strip()
+    if market in ("国内", "国际"):
+        query = query.filter(Customer.market == market)
     if dept_raw.isdigit():
         query = query.filter(Customer.dept_id == int(dept_raw))
 
@@ -600,6 +611,7 @@ def _clean_customer_filters(args, *, scope):
     dept_id = (args.get("dept_id") or "").strip()
     region = (args.get("region") or "").strip()
     region_code = (args.get("region_code") or "").strip()
+    market = (args.get("market") or "").strip()
     owner_id = _positive_int(args.get("owner_id"))
     updated_after = _parse_iso_date(args.get("updated_after"))
     stale_min = _positive_int(args.get("stale_min"))
@@ -611,6 +623,7 @@ def _clean_customer_filters(args, *, scope):
         "dept_id": dept_id if dept_id.isdigit() else "",
         "region": region,
         "region_code": region_code,
+        "market": market if market in ("国内", "国际") else "",
         "owner_id": str(owner_id) if owner_id is not None else "",
         "updated_after": updated_after.isoformat() if updated_after else "",
         "stale_min": str(stale_min) if stale_min is not None else "",

@@ -113,6 +113,13 @@
            placeholder="地区编码（精确）"
            aria-label="地区编码，精确筛选">
   </div>
+  <div class="fb-i">
+    <select name="market" aria-label="市场">
+      <option value="">全部市场</option>
+      <option value="国内" {{ 'selected' if filters.get('market') == '国内' }}>国内客户</option>
+      <option value="国际" {{ 'selected' if filters.get('market') == '国际' }}>国际客户</option>
+    </select>
+  </div>
   <button class="btn sm" type="submit">筛选</button>
   <a class="btn ghost sm" href="{{ url_for('customers.list_customers') }}">重置</a>
 </form>
@@ -179,6 +186,7 @@
       <th style="min-width:240px">客户名称 / 信用代码</th>
       <th style="width:120px">类型 / 行业</th>
       <th style="width:132px">地区</th>
+      <th style="width:92px">市场</th>
       <th style="width:70px">等级</th>
       <th style="width:80px">状态</th>
       <th style="width:72px">阶段</th>
@@ -207,6 +215,7 @@
           {% if c.industry %}<div class="sub2">{{ c.industry }}</div>{% endif %}
         </td>
         <td class="nowrap">{{ c.region or '—' }}</td>
+        <td class="nowrap">{% if c.market == '国际' %}<span class="badge gold">国际{% if c.country %} · {{ c.country }}{% endif %}</span>{% else %}<span class="muted small">国内</span>{% endif %}</td>
         <td class="nowrap">{% if c.level %}<span class="badge gold">{{ c.level }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
         <td><span class="badge {{ 'ok' if c.status=='合作中' else '' }}">{{ c.status }}</span></td>
         <td class="nowrap">{% if c.stage %}<span class="badge">{{ c.stage }}</span>{% else %}<span class="muted small">—</span>{% endif %}</td>

@@ -356,6 +356,27 @@ def _duplicate_error(candidates, data):
     )
 
 
+
+
+def _apply_market(data):
+    """0029 市场维度派生（2026-12-16）。
+
+    - 勾选「登记为国际客户」→ 强制 market=国际，country 保留（可空）；
+    - 未勾选 → 一律 market=国内（地区选择器只有国内区划，"国内地区 = 国内
+      客户"自动判定成立），country 清空。
+    纯表单路径由 form_data 带入 international 键；直接调用服务（脚本/迁移/
+    测试）不带该键时按国内处理，保持旧调用方行为不变。
+    """
+    international = data.pop("international", False)
+    if international:
+        data["market"] = "国际"
+    else:
+        data["market"] = "国内"
+        data["country"] = None
+    return data
+
+
+
 def create_customer(data, actor, save_files=None):
     """新增客户用例。返回 (customer, file_errors)。save_files 为可选附件回调。"""
 
@@ -363,6 +384,7 @@ def create_customer(data, actor, save_files=None):
     from services import custom_field_service as custom_fields
     raw_custom = data.pop("__custom__", None) or {}
     data.pop(CONFIRM_FIELD, None)  # 二次确认标记只用于编辑链路
+    _apply_market(data)
     # std_name / pool_status / segment 由服务端派生，不接受表单直接输入（TC-P0-03-007；
     # segment 是部门板块的冗余副本，随 dept_id 同步，C1 / 施工单 0010）。
     for derived in ("std_name", "pool_status", "segment", "created_by_id"):
@@ -492,6 +514,10 @@ def update_customer(customer, data, actor, save_files=None):
     # 区分"表单明确没勾"与"调用方没传这个开关"，避免非表单路径误解除关联
     explicit = "also_supplier" in data
     also_supplier = bool(data.pop("also_supplier", False))
+    # 0029 市场维度派生：直接调用服务不带 international 键时按国内处理，
+    # 与 create_customer 口径一致（旧调用方行为不变）。
+    if "international" in data:
+        _apply_market(data)
     # 二次确认标记：先记录"带没带"，再取"是不是 1"
     _confirmation_supplied = CONFIRM_FIELD in data
     _confirmed = str(data.pop(CONFIRM_FIELD, "") or "").strip() == "1"
