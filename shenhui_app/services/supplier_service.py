@@ -62,6 +62,16 @@ def update_supplier(supplier, data, actor):
     also_customer = bool(data.pop("also_customer", False))
     if not data.get("name"):
         raise ValidationError("供应商名称必填", data)
+    # 复审"其他"项：编辑同样执行编号/信用代码查重（此前改重复编号会
+    # 撞唯一约束 500，改重复信用代码会静默成功）
+    new_no = (data.get("supplier_no") or "").strip()
+    if new_no and new_no != supplier.supplier_no \
+            and repo.exists_by_no(new_no):
+        raise ValidationError("供应商编号已存在", data)
+    new_code = (data.get("credit_code") or "").strip()
+    if new_code and new_code != (supplier.credit_code or "") \
+            and repo.exists_by_credit_code(new_code):
+        raise ValidationError("统一社会信用代码已存在，疑似重复建档", data)
     for key, value in data.items():
         setattr(supplier, key, value)
     supplier.status = rules.default_status(supplier.status)
@@ -75,7 +85,7 @@ def update_supplier(supplier, data, actor):
         link = getattr(supplier, "party_link", None)
         if link is not None:
             party_service.unlink(link, actor)
-    party_service.sync_to_customer(supplier)
+    party_service.sync_to_customer(supplier, actor=actor)
 
     write_log("编辑", "供应商", supplier.supplier_no, "修改供应商档案")
     db.session.commit()

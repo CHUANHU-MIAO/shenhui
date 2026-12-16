@@ -30,11 +30,21 @@ def upgrade() -> None:
     bind.execute(sa.text(
         "ALTER TABLE customers ADD COLUMN IF NOT EXISTS country VARCHAR(64)"
     ))
-    bind.execute(sa.text(
-        "ALTER TABLE customers ADD CONSTRAINT ck_customers_market "
-        "CHECK (market IN ('国内', '国际')) "
-        "NOT VALID"
-    ))
+    # 复审 P1-8：ADD CONSTRAINT 无 IF NOT EXISTS 语法，用 DO 块守卫——
+    # 0029 在 STAMP_SAFE_IDEMPOTENT_REVISIONS 内，stamp 路径会重复执行
+    bind.execute(sa.text("""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_customers_market'
+                  AND conrelid = 'customers'::regclass
+            ) THEN
+                ALTER TABLE customers ADD CONSTRAINT ck_customers_market
+                    CHECK (market IN ('国内', '国际')) NOT VALID;
+            END IF;
+        END $$;
+    """))
     bind.execute(sa.text(
         "CREATE INDEX IF NOT EXISTS ix_customers_market ON customers (market)"
     ))

@@ -123,6 +123,26 @@ class EmployeeAccountTest(unittest.TestCase):
             Permission.query.filter_by(dept_id=dept.id, module="employee").delete(
                 synchronize_session=False
             )
+            # 复审 P1-9：共享基线员工角色 employee.edit=True（角色绑定口径），
+            # 删矩阵行不再影响判定——改给该账号显式绑定全 FALSE 行来构造"无权"。
+            from models import RolePermission as _RP, UserRole as _UR
+            no_perm = Role.query.filter_by(name="EA-无权角色").first()
+            if no_perm is None:
+                no_perm = Role(name="EA-无权角色")
+                db.session.add(no_perm)
+                db.session.flush()
+                from config import MODULE_KEYS, ACTION_KEYS
+                for _m in MODULE_KEYS:
+                    for _a in ACTION_KEYS:
+                        db.session.add(_RP(role_id=no_perm.id, module=_m,
+                                           action=_a, allowed=False,
+                                           updated_by="测试"))
+            user.role_id = no_perm.id
+            ur = _UR.query.filter_by(user_id=user.id, role_id=no_perm.id).first()
+            if ur is None:
+                ur = _UR(user_id=user.id, role_id=no_perm.id)
+                db.session.add(ur)
+            ur.enabled = True
             db.session.commit()
             uid = user.id
 

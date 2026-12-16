@@ -69,7 +69,9 @@ PHASE2_SHARED_FIELDS_REVISION = "0026_phase2_shared_fields"
 ROLE_PERMISSION_MODEL_REVISION = "0027_role_permission_model"
 MODULE_SET_EXPAND_REVISION = "0028_module_set_expand"
 CUSTOMER_MARKET_REVISION = "0029_customer_market"
-HEAD_REVISION = CUSTOMER_MARKET_REVISION
+MATERIALIZE_PRIMARY_REVISION = "0030_materialize_primary_role"
+USER_ROLES_CASCADE_REVISION = "0031_user_roles_fk_cascade"
+HEAD_REVISION = USER_ROLES_CASCADE_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -119,6 +121,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     ROLE_PERMISSION_MODEL_REVISION,  # 0027_role_permission_model
     MODULE_SET_EXPAND_REVISION,  # 0028_module_set_expand
     CUSTOMER_MARKET_REVISION,  # 0029_customer_market
+    MATERIALIZE_PRIMARY_REVISION,  # 0030_materialize_primary_role
+    USER_ROLES_CASCADE_REVISION,  # 0031_user_roles_fk_cascade
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -501,6 +505,19 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "sample_mails.customer_tax_no / followup_status / followup_note / "
                     "custom_field_values.value_json（原生 PostgreSQL IF NOT EXISTS 幂等加列，"
                     "无数据回填，旧字段保留）",
+                )
+            if probe.revision == MATERIALIZE_PRIMARY_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0030，执行 0031 的外键级联：user_roles.user_id 外键"
+                    "改为 ON DELETE CASCADE（删除账号即撤销其角色分配，幂等 DO 块）",
+                )
+            if probe.revision == CUSTOMER_MARKET_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0029，执行 0030 的主角色物化：为所有缺主角色"
+                    "分配行的用户补一条永久启用行（NOT EXISTS 幂等）——"
+                    "role_of 生效角色化后消除临时授权覆盖主角色的中间态",
                 )
             if probe.revision == MODULE_SET_EXPAND_REVISION:
                 return (

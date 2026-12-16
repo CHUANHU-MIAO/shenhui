@@ -73,7 +73,9 @@ def form_data():
     # 关键字段变更；直接调用服务的旧调用方不带该键，行为不变。
     data["confirm"] = "1" if request.form.get("confirm") == "1" else ""
     # 自定义字段（键名 cf_0001 形式）原样带上，由服务层按字段定义校验与清洗
-    data["__custom__"] = {k: v for k, v in request.form.items() if k.startswith("cf")}
+        # 复审 P1-10：多选字段是复选框组（同名多值），items() 只取到 hidden 空值——
+    # 改用 getlist 收集 dict-of-lists；clean_values 对 multi_select 取列表，其余取首值
+    data["__custom__"] = {k: request.form.getlist(k) for k in request.form if k.startswith("cf")}
     return data
 
 
@@ -540,7 +542,7 @@ def _coowner_names_map(customer_ids):
 SAVED_VIEW_LIMIT = 20
 SAVED_VIEW_FILTER_KEYS = (
     "scope", "q", "type", "stage", "dept_id", "region", "region_code",
-    "owner_id", "updated_after", "stale_min",
+    "owner_id", "updated_after", "stale_min", "market",
 )
 SCOPE_LABELS = {
     "my": "我主负责",
@@ -1617,6 +1619,7 @@ def add_followup(cid):
 @bp.route("/customers/<int:cid>/samples/<int:sid>/link-from-followup", methods=["POST"])
 @login_required
 @module_permission("customer", "edit")
+@module_permission("sample", "edit")
 def link_sample_from_followup(cid, sid):
     """P2-13：从记跟进弹窗把一条未关联样品记录挂到当前客户。
 

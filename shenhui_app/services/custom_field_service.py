@@ -274,18 +274,32 @@ def append_attachment_value(biz_id, field, att_id, actor=None):
 def clean_values(fields, form):
     """按定义校验一组值，返回 {field_key: 清洗后的值}；不合法抛 FieldError。
 
-    form 里没有的字段不参与（停用字段的值原样保留，不会被表单清掉）。
-    多选（multi_select）取 ``getlist`` 全部勾选值；其余类型取单值。
+    form 兼容两种形态：request.form（ImmutableMultiDict，走 ``getlist``）
+    与纯 dict（dict-of-lists——蓝图的 form_data 已用 ``getlist`` 收集）。
+    多选（multi_select）取全部勾选值；其余类型取首值。
+
+    复审 P1-10：启用字段**缺键视为空值参与必填校验**（此前直接跳过，
+    导入/改表单键名可绕过必填）；停用字段不参与（值原样保留）。
     """
     cleaned = {}
     for field in fields:
-        if field.field_key not in form:
-            continue
-        if (rules.normalize_type(field.field_type) == "multi_select"
-                and hasattr(form, "getlist")):
-            raw = form.getlist(field.field_key)
+        is_multi = rules.normalize_type(field.field_type) == "multi_select"
+        if hasattr(form, "getlist"):
+            raw = (form.getlist(field.field_key) if is_multi
+                   else form.get(field.field_key))
+            present = field.field_key in form
         else:
-            raw = form.get(field.field_key)
+            values = form.get(field.field_key) if field.field_key in form else None
+            present = field.field_key in form
+            if isinstance(values, list):
+                raw = values if is_multi else (values[0] if values else "")
+            else:
+                raw = values
+        if not present:
+            if field.required:
+                # 缺键按空值走必填校验（dict-of-lists 路径显式给空值）
+                cleaned[field.field_key] = rules.validate_value(field, "")
+            continue
         cleaned[field.field_key] = rules.validate_value(field, raw)
     return cleaned
 

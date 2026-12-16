@@ -37,7 +37,13 @@ class GlobalSearchTest(unittest.TestCase):
                     db.session.commit()
                 depts[name] = dept.id
 
-            member_role = Role.query.filter_by(name="员工").first()
+            # 复审 P1-9：权限闸切角色绑定口径——搜索用户配独立自定义角色，
+            # _grant 直接写该角色的 RolePermission（不再依赖部门矩阵回退）。
+            member_role = Role.query.filter_by(name="搜索员工").first()
+            if member_role is None:
+                member_role = Role(name="搜索员工")
+                db.session.add(member_role)
+                db.session.commit()
             user = User.query.filter_by(username=U1).first()
             if user is None:
                 user = User(username=U1, real_name="搜索测试员工", dept_id=depts[D1],
@@ -71,14 +77,21 @@ class GlobalSearchTest(unittest.TestCase):
 
     @classmethod
     def _grant(cls, dept_id, module, allowed):
+        """复审 P1-9：权限闸已切角色绑定口径（矩阵仅剩回退语义）——
+        搜索账号的角色为自定义角色，直接写其 RolePermission。"""
         with cls.app.app_context():
+            from models import RolePermission as _RP
+            role = Role.query.filter_by(name="搜索员工").first()
+            if role is None:
+                return
             for action in ("view", "edit"):
-                row = Permission.query.filter_by(
-                    dept_id=dept_id, module=module, action=action).first()
+                row = _RP.query.filter_by(
+                    role_id=role.id, module=module, action=action).first()
                 on = allowed if action == "view" else False
                 if row is None:
-                    db.session.add(Permission(
-                        dept_id=dept_id, module=module, action=action, allowed=on))
+                    db.session.add(_RP(
+                        role_id=role.id, module=module, action=action, allowed=on,
+                        updated_by="测试"))
                 else:
                     row.allowed = on
             db.session.commit()

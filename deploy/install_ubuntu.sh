@@ -215,6 +215,13 @@ echo "== 7. 生成 systemd 服务 =="
 sed -e "s|Environment=SHENHUI_PORT=8000|Environment=SHENHUI_PORT=${APP_PORT}|" \
     "$PKG_ROOT/deploy/shenhui.service" \
     > /etc/systemd/system/shenhui.service
+# 2026-12-16 复审 P1-13：备份定时任务纳入安装流程（此前缺失，新环境无备份）
+cp "$PKG_ROOT/deploy/backup_db.sh" /opt/shenhui/deploy/backup_db.sh
+chmod 755 /opt/shenhui/deploy/backup_db.sh
+cp "$PKG_ROOT/deploy/shenhui-backup.service" /etc/systemd/system/shenhui-backup.service
+cp "$PKG_ROOT/deploy/shenhui-backup.timer" /etc/systemd/system/shenhui-backup.timer
+systemctl enable --now shenhui-backup.timer
+
 cp "$PKG_ROOT/deploy/shenhui-claim-timeout.service" \
    /etc/systemd/system/shenhui-claim-timeout.service
 cp "$PKG_ROOT/deploy/shenhui-claim-timeout.timer" \

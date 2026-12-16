@@ -105,6 +105,7 @@ def create_share(aid):
 
 @bp.route("/archives/shares/<int:sid>/revoke", methods=["POST"])
 @login_required
+@module_permission("archive", "edit")
 def revoke_share(sid):
     try:
         svc.revoke_share(sid, current_user)

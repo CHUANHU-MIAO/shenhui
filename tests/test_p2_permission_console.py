@@ -120,6 +120,12 @@ class TestInterfacePage(ConsoleBase):
     def test_04_module_toggle_grants_all_actions_with_audit(self):
         """2026-12-16 新口径：界面开通写 role_permissions（角色绑定）。"""
         rid = self.role_ids["员工"]
+        # 复审 P1-9：共享基线预设角色全模块已开，且 customer.view 是保护基线
+        # （toggle off 被拦）——先经 save_bindings 显式清零，再测"开通"产生变更。
+        with self.app.app_context():
+            from services import role_permission_service as rp_svc
+            rp_svc.save_bindings(rid, set(), actor="测试")
+            db.session.commit()
         resp = self.super_client.post(
             f"/admin/interface/role/{rid}/module",
             data={"module": "customer", "on": "1"}, follow_redirects=True)

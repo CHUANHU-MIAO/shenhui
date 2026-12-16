@@ -87,7 +87,8 @@ def grants_home():
         rows = assignments.get(u.id, [])
         member_rows.append({
             "user": u,
-            "role_ids": rp_svc.effective_user_role_ids(u),
+            # 复审 P1-4：永久分配复选框只回显永久行（临时授权在临时表单展示）
+            "role_ids": rp_svc.permanent_user_role_ids(u),
             # 2026-12-16 评审修复：过期临时授权不再展示为"生效中"
             "temp_rows": [
                 r for r in rows

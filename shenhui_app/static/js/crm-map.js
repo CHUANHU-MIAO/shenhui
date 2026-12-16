@@ -57,6 +57,9 @@
       city: f.city || '',
       dept_id: f.dept_id ? String(f.dept_id) : '',
       owner_id: f.owner_id ? String(f.owner_id) : '',
+      // 复审 P1-5：mode 必须透传保留——世界接口无 filters 字段，
+      // 此前响应合并后 state.mode 立即丢失，世界渲染永远不执行
+      mode: f.mode || state.mode || 'china',
     };
   }
 
@@ -547,27 +550,7 @@
             state.city = '';
           }
           state.owner_id = '';
-          var modeBtn = document.getElementById('mapModeBtn');
-  if (modeBtn) {
-    modeBtn.addEventListener('click', function () {
-      state.mode = state.mode === 'world' ? 'china' : 'world';
-      modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
-      // 切换需重载对应 geo 并强制重建 series
-      var echarts = window.echarts;
-      if (echarts && chart) {
-        (state.mode === 'world' ? loadWorldGeo(echarts) : loadChinaGeo(echarts))
-          .then(function () { fetchData(); })
-          .catch(function (err) {
-            if (statusEl) statusEl.textContent = '地图数据加载失败：' + (err && err.message ? err.message : '');
-          });
-      } else {
-        fetchData();
-      }
-    });
-    modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
-  }
-
-  fetchData();
+          fetchData();
         });
         renderMap();
 
@@ -612,9 +595,36 @@
     fetchData();
   });
   if (resetBtn) resetBtn.addEventListener('click', function () {
-    state = { stage: '', type: '', segment: '', biz_segment: '', province: '', city: '', dept_id: '', owner_id: '' };
+    // 复审 P1-5：重置保留当前地图模式（mode 不清）
+    var keepMode = state.mode;
+    state = { stage: '', type: '', segment: '', biz_segment: '', province: '', city: '', dept_id: '', owner_id: '', mode: keepMode };
     fetchData();
   });
+
+  var modeBtn = document.getElementById('mapModeBtn');
+  if (modeBtn) {
+    // 复审 P1-5：模式切换监听只绑定一次（此前写在 chart.on('click') 回调内，
+    // 必须先点省份才生效且每点一次地图重复绑定一个监听）
+    modeBtn.addEventListener('click', function () {
+      state.mode = state.mode === 'world' ? 'china' : 'world';
+      modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
+      if (state.mode === 'china') {
+        state.province = '';
+        state.city = '';
+      }
+      var echarts = window.echarts;
+      if (echarts && chart) {
+        (state.mode === 'world' ? loadWorldGeo(echarts) : loadChinaGeo(echarts))
+          .then(function () { fetchData(); })
+          .catch(function (err) {
+            if (statusEl) statusEl.textContent = '地图数据加载失败：' + (err && err.message ? err.message : '');
+          });
+      } else {
+        fetchData();
+      }
+    });
+    modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
+  }
 
   root.addEventListener('click', function (e) {
     var btn = e.target && e.target.closest && e.target.closest('[data-province],[data-city],[data-dept],[data-owner],[data-crumb],[data-clear],[data-zone-pick]');

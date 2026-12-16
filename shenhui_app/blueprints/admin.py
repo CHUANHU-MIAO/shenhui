@@ -264,6 +264,9 @@ def create_user():
     user.must_change_password = True
     db.session.add(user)
     db.session.flush()
+    # 复审 P0-2：建号即物化主角色分配行（user_roles），消除"只有主角色、
+    # 没有分配行"的中间态——否则加临时授权后原主角色不再回退生效。
+    rp_svc.sync_primary_role(user, role_id, actor=current_user)
     # 账号 → 档案联动：登录名即工号，建号即建档（幂等）
     people_svc.ensure_employee_for_user(
         user, actor=current_user.real_name or current_user.username)

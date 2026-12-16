@@ -56,6 +56,18 @@ class P2FollowupFieldsTest(unittest.TestCase):
                 role = Role(name=PRE + "员工")
                 db.session.add(role)
                 db.session.commit()
+            # 复审 P1-11：link-from-followup 现在要求 sample.edit（模块拆分）；
+            # 自定义角色建号后无绑定行，显式授 customer/sample 两模块。
+            from models import RolePermission as _RP
+            for _module in ("customer", "sample"):
+                for _action in ("view", "edit"):
+                    _row = _RP.query.filter_by(
+                        role_id=role.id, module=_module, action=_action).first()
+                    if _row is None:
+                        _row = _RP(role_id=role.id, module=_module, action=_action)
+                        db.session.add(_row)
+                    _row.allowed = True
+            db.session.commit()
             user = User.query.filter_by(username="P2TEST01").first()
             if user is None:
                 user = User(username="P2TEST01", real_name="P2测试员工",

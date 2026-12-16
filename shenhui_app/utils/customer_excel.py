@@ -119,7 +119,12 @@ def _cell_text(value):
         return value.isoformat()
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    return str(value).strip()
+    text = str(value).strip()
+    # 复审"其他"项：Excel 公式注入防护——以 =/+/-/@ 开头的单元格文本
+    # 前置单引号，Excel 按 CSV/复制打开时不执行公式
+    if text[:1] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
 
 
 def _style_header(ws, headers):

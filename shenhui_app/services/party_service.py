@@ -137,14 +137,60 @@ def ensure_supplier(customer, actor):
     return supplier, True
 
 
+class PartyPermissionError(Exception):
+    """双身份联动缺少客户侧操作权限或目标客户越出可编辑范围。"""
+
+
+def _actor_can_edit_customers(actor):
+    """复审 P0-3：双身份联动必须有 customer.edit 权限。
+
+    供应商链路（suppliers.edit → 勾选"同时作为客户"）此前完全绕过
+    ``customer.edit`` 与客户数据范围——仅持 supplier.edit 的账号可借
+    联动匹配/改写全库客户主数据。
+    """
+    from flask_login import current_user
+    user = actor or (current_user if current_user else None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        raise PartyPermissionError("双身份联动需要登录账号")
+    try:
+        if not user.has_permission("customer", "edit"):
+            raise PartyPermissionError(
+                "无客户编辑权限（customer.edit），不能建立/同步双身份关联")
+        return user
+    except PartyPermissionError:
+        raise
+    except Exception:
+        raise PartyPermissionError("双身份联动权限校验失败")
+
+
 def ensure_customer(supplier, actor):
-    """供应商勾选"同时是客户"时调用，逻辑与 ensure_supplier 对称。"""
+    """供应商勾选"同时是客户"时调用，逻辑与 ensure_supplier 对称。
+
+    2026-12-16 复审修复（P0-3）：入口强制 ``customer.edit`` 权限；
+    匹配已有客户只匹配**当前账号可见范围**内的客户；新建客户受客户
+    建档权限约束。越权抛 ``PartyPermissionError``（调用方转译为 403）。
+    """
+    user = _actor_can_edit_customers(actor)
     existing = customer_of(supplier)
     if existing is not None:
         return existing, False
 
     data = _customer_data_from_supplier(supplier)
-    target = _find_customer(data.get("credit_code"), data.get("name"))
+    from utils.context_factory import build_permission_context
+    from utils.customer_scope import visible_customer_query
+    ctx = build_permission_context(user)
+    q = visible_customer_query(user)
+    code = (data.get("credit_code") or "").strip()
+    name = (data.get("name") or "").strip()
+    from sqlalchemy import or_
+    target = None
+    if code or name:
+        conds = []
+        if code:
+            conds.append(Customer.credit_code == code)
+        if name:
+            conds.append(Customer.name == name)
+        target = q.filter(or_(*conds)).first()
     if target is not None:
         _link(target.id, supplier.id, actor)
         write_log("关联主数据", "供应商", supplier.supplier_no,
@@ -234,9 +280,17 @@ def sync_to_supplier(customer):
     return _sync_fields(customer, supplier, "客户", "供应商档案")
 
 
-def sync_to_customer(supplier):
-    """供应商档案身份字段改动后，同步到关联的客户档案。"""
+def sync_to_customer(supplier, actor=None):
+    """供应商档案身份字段改动后，同步到关联的客户档案。
+
+    复审 P0-3：写客户主数据必须有 ``customer.edit`` 权限且目标客户在
+    可编辑范围内；越权抛 ``PartyPermissionError``（不改客户数据）。
+    """
     customer = customer_of(supplier)
     if customer is None:
         return []
+    from services.customer_scope_guard import can_edit_customer_record
+    if not can_edit_customer_record(actor, customer):
+        raise PartyPermissionError(
+            f"无权编辑客户「{customer.name}」的主数据，双身份同步已阻止")
     return _sync_fields(supplier, customer, "供应商", "客户档案")

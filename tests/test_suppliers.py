@@ -255,19 +255,19 @@ class TestSupplierCfAndIo(SupplierBase):
         self.assertIn("预览结果", body)
         with self.app.app_context():
             from flask import session as flask_session
-        # 直接构造 session 快照走 confirm（模拟预览→确认两段）
-        with self.client.session_transaction() as sess:
-            sess["supplier_import_token"] = "t1"  # 显式令牌（预览 token 不可预知）
-            sess["supplier_import_snapshot"] = [
-                {"line": 2, "errors": [],
-                 "data": {"name": "供应商交付测试导入甲", "status": "合作中",
-                          "dept_id": str(self.dept_id)},
-                 "custom": {}},
-                {"line": 3, "errors": ["供应商名称必填"],
-                 "data": {"status": "合作中"}, "custom": {}},
-            ]
+        # 复审 P1-7：快照在服务端落盘——save_preview 构造令牌（含归属校验）
+        from services.customer_import_service import save_preview
+        token = save_preview({"kind": "supplier_import", "items": [
+            {"line": 2, "errors": [],
+             "data": {"name": "供应商交付测试导入甲", "status": "合作中",
+                      "dept_id": str(self.dept_id)},
+             "custom": {}, "user_id": self.admin_id},
+            {"line": 3, "errors": ["供应商名称必填"],
+             "data": {"status": "合作中"}, "custom": {},
+             "user_id": self.admin_id},
+        ]})
         resp = self.client.post("/suppliers/import/confirm",
-                                data={"token": "t1"},
+                                data={"token": token},
                                 follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
@@ -276,6 +276,12 @@ class TestSupplierCfAndIo(SupplierBase):
                 "OK 行应写入")
             self.assertIsNone(
                 Supplier.query.filter_by(name="供应商交付测试导入乙").first())
+        # 重放防护：同一 token 二次 confirm 拿不到快照（先取后删，原子消费）
+        resp2 = self.client.post("/suppliers/import/confirm",
+                                 data={"token": token},
+                                 follow_redirects=True)
+        self.assertIn("预览已失效", resp2.get_data(as_text=True),
+                      "同一令牌重放必须被拒绝")
 
 
 if __name__ == "__main__":

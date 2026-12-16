@@ -59,25 +59,26 @@ def _style_header(ws, headers):
 
 
 def supplier_template_xlsx(fields=()):
-    """导入模板：固定列 + 自定义字段列，附示例行与说明页脚。"""
+    """导入模板：固定列 + 自定义字段列，附示例行与独立说明行。
+
+    复审 P1-6：``_style_header`` 内部已 ``ws.append(headers)``，调用方不再
+    重复 append（否则表头两行，回读会把第二行表头当数据）。说明放在示例行
+    之后的独立行（第 4 行起），说明行以「#」开头，导入解析按忽略行处理。
+    """
     wb = Workbook()
     ws = wb.active
     ws.title = "供应商导入"
     headers = [h for _, h, _ in IMPORT_HEADERS] + [f.label for f in fields]
-    ws.append(headers)
     _style_header(ws, headers)
     ws.append([
         "", "示例供应商", "91130100EXAMPLE01", "张工", "13800000000",
         "肥乡", "邯郸市肥乡区XX工业园", "材料供应", "合作中", "示例备注",
     ] + ["" for _ in fields])
-    # 自定义字段列表头说明
-    for idx, f in enumerate(fields, start=len(IMPORT_HEADERS) + 1):
-        ws.cell(row=1, column=idx).value = f.label
-    notes = ws.cell(row=3, column=1)
-    notes.value = (
-        "说明：编号留空自动生成；名称必填；信用代码重复的行会被拒绝；"
-        "状态只接受：合作中 / 潜在供应商 / 已终止；自定义字段直接填文本。"
-    )
+    note_row = len(IMPORT_HEADERS) + 4
+    ws.cell(row=note_row, column=1).value = (
+        "# 说明：编号留空自动生成；名称必填；信用代码重复的行会被拒绝；"
+        "状态只接受：合作中 / 潜在供应商 / 已终止；自定义字段直接填文本；"
+        "本说明行以 # 开头，导入时自动忽略。")
     stream = BytesIO()
     wb.save(stream)
     stream.seek(0)
@@ -101,8 +102,7 @@ def export_suppliers_xlsx(suppliers, fields=(), values_map=None):
     wb = Workbook()
     ws = wb.active
     ws.title = "供应商"
-    ws.append(headers)
-    _style_header(ws, headers)
+    _style_header(ws, headers)  # 复审 P1-6：_style_header 已 append，不再重复
     for s in suppliers:
         linked = getattr(s, "_linked_customer_name", None)
         row_values = [

@@ -97,7 +97,7 @@
       {% elif f.field_type == 'table' %}
       <div class="field full">
         <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
-        <textarea name="{{ f.field_key }}" rows="4" {{ 'required' if f.required }}
+        <textarea name="{{ f.field_key }}" data-cf-table rows="4" {{ 'required' if f.required }}
           placeholder="每行一条：列名: 值 | 列名: 值（也可直接粘贴 JSON 行数组）">{{ val }}</textarea>
         {% if f.options %}<span class="muted small">列名：{{ f.options|join('、') }}</span>{% endif %}
       </div>
@@ -131,4 +131,31 @@
     
   </div>
 </form>
+<script>
+/* 复审 P1-10：明细字段提交前转 JSON 行数组（与客户表单同款逻辑） */
+(function () {
+  var form = document.querySelector('form.form-sec');
+  if (!form) return;
+  form.addEventListener('submit', function () {
+    form.querySelectorAll('textarea[data-cf-table]').forEach(function (ta) {
+      var text = (ta.value || '').trim();
+      if (!text || text.charAt(0) === '[') return;
+      var rows = [];
+      text.split(/\n+/).forEach(function (line) {
+        var row = {};
+        line.replace(/：/g, ':').split(/[|；;]/).forEach(function (pair) {
+          var i = pair.indexOf(':');
+          if (i > 0) {
+            var key = pair.slice(0, i).trim();
+            var v = pair.slice(i + 1).trim();
+            if (key) row[key] = v;
+          }
+        });
+        if (Object.keys(row).length) rows.push(row);
+      });
+      if (rows.length) ta.value = JSON.stringify(rows);
+    });
+  });
+})();
+</script>
 {% endblock %}

@@ -14,6 +14,7 @@ from extensions import db
 from decorators import module_permission
 from domain import supplier as rules
 from repositories import supplier_repo as repo
+from services import party_service as party_svc
 from services import supplier_service as svc
 from utils.scope import get_scoped_or_404
 
@@ -32,7 +33,9 @@ def form_data():
     # 双身份开关：表单没勾即 False（服务层据此解除关联）
     data["also_customer"] = request.form.get("also_customer") == "1"
     # 自定义字段（键名 cf_0001 形式）原样带上，由服务层按字段定义校验与清洗
-    data["__custom__"] = {k: v for k, v in request.form.items() if k.startswith("cf")}
+        # 复审 P1-10：多选字段是复选框组（同名多值），items() 只取到 hidden 空值——
+    # 改用 getlist 收集 dict-of-lists；clean_values 对 multi_select 取列表，其余取首值
+    data["__custom__"] = {k: request.form.getlist(k) for k in request.form if k.startswith("cf")}
     return data
 
 
@@ -120,6 +123,8 @@ def new_supplier():
     except cf_svc.FieldError as e:
         flash(e.message, "error")
         return render_form(data=data)
+    except party_svc.PartyPermissionError as exc:
+        abort(403, description=str(exc))
     flash("供应商建档成功", "success")
     return redirect(url_for("suppliers.supplier_detail", sid=supplier.id))
 
@@ -168,6 +173,8 @@ def edit_supplier(sid):
     except cf_svc.FieldError as e:
         flash(e.message, "error")
         return render_form(supplier=supplier, data=data)
+    except party_svc.PartyPermissionError as exc:
+        abort(403, description=str(exc))
     flash("已保存", "success")
     return redirect(url_for("suppliers.supplier_detail", sid=sid))
 
@@ -215,7 +222,10 @@ def export_suppliers():
     db.session.add(ExportLog(
         user_id=current_user.id, module="supplier",
         filter_snapshot=json.dumps({"q": q, "status": status}),
-        field_scope=json.dumps([f.field_key for f in fields]),
+        field_scope=json.dumps({
+            "fixed": list(supplier_excel.DEFAULT_EXPORT_KEYS),
+            "custom": [f.field_key for f in fields],
+        }),
         row_count=len(rows)))
     write_log("导出", "供应商", "台账",
               f"导出 {len(rows)} 条供应商（筛选：q={q or '—'}，状态={status or '全部'}）")
@@ -227,7 +237,7 @@ def export_suppliers():
 
 
 def _import_token():
-    return session.get("supplier_import_token") or ""
+    return ""
 
 
 @bp.route("/suppliers/import/template")
@@ -265,6 +275,9 @@ def import_suppliers():
     from utils import supplier_excel
     try:
         _headers, table = supplier_excel.read_table(file.read(), file.filename)
+        # 模板说明行（首列以 # 开头）忽略
+        table = [row for row in table
+                 if not str(next(iter(row.values()), "") or "").startswith("#")]
     except ValueError as exc:
         flash(str(exc), "error")
         return render_template("supplier_import.html", max_rows=IMPORT_MAX_ROWS)
@@ -306,14 +319,18 @@ def import_suppliers():
             item["errors"].append(f"自定义字段：{exc.message}")
         items.append(item)
 
-    token = f"sup-import-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
-    session["supplier_import_token"] = token
-    # 快照供 confirm 重建（session 序列化需纯 JSON：自定义字段值原样字符串）
-    session["supplier_import_snapshot"] = [
+    # 复审 P1-7：快照放**服务端落盘**（复用客户导入预览存储，2 小时 TTL）——
+    # session 是签名 Cookie，~40 行就超 4KB 浏览器拒绝；且 Cookie 重放可重复导入。
+    from services.customer_import_service import (
+        drop_preview, load_preview, save_preview,
+    )
+    snapshot = [
         {"line": it["line"], "errors": it["errors"],
-         "data": it["data"], "custom": it["custom"]}
+         "data": it["data"], "custom": it["custom"],
+         "user_id": current_user.id}
         for it in items
     ]
+    token = save_preview({"kind": "supplier_import", "items": snapshot})
     ok_count = sum(1 for it in items if not it["errors"])
     return render_template(
         "supplier_import.html",
@@ -330,19 +347,28 @@ def import_suppliers():
 @login_required
 @module_permission("supplier", "edit")
 def confirm_import():
-    """第二段：确认后同步写入；错误行跳过并报告（不中断整批）。"""
+    """第二段：确认后同步写入；错误行跳过并报告（不中断整批）。
+
+    复审 P1-7：快照/令牌走服务端落盘存储；**先取后删**（drop 即消费），
+    同一 token 二次提交拿不到快照，杜绝重放重复建档。
+    """
     token = (request.form.get("token") or "").strip()
-    if not token or token != _import_token():
+    from services.customer_import_service import (
+        drop_preview, load_preview, save_preview,
+    )
+    preview = load_preview(token)
+    drop_preview(token)  # 原子消费：读后立即删除，重放拿不到
+    if (
+        not preview
+        or preview.get("kind") != "supplier_import"
+        or not preview.get("items")
+    ):
         flash("预览已失效，请重新上传文件", "error")
         return redirect(url_for("suppliers.import_suppliers"))
-    session.pop("supplier_import_token", None)
-
-    # 从预览阶段重建数据（confirm 只带 token，行数据在 session 快照）
-    snapshot = session.get("supplier_import_snapshot") or []
-    if not snapshot:
-        flash("预览已过期，请重新上传文件", "error")
+    snapshot = preview["items"]
+    if snapshot and snapshot[0].get("user_id") not in (None, current_user.id):
+        flash("该预览不属于当前账号，请重新上传", "error")
         return redirect(url_for("suppliers.import_suppliers"))
-    session.pop("supplier_import_snapshot", None)
 
     from services import custom_field_service as cf_svc
     created, skipped = 0, []

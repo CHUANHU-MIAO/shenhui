@@ -31,21 +31,35 @@ STAFF = "staff"
 
 
 def role_of(user) -> str:
-    """按 role.name 判定业务身份；未匹配/未登录视为 staff/anon。
+    """业务身份判定：由**生效角色集合**推导，优先级 超管 > 总经理 > 部门经理 > 员工。
 
-    注意：不再读取 User.is_dept_manager / is_general_manager 布尔列，
-    这两个字段仅作为查询索引保留。
+    2026-12-16 复审修复（P0）：此前读取 ``user.role.name``（主角色），
+    与生效角色口径并存两套身份判定——临时授权过期后经 ``role_of`` 的入口
+    （部门负责人指派、离职处置等）仍按旧主角色放行；反之临时授予管理角色
+    却不生效。改为生效角色集合推导：``user_roles`` 无分配行的历史账号由
+    ``effective_role_ids`` 自动回退主角色（兼容存量），有分配行后以生效集为准。
+    未匹配/未登录视为 staff/anon。
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return "anon"
-    role = getattr(getattr(user, "role", None), "name", None)
-    if role == "超级管理员":
-        return SUPER
-    if role == "总经理":
-        return GM
-    if role == "部门经理":
-        return MANAGER
-    return STAFF
+    try:
+        if user.has_effective_role("超级管理员"):
+            return SUPER
+        if user.has_effective_role("总经理"):
+            return GM
+        if user.has_effective_role("部门经理"):
+            return MANAGER
+        return STAFF
+    except Exception:
+        # 无应用上下文等极端情况：回退主角色名判定（保持可用）
+        role = getattr(getattr(user, "role", None), "name", None)
+        if role == "超级管理员":
+            return SUPER
+        if role == "总经理":
+            return GM
+        if role == "部门经理":
+            return MANAGER
+        return STAFF
 
 
 # 标准 PermissionGrant 权限码

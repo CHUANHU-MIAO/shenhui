@@ -202,8 +202,12 @@ class TestMultiRole(RoleModelBase):
                 user_id=user.id, role_id=custom.id).one()
             row.expires_at = datetime.now() - timedelta(hours=1)
             db.session.commit()
-            self.assertEqual(user.effective_role_ids(), [],
-                             "临时授权过期即失效：user_roles 有行（即使全过期）不回退主角色")
+            # 复审 P1-4 修复后语义：过期临时角色失效，但 add_temp_role 已
+            # 物化主角色永久行——到期回退主角色（员工），不再出现"零权限"
+            self.assertEqual(
+                user.effective_role_ids(), [user.role_id],
+                "过期临时角色失效且回退物化的主角色（复审 P1-4 场景 3 修复）")
+            self.assertNotIn(custom.id, user.effective_role_ids())
 
     def test_05_grants_union_across_roles(self):
         """context_factory：任一角色授予的授权点即生效。"""
@@ -371,6 +375,8 @@ class TestReviewFixes(RoleModelBase):
         """空白新角色（全 False 行）不继承部门矩阵权限。"""
         with self.app.app_context():
             custom = self._get_or_create_role("空白角色H")
+            # 复用残留角色带旧绑定，显式清零保证"空白"前提
+            rp.save_bindings(custom.id, set(), actor="测试")
             db.session.commit()
             user = self.mk_user("rm_exp03", "员工")
             rp.assign_roles(user, [custom.id], actor="测试")

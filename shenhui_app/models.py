@@ -380,7 +380,8 @@ class UserRole(db.Model):
         db.UniqueConstraint("user_id", "role_id", name="uq_user_roles_user_role"),
     )
     id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"),
+                        nullable=False, index=True)
     role_id = db.Column(db.Integer, db.ForeignKey("roles.id"), nullable=False, index=True)
     enabled = db.Column(db.Boolean, default=True, nullable=False)
     reason = db.Column(db.String(128))

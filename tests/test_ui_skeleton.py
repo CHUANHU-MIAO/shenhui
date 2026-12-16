@@ -58,6 +58,19 @@ class UiSkeletonTest(unittest.TestCase):
                             must_change_password=False)
                 db.session.add(main)
                 db.session.commit()
+            # 复审 P1-9：自定义角色建号后无绑定行（最小权限）——骨架测试需要
+            # 走通客户建档/编辑页面，给"界面测试角色"授客户模块 view/edit。
+            from models import RolePermission as _RP
+            from config import MODULE_KEYS, ACTION_KEYS
+            for _module in MODULE_KEYS:
+                for _action in ACTION_KEYS:
+                    _row = _RP.query.filter_by(
+                        role_id=role.id, module=_module, action=_action).first()
+                    if _row is None:
+                        _row = _RP(role_id=role.id, module=_module, action=_action)
+                        db.session.add(_row)
+                    _row.allowed = True
+            db.session.commit()
 
             # 权限按部门判定，同部门必然同权限：无权限账号单独放一个部门
             blind_dept = Dept.query.filter_by(name=DEPT2).first()
@@ -66,15 +79,30 @@ class UiSkeletonTest(unittest.TestCase):
                 db.session.add(blind_dept)
                 db.session.commit()
 
+            # 复审 P1-9：blind（无权限员工）需独立角色——主角色已授全模块
+            # 会破坏"403 期待"，改用专用全 FALSE 角色
+            blind_role = Role.query.filter_by(name="界面无权限角色").first()
+            if blind_role is None:
+                blind_role = Role(name="界面无权限角色")
+                db.session.add(blind_role)
+                db.session.flush()
+                from models import RolePermission as _RP
+                for _module in MODULE_KEYS:
+                    for _action in ACTION_KEYS:
+                        db.session.add(_RP(role_id=blind_role.id, module=_module,
+                                           action=_action, allowed=False,
+                                           updated_by="测试"))
+            db.session.commit()
             blind = User.query.filter_by(username=U_BLIND).first()
             if blind is None:
                 blind = User(username=U_BLIND, real_name="无权限员工",
-                             dept_id=blind_dept.id, role_id=role.id,
+                             dept_id=blind_dept.id, role_id=blind_role.id,
                              password_hash="x", status="启用",
                              must_change_password=False)
                 db.session.add(blind)
-                db.session.commit()
-            elif blind.dept_id != blind_dept.id:
+            blind.role_id = blind_role.id
+            db.session.commit()
+            if blind.dept_id != blind_dept.id:
                 blind.dept_id = blind_dept.id
                 db.session.commit()
 
