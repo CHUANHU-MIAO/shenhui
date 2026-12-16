@@ -5,8 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# 以应用属主 xazx 运行：可读 /etc/shenhui/db.env（root:www-data 640），
-# pg_dump 用其中的连接串（与 shenhui 主服务同一凭据）。
+# 以应用属主 xazx 运行；连接串由 systemd 以 root 读取 db.env 注入
+# （与 shenhui 主服务同机制——xazx 不在 www-data 组，脚本不能自行 source）
 User=xazx
 Group=xazx
+EnvironmentFile=/etc/shenhui/db.env
 ExecStart=/opt/shenhui/deploy/backup_db.sh
