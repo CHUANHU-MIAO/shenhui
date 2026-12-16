@@ -254,7 +254,7 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
             "approved", now - timedelta(minutes=1),
         )
 
-    def test_customer_subnav_has_seven_items_and_highlights_parent(self):
+    def test_customer_subnav_has_six_items_and_highlights_parent(self):
         response = self._get("super", "/customers")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
@@ -267,9 +267,10 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
             "</div>", 1)[0]
         labels = re.findall(r'<span class="tx">([^<]+)</span>', subnav)
 
+        # 2026-12-16 导航调整：样品快递台账/客户智能体提为一级导航，客户维护子菜单剩 6 项
         self.assertEqual(labels, [
             "客户档案", "公共客户池", "审批中心", "回收复核",
-            "客户看板", "客户地图", "客户智能体",
+            "客户看板", "客户地图",
         ])
         self.assertIn(
             'data-nav-toggle="customer" aria-expanded="true"', sidebar)
@@ -281,12 +282,15 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
         )
         for path in (
             "/crm/public", "/workbench?tab=approvals", "/crm/recycle",
-            "/crm/board", "/crm/map", "/crm/assistant",
+            "/crm/board", "/crm/map",
         ):
             self.assertIn(f'href="{path}"', subnav)
+        # 客户智能体为一级导航，不在客户维护子菜单内
+        self.assertNotIn('href="/crm/assistant"', subnav)
+        self.assertIn('href="/crm/assistant"', sidebar)
 
         for first_level in (
-            "工作台", "客户维护", "通知", "员工与交接", "系统设置",
+            "工作台", "客户维护", "通知", "组织架构", "系统设置",
         ):
             self.assertEqual(
                 sidebar.count(f'<span class="tx">{first_level}</span>'), 1)
