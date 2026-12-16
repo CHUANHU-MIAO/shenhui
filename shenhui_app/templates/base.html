@@ -149,8 +149,6 @@
         {% if _nav_super %}
         {# P2-04：邮件/AI/接口/客户维护/钉钉/基础设置在同一设置页的顶部 tab 内，导航只留一个入口。 #}
         <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path.startswith('/settings') and not request.path.startswith('/settings/dictionary') and not request.path.startswith('/settings/logs') }}"><span class="tx">系统参数</span></a>
-        {# P2-04：「最近操作」作为独立的审计/日志入口。 #}
-        <div class="group">审计与日志</div>
         <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">最近操作</span></a>
         {% endif %}
       </div>
