@@ -257,24 +257,44 @@ class User(db.Model, UserMixin):
             ids.append(self.role_id)
         return ids
 
+    def has_role_assignment(self):
+        """是否有过任何显式角色分配行（user_roles）。
+
+        一旦有分配行，``has_permission`` 不再回退旧部门矩阵——显式分配
+        即使全部过期/停用，也按「无生效角色」处理，杜绝"空白角色意外
+        继承部门矩阵权限"（最小权限）。
+        """
+        return db.session.query(UserRole.id).filter_by(
+            user_id=self.id).first() is not None
+
+    def has_effective_role(self, name, now=None):
+        """生效角色中是否包含指定角色名（鉴权统一口径，含主角色回退）。"""
+        ids = self.effective_role_ids(now)
+        if not ids:
+            return False
+        return bool(db.session.query(Role.id).filter(
+            Role.id.in_(ids), Role.name == name).first() is not None)
+
     def has_permission(self, module, action="view"):
-        """权限判定（2026-12-16 切换为角色模型）。
+        """权限判定（角色模型，2026-12-16 评审修复版）。
 
         - 模块关停（SHENHUI_OFF_MODULES）对所有人无权，超管不豁免；
-        - 超管直通；
+        - **超管直通只认可生效角色中包含超级管理员**——临时超管过期后
+          即时失效，不因主角色名残留而放行；
         - 编辑必须建立在查看之上：view 未开时 edit 一律视为无权；
-        - 判定源：``role_permissions``——用户**全部生效角色**（user_roles 启用
-          且未过期，并集口径）中任一角色 allowed=True 即有权；
-        - 回退：用户角色在该模块**没有任何绑定行**时，按旧部门矩阵判定
-          （迁移兜底；角色一旦在角色管理里「发布权限」即以角色绑定为准）。
+        - 判定源：``role_permissions``——用户**全部生效角色**（user_roles
+          启用且未过期，并集口径）中任一角色 allowed=True 即有权；
+        - 用户存在显式角色分配行（user_roles）但当前无生效角色（全部
+          过期/停用）→ 按「无权限」处理，**不回退旧矩阵**；
+        - 仅当用户从无任何分配行（真正未迁移的历史数据）才回退旧矩阵。
         """
         if not module_enabled(module):
             return False
-        if self.role and self.role.name == SUPER_ADMIN:
+        role_ids = self.effective_role_ids()
+        if role_ids and self.has_effective_role(SUPER_ADMIN):
             return True
         if action != "view" and not self.has_permission(module, "view"):
             return False
-        role_ids = self.effective_role_ids()
         if role_ids:
             rows = RolePermission.query.filter(
                 RolePermission.role_id.in_(role_ids),
@@ -282,7 +302,10 @@ class User(db.Model, UserMixin):
             ).all()
             if rows:
                 return any(r.allowed and r.action == action for r in rows)
-        # 回退：角色尚无绑定行（迁移前旧数据/旧夹具）→ 旧部门矩阵口径
+        if self.has_role_assignment():
+            # 显式分配存在但无生效角色（过期/停用）→ 最小权限，不回退
+            return False
+        # 回退：从无分配行（迁移前旧数据/旧夹具）→ 旧部门矩阵口径
         p = Permission.query.filter_by(
             dept_id=self.dept_id, module=module, action=action, allowed=True
         ).first()

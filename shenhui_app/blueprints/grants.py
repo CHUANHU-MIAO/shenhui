@@ -12,6 +12,8 @@
 两行 diff）。未注册时：本文件的所有路由不存在，``templates/admin.html`` 的入口
 因为拿不到注入变量而自动隐藏，不会出现 url_for BuildError。
 """
+from datetime import datetime
+
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
@@ -76,6 +78,7 @@ def grants_home():
     super_required()
     roles = Role.query.order_by(Role.id).all()
     users = User.query.order_by(User.dept_id, User.username).all()
+    now = datetime.now()
     assignments = {}
     for ur in UserRole.query.filter_by(enabled=True).all():
         assignments.setdefault(ur.user_id, []).append(ur)
@@ -85,7 +88,11 @@ def grants_home():
         member_rows.append({
             "user": u,
             "role_ids": rp_svc.effective_user_role_ids(u),
-            "temp_rows": [r for r in rows if r.expires_at is not None],
+            # 2026-12-16 评审修复：过期临时授权不再展示为"生效中"
+            "temp_rows": [
+                r for r in rows
+                if r.expires_at is not None and r.expires_at > now
+            ],
         })
     return render_template(
         "admin_grants.html",
@@ -100,12 +107,30 @@ def grants_home():
 @bp.route("/admin/grants/<int:uid>/assign", methods=["POST"])
 @login_required
 def assign_roles(uid):
-    """保存成员的角色分配（多选并集；临时授权须填原因与截止时间）。"""
+    """保存成员的**永久**角色分配（复选框全集，全量替换）。"""
     super_required()
     user = db.session.get(User, uid)
     if user is None:
         abort(404)
     role_ids = request.form.getlist("role_ids", type=int)
+    before, after = rp_svc.assign_roles(user, role_ids, actor=current_user)
+    db.session.commit()
+    if before == after:
+        flash("角色分配未变化", "info")
+    else:
+        flash(f"成员「{user.real_name or user.username}」角色已更新", "success")
+    return redirect(url_for("grants.grants_home", uid=uid))
+
+
+@bp.route("/admin/grants/<int:uid>/assign-temp", methods=["POST"])
+@login_required
+def assign_temp_role(uid):
+    """新增单个**临时**角色授权（原因+截止时间必填，不碰其他角色）。"""
+    super_required()
+    user = db.session.get(User, uid)
+    if user is None:
+        abort(404)
+    rid = request.form.get("temp_role_id", type=int)
     expires_raw = (request.form.get("expires_at") or "").strip()
     expires_at = None
     if expires_raw:
@@ -115,17 +140,17 @@ def assign_roles(uid):
         except ValueError:
             flash("截止时间格式不正确（示例：2026-12-31 18:00）", "error")
             return redirect(url_for("grants.grants_home", uid=uid))
-    if expires_at and not (request.form.get("reason") or "").strip():
-        flash("临时授权必须填写原因（GoodJob 口径：可追溯）", "error")
-        return redirect(url_for("grants.grants_home", uid=uid))
-    before, after = rp_svc.assign_roles(
-        user, role_ids, actor=current_user,
-        reason=request.form.get("reason"), expires_at=expires_at)
-    db.session.commit()
-    if before == after:
-        flash("角色分配未变化", "info")
-    else:
-        flash(f"成员「{user.real_name or user.username}」角色已更新", "success")
+    try:
+        rp_svc.add_temp_role(
+            user, rid, actor=current_user,
+            reason=request.form.get("reason"), expires_at=expires_at)
+        db.session.commit()
+        flash(
+            f"已临时授予「{db.session.get(Role, rid).name}」，到期自动失效",
+            "success")
+    except rp_svc.RolePermissionError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
     return redirect(url_for("grants.grants_home", uid=uid))
 
 

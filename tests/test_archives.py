@@ -235,9 +235,19 @@ class TestDeptLeaderLinkage(ArchiveBase):
         self.assertEqual(db.session.get(Dept, self.d2.id).leader_id, self.mgr2.id)
 
         client = self.login(self.super_user.id)
-        # 新建部门经理账号 → 自动成为部门负责人
-        dept = Dept(name="ARC工程部", sort=60, status="启用")
-        db.session.add(dept); db.session.commit()
+        # 新建部门经理账号 → 自动成为部门负责人（幂等：残留的 ARC工程部 复用）
+        dept = Dept.query.filter_by(name="ARC工程部").first()
+        if dept is None:
+            dept = Dept(name="ARC工程部", sort=60, status="启用")
+            db.session.add(dept); db.session.commit()
+        from models import Employee as _Emp, UserRole as _UR
+        _old = User.query.filter_by(username="arc_newmgr").first()
+        if _old is not None:
+            _UR.query.filter_by(user_id=_old.id).delete()
+            _Emp.query.filter_by(employee_no="arc_newmgr").delete()
+            User.query.filter_by(username="arc_newmgr").delete()
+            dept.leader_id = None
+            db.session.commit()
         resp = client.post("/admin/users", data={
             "username": "arc_newmgr", "real_name": "新经理", "password": "123456",
             "dept_id": str(dept.id), "role_id": str(self.roles[DEPT_MANAGER].id),
@@ -262,10 +272,19 @@ class TestDeptLeaderLinkage(ArchiveBase):
         self.assertEqual(db.session.get(Dept, dept.id).leader_id, self.staff_d2.id)
         self.assertEqual(db.session.get(User, self.staff_d2.id).role_id,
                          self.roles[DEPT_MANAGER].id)
-        # 清理测试账号/部门
-        User.query.filter_by(username="arc_newmgr").delete()
+        # 清理测试账号/部门（2026-12-16：建号即建档，先删档案与角色分配行再删账号）
+        from models import Employee as _Emp, UserRole as _UR
+        newmgr = User.query.filter_by(username="arc_newmgr").first()
+        if newmgr is not None:
+            _UR.query.filter_by(user_id=newmgr.id).delete()
+            _Emp.query.filter_by(employee_no="arc_newmgr").delete()
+            User.query.filter_by(username="arc_newmgr").delete()
+        _UR.query.filter_by(user_id=self.staff_d2.id).delete()
         db.session.get(User, self.staff_d2.id).role_id = self.roles[STAFF].id
         dept.leader_id = None
+        # 该部门矩阵行也引用 depts.id，一并清掉再删部门
+        from models import Permission as _Perm
+        _Perm.query.filter_by(dept_id=dept.id).delete()
         db.session.delete(dept)
         db.session.commit()
 

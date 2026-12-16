@@ -274,20 +274,22 @@ class PermissionGrantLayersTest(unittest.TestCase):
         home = client.get("/admin/grants")
         self.assertEqual(home.status_code, 200)
         body = home.get_data(as_text=True)
-        self.assertIn("按角色", body)
-        self.assertIn("按部门", body)
-        self.assertIn("配置角色授权点", body)
+        # 2026-12-16 收敛：/admin/grants 重做为「成员授权」（分配角色）
+        self.assertIn("成员授权", body)
+        self.assertIn("保存分配", body)
+        self.assertIn("临时授权", body)
 
+        # 2026-12-16 收敛：角色/部门授权点详情页下线，分别重定向到
+        # 界面开通（角色视角）与成员授权（部门粒度界面已撤）
         detail = client.get(f"/admin/grants/role/{self.role_id}")
-        self.assertEqual(detail.status_code, 200)
-        detail_body = detail.get_data(as_text=True)
-        self.assertIn(ROLE_NAME, detail_body)
-        self.assertIn("下发 / 续期", detail_body)
+        self.assertEqual(detail.status_code, 302)
+        self.assertIn("/admin/interface", detail.headers.get("Location", ""))
 
         dept_detail = client.get(f"/admin/grants/department/{self.dept_a_id}")
-        self.assertEqual(dept_detail.status_code, 200)
-        self.assertIn(DEPT_A_NAME, dept_detail.get_data(as_text=True))
+        self.assertEqual(dept_detail.status_code, 302)
+        self.assertIn("/admin/grants", dept_detail.headers.get("Location", ""))
 
+        # 角色粒度授权点仍可经直接路由下发（历史能力保留，判定走 has_grant）
         saved = client.post(
             f"/admin/grants/role/{self.role_id}/grant",
             data={"permission_code": CODE, "note": "页面角色授权"},

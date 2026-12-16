@@ -148,22 +148,20 @@ class RolesAndPermissionUITest(unittest.TestCase):
 
     # ------------------------------------------------------------ 权限页
     def test_matrix_moved_to_second_level_page(self):
-        """一级页只留入口按钮，勾选框不进一级页，避免误触。"""
+        """2026-12-16 权限收敛：矩阵页下线，/admin/permissions 重定向角色管理。"""
         home = self.client.get("/admin").get_data(as_text=True)
         self.assertNotIn('class="mx-box"', home, "一级页不应再出现权限勾选框")
-        self.assertIn("/admin/permissions", home)
-        self.assertRegex(home, r">\s*编辑权限\s*<")
+        self.assertIn("/admin/roles", home)
+        self.assertRegex(home, r">\s*角色管理\s*<")
 
-        page = self.client.get("/admin/permissions")
-        self.assertEqual(page.status_code, 200)
-        html = page.get_data(as_text=True)
-        # 二级页进去就能编辑：不再有 fieldset disabled 的只读态
-        self.assertNotRegex(html, r'<fieldset[^>]*id="permField"[^>]*disabled')
-        self.assertIn('class="perm-save"', html)
-        self.assertRegex(html, r'class="mx-box"[^>]*aria-label="[^"]+ 查看"')
-        # 部门类型下拉与模板卡片都在
-        self.assertIn("mx-type", html)
-        self.assertIn("部门类型模板", html)
+        page = self.client.get("/admin/permissions", follow_redirects=False)
+        self.assertEqual(page.status_code, 302)
+        self.assertIn("/admin/roles", page.headers.get("Location", ""))
+
+        roles_html = self.client.get("/admin/roles").get_data(as_text=True)
+        # 角色管理页：权限明细复选框 + 发布按钮
+        self.assertIn("发布权限", roles_html)
+        self.assertIn("perm_customer_view", roles_html)
 
     def test_permission_page_admin_only(self):
         """非超管（部门经理）打不开权限设置页。"""
@@ -175,30 +173,31 @@ class RolesAndPermissionUITest(unittest.TestCase):
         self.assertEqual(client.get("/admin/permissions").status_code, 403)
 
     def test_view_off_keeps_edit_locked(self):
-        """只读态下也不能出现「查看未开、编辑却可勾」的格子。"""
+        """角色口径下同样执行「查看未开、编辑无效」的从属判定。"""
         with self.app.app_context():
-            dept = db.session.get(Dept, self.dept_id)
-            for action in ("view", "edit"):
-                row = Permission.query.filter_by(
-                    dept_id=dept.id, module="supplier", action=action
-                ).first()
-                if row is None:
-                    row = Permission(dept_id=dept.id, module="supplier", action=action)
-                    db.session.add(row)
-                row.allowed = False
+            from models import RolePermission
+            from services import role_permission_service as rp_svc
+            role = Role.query.filter_by(name="员工").first()
+            # 只开 supplier.edit，不开 supplier.view → 编辑判定必须为无权
+            rp_svc.save_bindings(role.id, {("supplier", "edit")}, actor="测试")
             db.session.commit()
-            dept_id = dept.id
+            member = User.query.filter_by(username="RTVIEWLOCK").first()
+            if member is None:
+                member = User(username="RTVIEWLOCK", real_name="从属判定员工",
+                              password_hash="x", status="启用",
+                              role_id=role.id, dept_id=self.dept_id)
+                db.session.add(member)
+            member.role_id = role.id
+            member.must_change_password = False
+            db.session.commit()
+            self.assertFalse(member.has_permission("supplier", "view"),
+                             "查看未开")
+            self.assertFalse(member.has_permission("supplier", "edit"),
+                             "编辑从属查看：查看未开时编辑一律无权")
+            # 恢复：查看开启后编辑生效
+            rp_svc.save_bindings(
+                role.id, {("supplier", "view"), ("supplier", "edit")},
+                actor="测试")
+            db.session.commit()
+            self.assertTrue(member.has_permission("supplier", "edit"))
 
-        html = self.client.get("/admin/permissions").get_data(as_text=True)
-        pattern = (
-            r'<input[^>]*data-dept="%d"[^>]*data-module="supplier"'
-            r'[^>]*data-action="edit"[^>]*>' % dept_id
-        )
-        tag = re.search(pattern, html)
-        self.assertIsNotNone(tag, "未找到供应商模块的编辑格")
-        self.assertIn("disabled", tag.group(0))
-        self.assertNotIn("checked", tag.group(0))
-
-
-if __name__ == "__main__":
-    unittest.main()

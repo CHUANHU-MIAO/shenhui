@@ -131,26 +131,27 @@ class PermissionMatrixTest(unittest.TestCase):
         self.assertTrue(self._allowed("customer", "edit"))
 
     def test_has_permission_blocks_edit_without_view(self):
-        """库里残留 view=False / edit=True 时，判定层仍判编辑无权。"""
-        self._set_rows("customer", view=False, edit=True)
+        """矩阵回退口径下 view=False / edit=True 时，判定层仍判编辑无权。
+
+        2026-12-16 权限收敛：member 无 user_roles 分配行、其角色无绑定行时
+        走矩阵回退；本用例锁定回退路径的 edit 从属 view 语义（迁移兜底）。
+        """
+        with self.app.app_context():
+            from models import RolePermission, UserRole
+            RolePermission.query.delete()
+            UserRole.query.delete()
+            db.session.commit()
+        self._set_rows("supplier", view=False, edit=True)
         with self.app.app_context():
             member = db.session.get(User, self.member_id)
-            self.assertFalse(member.has_permission("customer", "view"))
-            self.assertFalse(member.has_permission("customer", "edit"))
+            self.assertFalse(member.has_permission("supplier", "view"))
+            self.assertFalse(member.has_permission("supplier", "edit"))
 
     def test_matrix_renders_locked_edit_switch(self):
-        """查看关闭的模块，编辑开关渲染成锁定态（disabled 且不勾选）。"""
-        self._set_rows("customer", view=False, edit=True)
-        html = self.client.get("/admin/permissions").get_data(as_text=True)
-        pattern = (
-            r'<input[^>]*data-dept="%d"[^>]*data-module="customer"[^>]*data-action="edit"[^>]*>'
-            % self.dept_id
-        )
-        match = re.search(pattern, html)
-        self.assertIsNotNone(match, "未找到测试部门的客户编辑开关")
-        tag = match.group(0)
-        self.assertIn("disabled", tag)
-        self.assertNotIn("checked", tag)
+        """2026-12-16 收敛：矩阵页下线，验证 /admin/permissions 重定向。"""
+        resp = self.client.get("/admin/permissions", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/roles", resp.headers.get("Location", ""))
 
     def test_init_db_cleans_dirty_rows(self):
         """init-db 的清洗把 view 关闭却有 edit 的历史行置 False。"""

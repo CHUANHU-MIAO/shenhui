@@ -276,9 +276,7 @@ class HealthHistoryTest(unittest.TestCase):
         html = response.get_data(as_text=True)
         self.assertIn('id="health-history-card"', html)
         self.assertIn("健康度趋势", html)
-        self.assertIn(
-            "每日 04:00 留档，改配置不影响历史。", html
-        )
+        self.assertIn("最近 30 天", html)
         latest = self.rows(day2)[0]
         self.assertIn(
             f'data-health-date="{day2.isoformat()}"', html

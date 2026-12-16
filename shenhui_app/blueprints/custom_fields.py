@@ -78,8 +78,9 @@ def _render(biz):
         type_labels=type_labels,
         # P2-14：定义页按类型给说明，并据此显隐「选项/列名」输入框。
         type_hints=svc.type_hints(),
-        option_types=field_rules.OPTION_TYPES,
-        file_types=field_rules.FILE_TYPES,
+        # frozenset 不能过 tojson（Jinja JSON 序列化 500），统一转有序 list
+        option_types=sorted(field_rules.OPTION_TYPES),
+        file_types=sorted(field_rules.FILE_TYPES),
         max_list=MAX_LIST_COLUMNS,
         urls=_urls(biz),
         back_url=url_for(page["back"][0]),

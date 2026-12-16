@@ -405,6 +405,12 @@ def init_db():
     db.session.flush()
     seed_department_permissions()
 
+    # 2026-12-16 评审修复：全新库的预设角色必须播种角色权限基线（迁移回填
+    # 在新库无从投影——建角色发生在迁移之后），否则页面显示 0 项权限。
+    from services import role_permission_service as rp_svc
+    rp_svc.seed_preset_role_permissions()
+    db.session.flush()
+
     defaults = {
         "unit_name": "申辉精化",
         "system_name": "综合业务管理平台",

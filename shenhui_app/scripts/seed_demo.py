@@ -251,7 +251,10 @@ def main():
                 owner_id=c.owner_id, owner_name=c.owner_name,
                 created_at=datetime.now() - timedelta(days=gap)))
             c.last_followup_date = last
-            c.last_followup_at = datetime(last.year, last.month, last.day, 10, 30)
+            # last_followup_at 只允许由 refresh_last_followup_times 维护
+            # （治理口径，2026-12-16 评审检出 seed_demo 直写违规）
+            from services.customer_service import refresh_last_followup_times as _rlf
+            _rlf(c)
             if i % 4 == 0:
                 db.session.add(CustomerFollowup(
                     customer_id=c.id, follow_date=last + timedelta(days=5),

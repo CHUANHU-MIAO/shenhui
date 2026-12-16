@@ -135,6 +135,9 @@ def promote_to_manager(user):
     user.role_id = dm_id
     user.is_dept_manager = True
     user.is_general_manager = False
+    # 2026-12-16 评审修复：user_roles 为权威判定源，主角色变更必须同步分配行
+    from services import role_permission_service as rp_svc
+    rp_svc.sync_primary_role(user, dm_id)
     return True
 
 
@@ -147,6 +150,9 @@ def demote_dept_manager(user):
         return False
     user.role_id = staff_id
     user.is_dept_manager = False
+    # 2026-12-16 评审修复：user_roles 为权威判定源，主角色变更必须同步分配行
+    from services import role_permission_service as rp_svc
+    rp_svc.sync_primary_role(user, staff_id)
     return True
 
 

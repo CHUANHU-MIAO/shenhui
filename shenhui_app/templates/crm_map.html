@@ -245,11 +245,11 @@
     if (!root.isConnected) return;
     if (statusEl && statusEl.textContent && statusEl.textContent.indexOf('加载失败') >= 0) return;
     if (!window.echarts) {
-      show('地图加载失败：ECharts 脚本未就绪，请检查 ' + (root.getAttribute('data-echarts-url') || '/static/js/echarts.min.js') + ' 是否可访问。');
+      show('地图加载失败：ECharts 脚本未就绪，请检查 ' + (root.getAttribute('data-echarts-url') || '{{ asset_url('js/echarts.min.js') }}') + ' 是否可访问。');
       return;
     }
     if (typeof window.echarts.getMap === 'function' && !window.echarts.getMap('china')) {
-      show('地图加载失败：行政区划数据未就绪，请检查 ' + (root.getAttribute('data-geo-url') || '/static/js/china.json') + ' 是否可访问。');
+      show('地图加载失败：行政区划数据未就绪，请检查 ' + (root.getAttribute('data-geo-url') || '{{ asset_url('js/china.json') }}') + ' 是否可访问。');
       return;
     }
     var chartDom = document.getElementById('crmMapChart');

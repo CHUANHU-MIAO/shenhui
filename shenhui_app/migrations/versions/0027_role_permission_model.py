@@ -10,10 +10,11 @@
   生产切换后权限不收窄，如销售部门员工保留客户编辑权）：
   * 超级管理员 / 总经理：全模块可查可改；
   * 其他角色：其成员所在部门矩阵中任一放行的 (module, action) 即 True；
-  * 无成员角色：全模块只读兜底。
+  * 无成员角色：全 FALSE（显式无权限，最小权限；上线后在角色管理里发布）。
 
-回滚：drop 两张表（回填数据随表删除；users.role_id / permissions 原样未动，判定
-回退到旧部门矩阵口径，无数据丢失风险）。
+回滚（有数据丢失）：drop 两张表——**角色权限配置与成员角色分配（含临时授权
+记录）不可恢复**，降级前必须备份；users.role_id / permissions 原样未动，判定
+自动回退旧部门矩阵口径。
 """
 
 import sqlalchemy as sa
@@ -23,37 +24,6 @@ revision = "0027_role_permission_model"
 down_revision = "0026_phase2_shared_fields"
 branch_labels = None
 depends_on = None
-
-# 预设角色 → (module, action) → allowed 基线。与 config.DEPPT 模板口径一致：
-# general=全 True；sales={customer:(T,T), supplier:(T,F), employee:(T,F), dept:(T,T)}；
-# other=全 (T,F)。未列出的角色一律 other。
-PRESET_BASELINES = {
-    "超级管理员": {
-        ("customer", "view"), ("customer", "edit"),
-        ("supplier", "view"), ("supplier", "edit"),
-        ("employee", "view"), ("employee", "edit"),
-        ("dept", "view"), ("dept", "edit"),
-    },
-    "总经理": {
-        ("customer", "view"), ("customer", "edit"),
-        ("supplier", "view"), ("supplier", "edit"),
-        ("employee", "view"), ("employee", "edit"),
-        ("dept", "view"), ("dept", "edit"),
-    },
-    "部门经理": {
-        ("customer", "view"), ("customer", "edit"),
-        ("supplier", "view"),
-        ("employee", "view"),
-        ("dept", "view"), ("dept", "edit"),
-    },
-}
-OTHER_BASELINE = {
-    ("customer", "view"),
-    ("supplier", "view"),
-    ("employee", "view"),
-    ("dept", "view"),
-}
-
 
 def upgrade() -> None:
     bind = op.get_bind()

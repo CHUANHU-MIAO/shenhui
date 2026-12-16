@@ -44,10 +44,10 @@ def admin_required(fn):
 
 
 def is_dept_admin():
+    # 2026-12-16 评审修复：部门经理身份同样只认生效角色（临时过期即失效）。
     return bool(
         current_user.is_authenticated
-        and current_user.role
-        and current_user.role.name == DEPT_MANAGER
+        and current_user.has_effective_role(DEPT_MANAGER)
     )
 
 
@@ -301,7 +301,8 @@ def edit_user(uid):
         role_id = request.form.get("role_id", type=int)
         dept_id = request.form.get("dept_id", type=int)
         if role_id:
-            user.role_id = role_id
+            # 2026-12-16 评审修复：user_roles 为权威判定源，经角色服务同步
+            rp_svc.sync_primary_role(user, role_id, actor=current_user)
         if dept_id:
             user.dept_id = dept_id
 
@@ -456,6 +457,11 @@ def offboard_restore(uid):
     except people_svc.ValidationError as exc:
         flash(exc.message, "error")
     else:
+        # 2026-12-16 评审修复：快照复原只写 role_id，user_roles 权威源需同步
+        if target.frozen_role_id is not None or target.role_id is not None:
+            rp_svc.sync_primary_role(
+                target, target.role_id, actor=current_user)
+        db.session.commit()
         flash(f"{target.real_name} 账号已恢复，角色与授权按原配置复原", "success")
     return redirect(url_for("admin.offboard", uid=uid))
 
@@ -611,6 +617,11 @@ def delete_user(uid):
             "error",
         )
         return redirect(url_for("admin.admin_home"))
+
+    # 2026-12-16 评审修复：0027 的 user_roles.user_id -> users.id 外键无级联，
+    # 迁移会给所有存量用户回填分配行，不先删除会稳定触发 IntegrityError。
+    from models import UserRole
+    UserRole.query.filter_by(user_id=uid).delete()
 
     # 断开关联引用，避免悬空 FK；姓名快照保留
     # PK-03：depts.leader_id 也指向 users.id。被删账号若是某部门负责人，不先清掉

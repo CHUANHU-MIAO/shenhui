@@ -175,12 +175,14 @@ class DeptPermsDbTest(unittest.TestCase):
 
     # ---------------------------------------------------------- 二级页
     def test_permission_page_has_types_and_templates(self):
-        html = self.client.get("/admin/permissions").get_data(as_text=True)
-        self.assertIn('class="mx-type"', html)
-        self.assertIn("部门类型模板", html)
-        self.assertIn('id="permTemplates"', html)
-        self.assertIn("apply-template", html)  # 立即套用表单
-        self.assertIn("销售", html)
+        """2026-12-16 收敛：矩阵页下线，模板能力转为纯函数 + 角色管理发布。"""
+        resp = self.client.get("/admin/permissions", follow_redirects=False)
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/admin/roles", resp.headers.get("Location", ""))
+        # 类型模板纯函数仍可用（新建部门套模板与角色基线口径共用）
+        for key in ("general", "sales"):
+            tpl = dept_perms.template(key)
+            self.assertIn("customer", tpl)
 
     def test_home_has_no_checkboxes(self):
         html = self.client.get("/admin").get_data(as_text=True)

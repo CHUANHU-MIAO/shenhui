@@ -233,20 +233,20 @@ class TestSessionInvalidation(W6Base):
 
     def test_01_login_then_freeze_kills_live_session(self):
         client, resp = self.login("staff_a")
-        self.assertEqual(resp.status_code, 302, "登录成功应 302 到首页")
-        self.assertEqual(self.get(client, "/").status_code, 200, "登录后首页可访问")
+        self.assertEqual(resp.status_code, 302, "登录成功应 302（跳工作台）")
+        self.assertEqual(self.get(client, "/workbench").status_code, 200, "登录后首页可访问")
 
         people.freeze_user(self.user("staff_a"), "tester", reason="离职处置")
         # 旧 cookie 仍在，但下一次请求即被判为匿名（302 到登录页）
-        after = self.get(client, "/")
+        after = self.get(client, "/workbench")
         self.assertEqual(after.status_code, 302, "冻结后已登录会话必须立即失效")
         self.assertIn("/login", after.headers.get("Location", ""))
 
     def test_02_disable_kills_live_session(self):
         client, _ = self.login("staff_b")
-        self.assertEqual(self.get(client, "/").status_code, 200)
+        self.assertEqual(self.get(client, "/workbench").status_code, 200)
         people.disable_user(self.user("staff_b"), "tester", reason="停用")
-        after = self.get(client, "/")
+        after = self.get(client, "/workbench")
         self.assertEqual(after.status_code, 302, "停用后会话必须立即失效")
 
     def test_03_restore_allows_login_again(self):
@@ -454,8 +454,10 @@ class TestRemoveAllCoownersWiring(W6Base):
         staff_b = self.user("staff_b")
         c1 = self.make_customer("X001", NO + "协办离职甲", owner=staff_a)
         c2 = self.make_customer("X002", NO + "协办离职乙", owner=self.user("staff_c"))
-        coowners.add_coowner(c1, staff_b, actor=self.user("mgr_a"))
-        coowners.add_coowner(c2, staff_b, actor=self.user("mgr_b"))
+        # 19a7c1d 收窄后部门经理仅可加本部门员工；c2 属 dept_b，用总经理跨部门添加
+        gm = self.user("gm")
+        coowners.add_coowner(c1, staff_b, actor=gm)
+        coowners.add_coowner(c2, staff_b, actor=gm)
 
         before = sum(self.transfers(c.id) for c in (c1, c2))
         removed = handover_service.remove_all_coowners_for_user(

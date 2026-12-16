@@ -61,6 +61,54 @@ def _log(action, object_id, detail, actor):
 
 # ---------------------------------------------------------------- 角色绑定读写
 
+def seed_preset_role_permissions():
+    """全新空库的预设角色权限播种（幂等：仅当角色尚无任何绑定行时播种）。
+
+    与 0027 迁移回填的分工：迁移面向**已有数据的旧库**（按成员部门矩阵
+    并集投影）；本函数面向**全新库**（init_db 建角色时迁移回填无从投影，
+    按部门类型模板给预设角色开箱基线）：
+    - 超级管理员 / 总经理：全模块可查可改；
+    - 部门经理：sales 模板（客户可查可改、供应商/员工只读、部门与账号可查可改）；
+    - 员工：other 模板（全模块只读）。
+    自定义角色由 ``create_role`` 落全 FALSE 行，不在此处理。
+
+    守卫：仅当库中**除 admin 外没有任何用户**（真正全新库）才播种——
+    测试库/老库升级路径已有历史用户，播种会覆盖「角色无绑定行 → 回退
+    部门矩阵」的迁移兜底口径，导致依赖矩阵夹具的既有行为变化。
+    """
+    from config import ACTION_KEYS, MODULE_KEYS
+    from models import User as UserModel
+
+    if UserModel.query.filter(UserModel.username != "admin").count() > 0:
+        return 0
+
+    baselines = {
+        "超级管理员": {(m, a) for m in MODULE_KEYS for a in ACTION_KEYS},
+        "总经理": {(m, a) for m in MODULE_KEYS for a in ACTION_KEYS},
+        "部门经理": {
+            ("customer", "view"), ("customer", "edit"),
+            ("supplier", "view"),
+            ("employee", "view"),
+            ("dept", "view"), ("dept", "edit"),
+        },
+        "员工": {(m, "view") for m in MODULE_KEYS},
+    }
+    seeded = 0
+    for name, pairs in baselines.items():
+        role = Role.query.filter_by(name=name).first()
+        if role is None:
+            continue
+        if RolePermission.query.filter_by(role_id=role.id).first() is not None:
+            continue  # 已有绑定行（旧库回填过/已发布过），不覆盖
+        for module in MODULE_KEYS:
+            for action in ACTION_KEYS:
+                db.session.add(RolePermission(
+                    role_id=role.id, module=module, action=action,
+                    allowed=(module, action) in pairs, updated_by="init-db"))
+        seeded += 1
+    return seeded
+
+
 def bindings(role_id) -> dict[tuple[str, str], bool]:
     """角色绑定表 {(module, action): allowed}。"""
     rows = RolePermission.query.filter_by(role_id=role_id).all()
@@ -176,9 +224,11 @@ def toggle_module(role_id, module, on: bool, actor=None):
                 if allowed and pair[0] != module}
         return save_bindings(role_id, keep, actor=actor,
                              action_label=f"关闭界面模块：{module}")[0]
-    pairs = {(module, a) for a in ACTION_KEYS}
+    # 开通：当前已开通集 ∪ 新模块全动作（2026-12-16 评审修复：不得清空其他模块）
+    keep = {pair for pair, allowed in bindings(role_id).items() if allowed}
+    keep |= {(module, a) for a in ACTION_KEYS}
     changed, _ = save_bindings(
-        role_id, pairs, actor=actor,
+        role_id, keep, actor=actor,
         action_label=f"开通界面模块：{module}")
     return changed
 
@@ -207,13 +257,22 @@ def create_role(name, remark="", copy_from_id=None, actor=None):
     role = Role(name=name, status="启用", remark=(remark or "").strip())
     db.session.add(role)
     db.session.flush()
+    from config import ACTION_KEYS, MODULE_KEYS
     if copy_from_id:
-        src = db.session.get(Role, copy_from_id)
-        if src is not None:
+        src_role = db.session.get(Role, copy_from_id)
+        if src_role is not None:
             for (module, action), allowed in bindings(copy_from_id).items():
                 db.session.add(RolePermission(
                     role_id=role.id, module=module, action=action,
                     allowed=allowed, updated_by=_actor_name(actor)))
+    else:
+        # 2026-12-16 评审修复：空白角色落全量 False 行（最小权限）——
+        # 没有绑定行会触发旧矩阵回退，导致"空白角色继承部门权限"。
+        for module in MODULE_KEYS:
+            for action in ACTION_KEYS:
+                db.session.add(RolePermission(
+                    role_id=role.id, module=module, action=action,
+                    allowed=False, updated_by=_actor_name(actor)))
     _log("新增角色", role.id,
          f"角色「{name}」"
          + (f"（复制自「{db.session.get(Role, copy_from_id).name}」的权限绑定）"
@@ -234,7 +293,9 @@ def delete_role(role_id, actor=None):
     UserRole.query.filter_by(role_id=role_id).delete()
     RolePermission.query.filter_by(role_id=role_id).delete()
     _log("删除角色", role_id, f"删除角色「{role.name}」", actor)
+    name = role.name
     db.session.delete(role)
+    return name
 
 
 # ---------------------------------------------------------------- 成员授权
@@ -245,19 +306,21 @@ def effective_user_role_ids(user, now=None) -> list[int]:
     return user.effective_role_ids(now)
 
 
-def assign_roles(user, role_ids, actor=None, reason="", expires_at=None):
-    """给成员分配角色（全量替换启用集）。
+def assign_roles(user, role_ids, actor=None):
+    """保存成员的**永久**角色分配（全量替换启用集，不带有效期）。
 
     - user_roles 全量重写：本次未勾选的行 enabled=False（保留行与历史），
-      勾选的行 enabled=True 并记录 reason / expires_at / assigned_by；
+      勾选的行 enabled=True 并清除临时标记（reason/expires_at）；
     - 同步 ``User.role_id`` = 第一个启用角色（显示兼容与旧代码回退）；
     - 角色变更即 ``bump_session_epoch``：旧会话立即失效，权限即时生效；
     - 审计「分配角色」。
     返回 (before: list[int], after: list[int])。
+
+    2026-12-16 评审修复：本函数只处理永久分配；临时授权走 ``add_temp_role``，
+    两者分离，杜绝"临时表单覆盖永久角色"。
     """
     before = user.effective_role_ids()
     after: list[int] = []
-    now = datetime.now()
     for rid in role_ids:
         if db.session.get(Role, rid) is None:
             continue
@@ -266,8 +329,8 @@ def assign_roles(user, role_ids, actor=None, reason="", expires_at=None):
             row = UserRole(user_id=user.id, role_id=rid)
             db.session.add(row)
         row.enabled = True
-        row.reason = (reason or "").strip() or None
-        row.expires_at = expires_at
+        row.reason = None
+        row.expires_at = None
         row.assigned_by = _actor_name(actor)
         if rid not in after:
             after.append(rid)
@@ -275,20 +338,89 @@ def assign_roles(user, role_ids, actor=None, reason="", expires_at=None):
         if row.role_id not in after:
             row.enabled = False
     user.role_id = after[0] if after else None
-    changed = sorted(set(before) ^ set(after)) or (
-        sorted(before) != sorted(after))
     if before != after:
         user.bump_session_epoch()
         old_names = "、".join(
             r.name for r in Role.query.filter(Role.id.in_(before or [0])).all()) or "无"
         new_names = "、".join(
             r.name for r in Role.query.filter(Role.id.in_(after or [0])).all()) or "无"
-        suffix = ""
-        if expires_at:
-            suffix = f"（临时授权至 {expires_at:%Y-%m-%d %H:%M}，原因：{reason or '未填写'}）"
         _log("分配角色", user.id,
-             f"{user.username}：{old_names} → {new_names}{suffix}", actor)
+             f"{user.username}：{old_names} → {new_names}", actor)
     return before, after
+
+
+def sync_primary_role(user, role_id, actor=None):
+    """旧入口（账号编辑/部门负责人升降/冻结恢复）改主角色后的双源同步。
+
+    2026-12-16 评审修复：历史路径直接写 ``User.role_id``，与权威判定源
+    ``user_roles`` 脱节。本函数在该角色行上 upsert 一条**启用、无有效期**
+    的分配（不清其他角色行），并写回主角色；主角色实际变化时 bump 会话
+    纪元并审计。
+    """
+    if role_id is None or db.session.get(Role, role_id) is None:
+        return False
+    before = user.effective_role_ids()
+    row = UserRole.query.filter_by(user_id=user.id, role_id=role_id).first()
+    if row is None:
+        row = UserRole(user_id=user.id, role_id=role_id)
+        db.session.add(row)
+    row.enabled = True
+    row.reason = None
+    row.expires_at = None
+    row.assigned_by = _actor_name(actor)
+    changed = user.role_id != role_id
+    user.role_id = role_id
+    if changed or before != user.effective_role_ids():
+        user.bump_session_epoch()
+        role = db.session.get(Role, role_id)
+        _log("分配角色", user.id,
+             f"{user.username}：主角色同步为「{role.name}」（来自账号编辑/"
+             f"部门负责人联动/冻结恢复）", actor)
+    return changed
+
+
+#: 管理身份角色：不允许作为**临时**授权下发（临时超管/总经理/部门经理过期后
+#  仍会残留管理身份判定路径，评审 P0-1；如需临时提升，走复制角色等可控流程）。
+PRIVILEGED_ROLE_NAMES = {"超级管理员", "总经理", "部门经理"}
+
+
+def add_temp_role(user, role_id, actor=None, reason="", expires_at=None):
+    """新增单个**临时**角色授权（只 upsert 该角色，不碰其他角色）。
+
+    校验（GoodJob 口径）：临时授权必须填写原因和截止时间；截止时间必须
+    在未来；管理身份角色（超管/总经理/部门经理）不允许临时授予。
+    返回该角色 id。
+    """
+    role = db.session.get(Role, role_id)
+    if role is None:
+        raise RolePermissionError("角色不存在")
+    if role.name in PRIVILEGED_ROLE_NAMES:
+        raise RolePermissionError(
+            f"「{role.name}」是管理身份角色，不允许临时授予；"
+            "如需调整请在成员授权中保存永久角色分配。"
+        )
+    reason = (reason or "").strip()
+    if not reason:
+        raise RolePermissionError("临时授权必须填写原因")
+    if expires_at is None:
+        raise RolePermissionError("临时授权必须填写截止时间")
+    if expires_at <= datetime.now():
+        raise RolePermissionError("截止时间必须晚于当前时间")
+    row = UserRole.query.filter_by(user_id=user.id, role_id=role_id).first()
+    if row is None:
+        row = UserRole(user_id=user.id, role_id=role_id)
+        db.session.add(row)
+    row.enabled = True
+    row.reason = reason
+    row.expires_at = expires_at
+    row.assigned_by = _actor_name(actor)
+    if user.role_id is None:
+        user.role_id = role_id
+    user.bump_session_epoch()
+    _log("临时授权", user.id,
+         f"{user.username}：临时授予「{role.name}」至 "
+         f"{expires_at:%Y-%m-%d %H:%M}，原因：{reason}", actor)
+    return role_id
 
 
 # ---------------------------------------------------------------- 界面开通视图

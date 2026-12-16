@@ -217,7 +217,13 @@ class LeaderBase(unittest.TestCase):
         if dept_ids:
             Permission.query.filter(Permission.dept_id.in_(dept_ids)).delete(
                 synchronize_session=False)
+        # 2026-12-16：user_roles.user_id 外键无级联，删账号先清分配行
+        from models import UserRole as _UR, Employee as _Emp
+        _UR.query.filter(_UR.user_id.in_(
+            [u.id for u in users] or [0])).delete(synchronize_session=False)
         for user in users:
+            _Emp.query.filter_by(employee_no=user.username).delete(
+                synchronize_session=False)
             OpLog.query.filter_by(object_id=user.username).delete(
                 synchronize_session=False)
             db.session.delete(user)

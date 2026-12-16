@@ -148,6 +148,8 @@ HEAD_INDEXES = (
     "ux_customer_transfer_requests_pending",
     "uq_customer_health_scores_customer_date",
     "uq_customer_saved_views_user_name",
+    "uq_role_module_action",
+    "uq_user_roles_user_role",
 )
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent
