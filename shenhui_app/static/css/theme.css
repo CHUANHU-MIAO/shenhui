@@ -2333,7 +2333,3 @@ html.fold .brand::after { content: none; }
 .ac-ui-card.is-partial { border-color: #EEDCB4; }
 .ac-ui-card.is-closed { border-color: var(--line); }
 .form-inline { display: inline-flex; gap: 8px; align-items: center; }
-
-/* 2026-12-16：关闭输入框自动翻译/拼写提示（备注右下角小图标为浏览器自带，非系统按钮） */
-[translate="no"], [translate="no"] * { translate: no !important; }
-input, textarea, [contenteditable="true"] { spellcheck: false !important; }

@@ -3,7 +3,6 @@
 {% block title %}{{ customer.name }}{% endblock %}
 {% block crumb %}<span>业务管理</span><i>/</i><a href="{{ url_for('customers.list_maintenance') }}">客户维护</a><i>/</i><b>{{ customer.name }}</b>{% endblock %}
 {% block content %}
-{% set tax_customer_type = customer.customer_type or customer.type %}
 <link rel="stylesheet" href="{{ asset_url('css/customer360.css') }}">
 
 <div class="c360-page">
@@ -122,9 +121,8 @@
     <div class="c360-fact"><span>市场</span><b>{{ customer.market or '国内' }}{% if customer.market == '国际' and customer.country %} · {{ customer.country }}{% endif %}</b></div>
     <div class="c360-fact"><span>客户类型</span><b>{{ customer.type or '—' }}</b></div>
     <div class="c360-fact"><span>所属行业</span><b>{{ customer.industry or '—' }}</b></div>
-    <div class="c360-fact"><span>产品大类</span><b>{{ customer.product_category or '—' }}</b></div>
     <div class="c360-fact"><span>地区编码</span><b class="mono">{{ customer.region_code or '—' }}</b></div>
-    {% if tax_customer_type not in ('个人', 'individual') %}<div class="c360-fact"><span>税号</span><b class="mono">{{ customer.tax_no or customer.credit_code or '—' }}</b></div>{% endif %}
+    <div class="c360-fact"><span>税号</span><b class="mono">{{ customer.tax_no or customer.credit_code or '—' }}</b></div>
   </div>
 
   {% set health_colors = {
@@ -265,7 +263,7 @@
                   <button class="btn sm" type="submit">上传</button>
                 </form>
               </details>
-              {% if f.id in correctable_followup_ids %}
+              {% if f.id in editable_followup_ids %}
               <details>
                 <summary class="btn link sm" style="color:var(--accent);font-size:12px">更正</summary>
                 <form method="post" action="{{ url_for('customers.correct_followup', cid=customer.id, fid=f.id) }}" class="mt8" style="display:grid;gap:6px;max-width:420px">
@@ -277,12 +275,12 @@
                   <button class="btn sm" type="submit">保存更正（保留原内容）</button>
                 </form>
               </details>
-              {% endif %}
-              {% if f.id in editable_followup_ids %}
               <form method="post" action="{{ url_for('customers.delete_followup', cid=customer.id, fid=f.id) }}" onsubmit="return confirm('确认作废该条跟进记录？记录会保留痕迹，可在操作日志中追溯。')" style="margin:0">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="btn link sm" type="submit" style="color:var(--danger);font-size:12px">作废</button>
               </form>
+              {% else %}
+              
               {% endif %}
             </div>
             {% elif atts %}
@@ -305,7 +303,7 @@
         <h2>联系人 <span class="muted small">{{ contacts|length }} 人</span></h2>
         <div class="tbl-wrap">
           <table>
-            <thead><tr><th>姓名</th><th>职务</th><th>电话</th><th>邮箱</th><th>微信</th><th>其他联系方式</th><th style="width:76px">主联系人</th><th style="width:56px"></th></tr></thead>
+            <thead><tr><th>姓名</th><th>职务</th><th>电话</th><th>邮箱</th><th style="width:76px">主联系人</th><th style="width:56px"></th></tr></thead>
             <tbody>
               {% for c in contacts %}
               <tr>
@@ -313,8 +311,6 @@
                 <td>{{ c.position or '—' }}</td>
                 <td class="mono nowrap">{{ c.phone or '—' }}</td>
                 <td class="mono">{{ c.email or '—' }}</td>
-                <td>{{ c.wechat or '—' }}</td>
-                <td>{{ c.other_contact or '—' }}</td>
                 <td>{% if c.is_primary %}<span class="badge gold">主</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
                 <td class="actions">
                   {% if can_edit_scope %}
@@ -325,7 +321,7 @@
                   {% endif %}
                 </td>
               </tr>
-              {% else %}<tr><td colspan="8" class="muted small">暂无联系人</td></tr>{% endfor %}
+              {% else %}<tr><td colspan="6" class="muted small">暂无联系人</td></tr>{% endfor %}
             </tbody>
           </table>
         </div>
@@ -339,8 +335,6 @@
               <div class="field"><label>职务</label><input name="position"></div>
               <div class="field"><label>电话</label><input name="phone"></div>
               <div class="field"><label>邮箱</label><input name="email"></div>
-              <div class="field"><label>微信</label><input name="wechat"></div>
-              <div class="field"><label>其他联系方式</label><input name="other_contact" placeholder="如 QQ、备用电话等"></div>
               <div class="field" style="justify-content:flex-end"><label class="check-line"><input type="checkbox" name="is_primary" value="1"> 设为主联系人</label></div>
             </div>
             <button class="btn sm mt8" type="submit">保存联系人</button>
@@ -352,12 +346,8 @@
       <div class="card">
         <h2>工商与联系信息</h2>
         <dl class="dl">
-          {% if tax_customer_type not in ('个人', 'individual') %}
           <dt>信用代码</dt><dd class="mono">{{ customer.credit_code or '—' }}</dd>
           <dt>税号</dt><dd class="mono">{{ customer.tax_no or '—' }}</dd>
-          {% else %}
-          <dt>证照信息</dt><dd>个人客户不登记统一社会信用代码/税号；如需身份证号，请使用自定义字段。</dd>
-          {% endif %}
           <dt>地区编码</dt><dd class="mono">{{ customer.region_code or '—' }}</dd>
           <dt>客户等级</dt><dd>{{ customer.level or '—' }}</dd>
           <dt>客户类型</dt><dd>{{ customer.type or '—' }}</dd>

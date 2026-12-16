@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{{ '审批中心' if tab == 'approvals' else ('我的计划' if tab == 'plans' else ('待办计划' if tab == 'todo' else '首页')) }}{% endblock %}
-{% block crumb %}<span>首页</span><i>/</i><b>{{ '审批中心' if tab == 'approvals' else ('我的计划' if tab == 'plans' else ('待办计划' if tab == 'todo' else '今日工作')) }}</b>{% endblock %}
+{% block title %}{{ '审批中心' if tab == 'approvals' else '首页' }}{% endblock %}
+{% block crumb %}<span>首页</span><i>/</i><b>{{ '审批中心' if tab == 'approvals' else '今日工作' }}</b>{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ asset_url('css/workbench.css') }}">
 
 <div class="page-head">
   <div>
-    <h1>{% if tab == 'approvals' %}审批中心{% elif tab == 'plans' %}我的计划{% elif tab == 'todo' %}待办计划{% else %}今日工作台{% endif %}</h1>
+    <h1>{% if tab == 'approvals' %}审批中心{% else %}今日工作台{% endif %}</h1>
     
   </div>
   <div class="act">
@@ -55,11 +55,10 @@
 </div>
 
 <nav class="wb-tabs" aria-label="工作台页签">
-  {% for key, label in [('plans', '我的计划'), ('followups', '待跟进'), ('approvals', '审批中心'), ('todo', '待办计划'), ('reminders', '提醒')] %}
+  {% for key, label in [('followups', '待跟进'), ('approvals', '审批中心'), ('todo', '待处理'), ('reminders', '提醒')] %}
   <a id="wb-tab-{{ key }}" class="wb-tab {{ 'on' if tab == key }}"
      href="{{ url_for('workbench.index', tab=key) }}">
     {{ label }}
-    {% if key == 'plans' %}<span class="wb-count">{{ my_plan_count }}</span>{% endif %}
     {% if key == 'followups' %}<span class="wb-count">{{ followup_count }}</span>{% endif %}
     {% if key == 'approvals' %}<span class="wb-count">{{ approval_count }}</span>{% endif %}
     {% if key == 'todo' %}<span class="wb-count">{{ unread_count }}</span>{% endif %}
@@ -128,67 +127,6 @@
           </tr>
         {% else %}
           <tr><td colspan="6" class="empty"><p>暂无到期或超期的跟进计划</p></td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-</section>
-{% endif %}
-
-{# ------------------------------------------------------------ 我的计划 #}
-{% if tab == 'plans' %}
-<section class="wb-panel" aria-labelledby="wb-tab-plans">
-  <div class="card-titlerow wb-panel-head">
-    <div>
-      <h2>我的计划 <span class="muted small">未办结 {{ my_plan_count }} 条 · 今日及逾期 {{ my_plan_due_count }} 条</span></h2>
-      <div class="sub2">按计划日期升序展示全部未办结跟进计划；到期与逾期只做提醒，不隐藏未来计划。</div>
-    </div>
-  </div>
-
-  {% if role in ('manager', 'gm', 'super') %}
-  <nav class="wb-tabs wb-plan-scopes" aria-label="计划范围">
-    {% for key, label in [('mine', '我负责的'), ('visible', '可见范围')] %}
-    <a class="wb-tab {{ 'on' if plan_scope == key }}"
-       id="wb-plan-scope-{{ key }}"
-       href="{{ url_for('workbench.index', tab='plans', plan_scope=key) }}">
-      {{ label }} <span class="wb-count">{{ plan_scope_counts[key] }}</span>
-    </a>
-    {% endfor %}
-  </nav>
-  {% endif %}
-
-  <div class="card flush">
-    <div class="tbl-wrap tbl-scroll">
-      <table>
-        <thead><tr>
-          <th style="min-width:220px">客户</th>
-          <th style="width:120px">计划日期</th>
-          <th style="width:120px">到期提醒</th>
-          <th style="width:140px">计划负责人</th>
-          <th style="width:130px">跟进方式</th>
-          <th style="min-width:260px">计划内容</th>
-          <th style="width:96px">操作</th>
-        </tr></thead>
-        <tbody>
-        {% for item in my_plans %}
-          <tr>
-            <td>
-              <b>{{ item.customer.name if item.customer else '—' }}</b>
-              <div class="sub2 mono">{{ item.customer.customer_no if item.customer else '' }}</div>
-            </td>
-            <td class="nowrap">{{ item.plan_date.strftime('%Y-%m-%d') }}</td>
-            <td>
-              {% if item.due_class %}<span class="badge {{ item.due_class }}">{{ item.due_label }}</span>
-              {% else %}<span class="muted">{{ item.due_label }}</span>{% endif %}
-            </td>
-            <td>负责人：{{ item.owner_name }}</td>
-            <td>{{ item.way }}</td>
-            <td class="wb-clip">{{ item.note }}</td>
-            <td><a class="btn ghost sm" href="{{ url_for('customers.customer_detail', cid=item.customer.id) }}">查看</a></td>
-          </tr>
-        {% else %}
-          <tr><td colspan="7" class="empty"><p>暂无未办结的跟进计划</p></td></tr>
         {% endfor %}
         </tbody>
       </table>

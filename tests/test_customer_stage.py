@@ -39,11 +39,10 @@ from werkzeug.datastructures import MultiDict  # noqa: E402
 from app import create_app, init_db  # noqa: E402
 from domain import customer as rules  # noqa: E402
 from domain import customer_pool as pool_rules  # noqa: E402
-from domain.context import PermissionCode  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (Customer, CustomerCoOwner, CustomerFollowup,  # noqa: E402
                     CustomerStageHistory, CustomerTransfer, Dept, OpLog,
-                    Permission, PermissionGrant, Role, User, set_setting)
+                    Permission, Role, User, set_setting)
 from services import customer_service as svc  # noqa: E402
 from services import customer_stage_service as stage_svc  # noqa: E402
 
@@ -162,24 +161,6 @@ class StageBase(unittest.TestCase):
         cls.mgr2 = user("w5a_mgr2", "W5A二部经理", cls.mgr_role.id, cls.dept2)
         cls.gm = user("w5a_gm", "W5A总经理", cls.gm_role.id, cls.dept1)
         cls.super_user = user("w5a_super", "W5A超管", cls.super_role.id, cls.dept1)
-        cls.no_grant = user("w5a_no_grant", "W5A未授权员工", cls.staff_role.id, cls.dept1)
-
-        # R5-5：一线人员更正/作废改为可配置授权点；夹具给老员工补授权，
-        # 保留原有 R5-5 用例语义；`no_grant` 用于验证未授权即拒绝。
-        for row in (cls.owner_a, cls.owner_b, cls.co_user):
-            for code in (PermissionCode.CUSTOMER_FOLLOWUP_CORRECT,
-                         PermissionCode.CUSTOMER_FOLLOWUP_VOID):
-                exists = PermissionGrant.query.filter_by(
-                    subject_type="user", subject_id=row.id,
-                    permission_code=code,
-                ).first()
-                if exists is None:
-                    db.session.add(PermissionGrant(
-                        subject_type="user", subject_id=row.id,
-                        permission_code=code, enabled=True,
-                        granted_by=cls.super_user.id,
-                    ))
-        db.session.commit()
 
     # ------------------------------------------------------------ 工具
     def customer(self, owner=None, stage=rules.STAGE_DEFAULT, with_coowner=None,
@@ -539,14 +520,6 @@ class TestFollowupValidationAndFiller(StageBase):
 
 # ------------------------------------------------------------------ 8. R5-5
 class TestFollowupCorrection(StageBase):
-    def setUp(self):
-        # test_17b 会在库里留下 no_grant 的授权行（correct/void）；不清理的话
-        # 同一 runtime 库上重跑时「未授权即拒绝」会被残留授权放行。
-        PermissionGrant.query.filter_by(
-            subject_type="user", subject_id=self.no_grant.id,
-        ).delete(synchronize_session=False)
-        db.session.commit()
-
     def _add(self, customer, actor=None, **overrides):
         actor = actor or self.owner_a
         return svc.add_followup(customer, MultiDict(valid_payload(**overrides)), actor)
@@ -607,48 +580,6 @@ class TestFollowupCorrection(StageBase):
         self.assertEqual(rows[0].status, "deleted")
         self.assertIsNotNone(rows[0].deleted_at)
         self.assertEqual(self.followups(customer.id), [], "作废后不在有效列表")
-
-    def _set_grant(self, user, code, enabled):
-        row = PermissionGrant.query.filter_by(
-            subject_type="user", subject_id=user.id, permission_code=code,
-        ).first()
-        if row is None:
-            row = PermissionGrant(
-                subject_type="user", subject_id=user.id, permission_code=code,
-                granted_by=self.super_user.id,
-            )
-            db.session.add(row)
-        row.enabled = enabled
-        db.session.commit()
-        return row
-
-    def test_17b_followup_correction_and_void_require_grant(self):
-        """R5-5 授权点：一线人员未授权不可更正/作废，授予可用、收回即拒绝。"""
-        customer = self.customer(owner=self.no_grant)
-        follow = self._add(customer, actor=self.no_grant)
-        payload = MultiDict(valid_payload(
-            content="更正后的内容摘要甲乙丙丁戊己",
-            correction_reason="补充关键信息"))
-
-        with self.assertRaises(svc.ValidationError) as ctx:
-            svc.correct_followup(customer, follow.id, payload, self.no_grant)
-        self.assertIn("授权点", str(ctx.exception))
-        with self.assertRaises(svc.ValidationError) as ctx:
-            svc.delete_followup(customer, follow.id, self.no_grant)
-        self.assertIn("授权点", str(ctx.exception))
-
-        self._set_grant(self.no_grant, PermissionCode.CUSTOMER_FOLLOWUP_CORRECT, True)
-        corrected = svc.correct_followup(customer, follow.id, payload, self.no_grant)
-        self.assertEqual(corrected.corrected_from, follow.id)
-
-        self._set_grant(self.no_grant, PermissionCode.CUSTOMER_FOLLOWUP_CORRECT, False)
-        with self.assertRaises(svc.ValidationError):
-            svc.correct_followup(customer, follow.id, payload, self.no_grant)
-
-        self._set_grant(self.no_grant, PermissionCode.CUSTOMER_FOLLOWUP_VOID, True)
-        voided = svc.delete_followup(customer, follow.id, self.no_grant)
-        self.assertEqual(voided.status, rules.FOLLOWUP_DELETED)
-        self.assertIsNotNone(voided.deleted_at)
 
 
 # ------------------------------------------------------------------ 9. R5-4

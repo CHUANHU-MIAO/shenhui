@@ -237,39 +237,6 @@ def tax_no_key(value):
     return (value or "").strip().upper() or None
 
 
-def apply_customer_tax_rules(data, customer_type=None):
-    """按客户类型收敛统一社会信用代码/纳税人识别号输入。
-
-    * 企业：只录 ``credit_code``，``tax_no`` 由同一归一函数自动派生；
-      调用方塞进来的 ``tax_no`` 一律忽略（服务端强制，前端只读只是提示）。
-    * 个人：不登记这两项，传入值一律忽略；存量差异不主动清空。
-    * 政府/事业单位及其他：保持既有口径，存量差异保留并提示人工核对。
-
-    ``tax_no`` 用空串而不是 ``None``：编辑路径会保留显式空串，交给模型钩子
-    归一到 ``None``，避免信用代码清空后旧税号被钩子从历史值复活。
-    """
-    ctype = (customer_type or "").strip()
-    ctype = {
-        "企业": "enterprise", "enterprise": "enterprise",
-        "个人": "individual", "individual": "individual",
-        "政府": "government", "政府/事业单位": "government",
-        "government": "government",
-    }.get(ctype, ctype)
-    if ctype == "enterprise":
-        code = (data.get("credit_code") or "").strip()
-        data["credit_code"] = code
-        # 税号自动生成（只读口径）：有信用代码时一律以派生值覆盖表单输入；
-        # 信用代码缺省时保留传入税号——存量企业可能只有税号（导入/历史数据），
-        # 清空会破坏按税号查重与存量兼容（与政府/事业单位保留口径同理）。
-        derived = tax_no_key(code)
-        if derived:
-            data["tax_no"] = derived
-    elif ctype == "individual":
-        data.pop("credit_code", None)
-        data.pop("tax_no", None)
-    return data
-
-
 def split_party_names(text):
     """对方单位可能写了多个签约方（OCR 用中文逗号连接），拆成名称列表。"""
     parts = re.split(r"[，,、;；\n]+", str(text or ""))

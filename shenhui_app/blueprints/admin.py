@@ -15,7 +15,7 @@ from config import (
     DICT_CATEGORIES, GENERAL_MANAGER, MODULE_KEYS, MODULE_LABELS, SUPER_ADMIN,
     module_enabled,
 )
-from decorators import is_master_data_admin, is_super_admin
+from decorators import is_super_admin
 from domain import dept_perms, dept_tree
 from domain.context import GM, MANAGER, SUPER, role_of
 from extensions import db
@@ -37,18 +37,6 @@ def admin_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         if not current_user.is_authenticated or not is_super_admin():
-            abort(403)
-        return fn(*args, **kwargs)
-
-    return wrapper
-
-
-def master_data_admin_required(fn):
-    """字典维护：超管或持 ``admin.master_data`` 授权点的授权管理员。"""
-
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        if not current_user.is_authenticated or not is_master_data_admin():
             abort(403)
         return fn(*args, **kwargs)
 
@@ -1127,7 +1115,7 @@ def apply_permission_templates():
 
 @bp.route("/settings/dictionary")
 @login_required
-@master_data_admin_required
+@admin_required
 def dictionary_home():
     """基础字典独立二级页面：不放在部门与权限主页面里。"""
     return render_template(
@@ -1141,7 +1129,7 @@ def dictionary_home():
 
 @bp.route("/admin/dicts", methods=["POST"])
 @login_required
-@master_data_admin_required
+@admin_required
 def create_dict_item():
     category = (request.form.get("category") or "").strip()
     label = (request.form.get("label") or "").strip()
@@ -1165,7 +1153,7 @@ def create_dict_item():
 
 @bp.route("/admin/dicts/<int:did>/edit", methods=["POST"])
 @login_required
-@master_data_admin_required
+@admin_required
 def edit_dict_item(did):
     item = db.session.get(DictItem, did)
     if not item:
@@ -1185,7 +1173,7 @@ def edit_dict_item(did):
 
 @bp.route("/admin/dicts/<int:did>/toggle", methods=["POST"])
 @login_required
-@master_data_admin_required
+@admin_required
 def toggle_dict_item(did):
     item = db.session.get(DictItem, did)
     if not item:
@@ -1198,7 +1186,7 @@ def toggle_dict_item(did):
 
 @bp.route("/admin/dicts/<int:did>/delete", methods=["POST"])
 @login_required
-@master_data_admin_required
+@admin_required
 def delete_dict_item(did):
     item = db.session.get(DictItem, did)
     if not item:

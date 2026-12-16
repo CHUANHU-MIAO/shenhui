@@ -25,7 +25,7 @@ from domain import sample as sample_rules
 from domain.context import GM, MANAGER, PermissionCode, STAFF, SUPER
 from domain.masterdata import name_key, tax_no_key
 from extensions import db
-from models import Customer, SampleCommunication, SampleMail
+from models import Customer, SampleMail
 from utils.audit import write_log
 from utils.customer_duplicate import normalize_region
 from utils.customer_scope import can_edit_customer, customer_query
@@ -34,13 +34,6 @@ from utils.customer_scope import can_edit_customer, customer_query
 PER_PAGE = 20
 #: 人工关联候选客户的扫描上限（先在 SQL 侧限量，再按可编辑范围收窄）
 CANDIDATE_SCAN = 80
-
-# 2026-12-16 需求批次 §三-2：手工补录（不审批）与后续跟踪状态
-MANUAL_SOURCE = "手工添加"
-MANUAL_APPROVAL_STATUS = "手工补录"
-FOLLOWUP_TERMINAL = "测试终结"
-REMIND_STATUSES = ("已收件", "检测中")   # 需提醒业务人员更新状态的中间状态
-MANUAL_PREFIX = "MANUAL-"                # 手工记录实例号前缀（与钉钉实例 ID 区分）
 
 
 # ------------------------------------------------------------------ 客户自动匹配
@@ -435,129 +428,3 @@ def link_sample(sample, customer, operator=None, basis=None):
               operator=operator)
     db.session.commit()
     return sample
-
-
-# ------------------------------------------------------------------ 手工补录（2026-12-16）
-
-def manual_instance_id():
-    """生成手工补录的实例号（走审批的实例号由钉钉提供，此处加前缀區分）。"""
-    import uuid
-    from datetime import datetime
-    return f"{MANUAL_PREFIX}{datetime.now():%Y%m%d}-{uuid.uuid4().hex[:10].upper()}"
-
-
-def create_manual(data, actor, ctx=None):
-    """不审批的手工补录记录并标注来源「手工添加」。
-
-    客户答复 §三-2：特殊情况不方便走钉钉审批时，可新增一条不审批的简化记录，
-    来源标注区分「钉钉同步 / 手工添加」。数据范围按申请人本人落库（可编辑
-    sample 模块者），关联客户可选——传了就走与人工关联同口径的范围校验。
-    """
-    from datetime import datetime
-    from models import Dept
-
-    sample_name = (data.get("sample_name") or "").strip()
-    if not sample_name:
-        raise ValueError("样品名称必填")
-    customer = None
-    customer_id = (data.get("customer_id") or "").strip()
-    if customer_id.isdigit():
-        customer = db.session.get(Customer, int(customer_id))
-        if customer is None or customer.is_deleted:
-            raise ValueError("所选客户不存在")
-        if ctx is not None and not can_link_customer(customer, ctx):
-            raise PermissionError("无权把样品记录关联到该客户")
-    actor_id = getattr(actor, "id", None)
-    dept_id = getattr(actor, "dept_id", None)
-    dept = db.session.get(Dept, dept_id) if dept_id else None
-    mail_date = None
-    raw_date = (data.get("mail_date") or "").strip()
-    if raw_date:
-        try:
-            mail_date = datetime.strptime(raw_date[:10], "%Y-%m-%d").date()
-        except ValueError:
-            raise ValueError("寄样日期格式不正确") from None
-    row = SampleMail(
-        process_instance_id=manual_instance_id(),
-        process_code="手工补录",
-        employee_id=actor_id,
-        dept_id=dept_id,
-        customer_id=customer.id if customer else None,
-        customer_name=customer.name if customer else (data.get("customer_name") or "").strip() or None,
-        customer_tax_no=(data.get("customer_tax_no") or "").strip() or None,
-        applicant_name=getattr(actor, "real_name", None) or getattr(actor, "username", None),
-        applicant_dept=dept.name if dept is not None else None,
-        sample_name=sample_name,
-        receiver=(data.get("receiver") or "").strip() or None,
-        receiver_phone=(data.get("receiver_phone") or "").strip() or None,
-        address=(data.get("address") or "").strip() or None,
-        carrier=(data.get("carrier") or "").strip() or None,
-        tracking_no=(data.get("tracking_no") or "").strip() or None,
-        mail_date=mail_date,
-        status="待确认",
-        approval_status=MANUAL_APPROVAL_STATUS,
-        dingtalk_status=None,
-        link_status=sample_rules.LINK_MATCHED if customer else sample_rules.LINK_UNMATCHED,
-        source=MANUAL_SOURCE,
-        followup_status=(data.get("followup_status") or "未处理").strip(),
-        followup_note=(data.get("followup_note") or "").strip() or None,
-        started_at=datetime.now(),
-        submitted_at=datetime.now(),
-        raw_form=None,
-    )
-    db.session.add(row)
-    db.session.flush()
-    write_log(
-        "手工补录样品", "样品快递", row.process_instance_id,
-        f"来源：手工添加；样品：{sample_name}；客户：{row.customer_name or '未关联'}",
-        operator=getattr(actor, "real_name", None) or getattr(actor, "username", None),
-    )
-    db.session.commit()
-    return row
-
-
-def add_communication(sample, content, actor):
-    """增加沟通记录（2026-12-16 客户答复 §三-2），只增不改、留操作人/时间。"""
-    text = (content or "").strip()
-    if not text:
-        raise ValueError("沟通内容必填")
-    row = SampleCommunication(
-        sample_id=sample.id, content=text,
-        operator_id=getattr(actor, "id", None),
-        operator_name=getattr(actor, "real_name", None) or getattr(actor, "username", None),
-    )
-    db.session.add(row)
-    write_log(
-        "登记样品沟通", "样品快递", sample.process_instance_id, text[:200],
-        operator=row.operator_name,
-    )
-    db.session.commit()
-    return row
-
-
-def set_followup_terminal(sample, terminal, actor):
-    """标记/取消样品测试终结（终结后停止状态提醒），留痕。"""
-    sample.followup_terminal = bool(terminal)
-    write_log(
-        "标记样品测试终结" if terminal else "恢复样品状态提醒",
-        "样品快递", sample.process_instance_id,
-        f"followup_terminal={sample.followup_terminal}",
-        operator=getattr(actor, "real_name", None) or getattr(actor, "username", None),
-    )
-    db.session.commit()
-    return sample
-
-
-def pending_reminders(actor, ctx=None, limit=200):
-    """待提醒清单：处于需更新状态的未终结记录，按申请人/管辖范围收窄。
-
-    业务口径（客户答复 §三-2）：状态更新为「已收件」后按规则提醒业务人员更新
-    到「检测中 / 已处理 / 测试终结」等后续状态；样品测试终结后停止提醒。
-    """
-    query = SampleMail.query.filter(
-        SampleMail.followup_status.in_(REMIND_STATUSES),
-        SampleMail.followup_terminal.is_(False),
-    )
-    if ctx is not None:
-        query = query.filter(applicant_condition(ctx))
-    return query.order_by(SampleMail.updated_at.asc()).limit(limit).all()

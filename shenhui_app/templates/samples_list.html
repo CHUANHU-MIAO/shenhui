@@ -11,8 +11,6 @@
     
   </div>
   <div class="act">
-    <a class="btn ghost" href="{{ url_for('samples.reminders') }}">状态提醒{% if reminder_count %} · {{ reminder_count }}{% endif %}</a>
-    {% if can_followup %}<a class="btn" href="{{ url_for('samples.manual_create') }}">手工补录</a>{% endif %}
     {% if can_reconcile %}
     <form method="post" action="{{ url_for('samples.rematch_unlinked') }}" style="display:inline"
           onsubmit="return confirm('对未关联队列重跑自动匹配？唯一命中才挂接，逐条留痕。');">
@@ -82,8 +80,6 @@
       <tr>
         <td class="mono nowrap" title="{{ r.process_instance_id }}">
           {{ r.process_instance_id[:18] }}{% if r.process_instance_id|length > 18 %}…{% endif %}
-          <div class="sub2"><span class="badge {{ 'gold' if r.source=='手工添加' else '' }}">{{ r.source or '钉钉同步' }}</span></div>
-          {% if r.followup_terminal %}<div class="sub2"><span class="badge ok">测试终结</span></div>{% endif %}
           {% if r.field_missing %}<div class="sub2" style="color:var(--warn)">缺失：{{ r.field_missing }}</div>{% endif %}
         </td>
         <td>
@@ -124,20 +120,6 @@
               <textarea name="followup_note" rows="2" placeholder="追加标注（自动记录时间与操作人）"></textarea>
               <button class="btn sm" type="submit">保存跟踪</button>
             </form>
-            <form method="post" action="{{ url_for('samples.add_communication', sid=r.id) }}" style="margin-top:6px;display:grid;gap:5px">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="hidden" name="next" value="{{ back_url }}">
-              <textarea name="content" rows="2" placeholder="新增沟通记录（原文保留）"></textarea>
-              <button class="btn ghost sm" type="submit">登记沟通记录</button>
-            </form>
-          </details>
-          {% endif %}
-          {% if r.communications %}
-          <details class="sub2" style="margin-top:4px">
-            <summary style="cursor:pointer">沟通记录（{{ r.communications|length }}）</summary>
-            {% for cm in r.communications|reverse %}
-            <div class="sub2" title="{{ cm.content }}">[{{ cm.created_at.strftime('%m-%d %H:%M') }} {{ cm.operator_name or '' }}] {{ cm.content[:40] }}</div>
-            {% endfor %}
           </details>
           {% endif %}
         </td>

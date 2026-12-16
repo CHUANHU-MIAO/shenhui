@@ -6,10 +6,10 @@
 <div class="page-head">
   <div>
     <h1>客户看板</h1>
-    <div class="muted small" data-board-extension-note>分区结构预留给后续可视化图表与不同业务部门视图；维护类规则设置仍在客户维护设置中，阶段/释放原因/分区本轮保持固定口径。</div>
+    
   </div>
   <div class="act">
-    <a class="btn ghost" href="{{ url_for('crm.map_page') }}">客户地图</a>
+    <a class="btn ghost" href="{{ url_for('crm.map_page') }}">客户分布地图</a>
     <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">客户档案</a>
     <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
   </div>
@@ -29,7 +29,7 @@
 
 {# P2-07：健康度规则配置已迁至「系统设置 → 客户维护设置」，看板只保留业务指标。 #}
 {# ---------------------------------------------------------- 总览 #}
-<section class="board-section" id="sec-overview" data-board-section="overview" data-chart-slot="overview_cards">
+<section class="board-section" id="sec-overview">
   <div class="section-head"><h2>总览</h2><span class="muted small">客户规模与维护概况</span></div>
 
 <div class="stats">
@@ -94,7 +94,7 @@
 </div>
 </section>
 
-<section class="board-section" id="sec-trend" data-board-section="trend" data-chart-slot="followup_trend">
+<section class="board-section" id="sec-trend">
   <div class="section-head"><h2>趋势</h2><span class="muted small">客户新增与跟进节奏</span></div>
 
 {# ---------------------------------------------------------- 跟进频次 #}
@@ -117,7 +117,7 @@
 </div>
 </section>
 
-<section class="board-section" id="sec-distribution" data-board-section="distribution" data-chart-slot="segment_stage">
+<section class="board-section" id="sec-distribution">
   <div class="section-head"><h2>分布</h2><span class="muted small">板块与阶段结构</span></div>
 
 {# ---------------------------------------------------------- 板块对比 #}
@@ -168,7 +168,7 @@
 
 </section>
 
-<section class="board-section" id="sec-conversion" data-board-section="conversion" data-chart-slot="release_claim_funnel">
+<section class="board-section" id="sec-conversion">
   <div class="section-head"><h2>转化</h2><span class="muted small">释放、回收与认领成交</span></div>
 
 {# ---------------------------------------------------------- 回收与释放 #}
@@ -258,8 +258,6 @@
 </section>
 
 {# ---------------------------------------------------------- 停滞客户清单 #}
-<section class="board-section" id="sec-stale" data-board-section="stale" data-chart-slot="stale_table">
-  <div class="section-head"><h2>停滞客户</h2><span class="muted small">按天数倒序</span></div>
 <div class="card flush" style="margin-top:14px">
   <div class="card-head" style="padding:12px 16px;border-bottom:1px solid var(--line)"><b>停滞客户（按天数倒序）</b></div>
   <div class="tbl-wrap tbl-scroll">
@@ -287,6 +285,7 @@
   </table>
   </div>
 </div>
-</section>
+
+
 
 {% endblock %}

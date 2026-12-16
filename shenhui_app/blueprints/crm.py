@@ -269,8 +269,6 @@ def public_pool():
     zone = (request.args.get("zone") or "").strip()
     raw_stage = (request.args.get("stage") or "").strip()
     raw_reason = (request.args.get("reason") or "").strip()
-    # 0032 产品大类（2026-12-16）：客户池快筛选项，只筛分不统计。
-    product_category = (request.args.get("product_category") or "").strip()
     stage_filter = raw_stage if raw_stage in customer_rules.CUSTOMER_STAGES else ""
     reason_filter = (
         raw_reason if raw_reason in pool_rules.RELEASE_REASON_CODES else ""
@@ -285,18 +283,7 @@ def public_pool():
     if tab == "recycle" and not can_recycle:
         abort(403)
 
-    # 产品大类下拉：只列公共池实际出现的取值（认领前脱敏口径不受影响，
-    # 取值本身只是分类标签，不含客户名称）。
-    pool_base = public_query("", "", ctx=ctx)
-    product_categories = [
-        row[0] for row in pool_base.with_entities(Customer.product_category)
-        .filter(Customer.product_category.isnot(None),
-                Customer.product_category != "").distinct().order_by(
-            Customer.product_category).all()
-    ]
     query = public_query(q, region, ctx=ctx)
-    if product_category:
-        query = query.filter(Customer.product_category == product_category)
     if reason_filter:
         # 显式原因筛选优先于“默认排除归档”：选择 CLOSED 时必须有结果。
         query = query.filter(Customer.release_reason == reason_filter)
@@ -316,9 +303,6 @@ def public_pool():
         locked_query = locked_query.filter(Customer.name.ilike(f"%{q}%"))
     if region:
         locked_query = locked_query.filter(Customer.region == region)
-    if product_category:
-        locked_query = locked_query.filter(
-            Customer.product_category == product_category)
     locked_total = locked_query.count() if can_lock else 0
 
     recycle_query = recycle.reviewable_query(
@@ -368,7 +352,7 @@ def public_pool():
 
     filter_args = {
         key: request.args.get(key)
-        for key in ("q", "region", "zone", "stage", "reason", "product_category")
+        for key in ("q", "region", "zone", "stage", "reason")
         if request.args.get(key)
     }
     if not stage_filter:
@@ -402,7 +386,6 @@ def public_pool():
         reason_items=pool_rules.lock_reason_items(),
         release_reason_items=pool_rules.reason_display_items(),
         stages=customer_rules.CUSTOMER_STAGES,
-        product_categories=product_categories,
     )
 
 

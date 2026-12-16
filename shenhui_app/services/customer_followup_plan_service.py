@@ -282,13 +282,11 @@ def plans_for_customer(customer):
     )
 
 
-def open_plans(user, scope=None, *, mine_only=False, due_only=False):
-    """Return open plans in plan-date order under the normal customer scope.
+def due_plans(user, scope):
+    """Return due/overdue planned items visible in the supplied scope.
 
-    ``mine_only=True`` means "plans assigned to this user"; the default keeps
-    the legacy workbench contract where staff see only their own items while
-    managers/GM/SUPER see all open plans for customers in their data scope.
-    Staff can never widen the range to other owners, regardless of the flag.
+    Staff see their own planned items. Managers and GM/SUPER see all planned
+    items for customers in their normal server-side data scope.
     """
     context = _context(user, scope)
     visible_customers = customer_query(context).with_entities(Customer.id)
@@ -296,13 +294,12 @@ def open_plans(user, scope=None, *, mine_only=False, due_only=False):
         CustomerFollowupPlan.query
         .filter(
             CustomerFollowupPlan.status == STATUS_PLANNED,
+            CustomerFollowupPlan.plan_date <= date.today(),
             CustomerFollowupPlan.customer_id.in_(visible_customers),
         )
     )
-    if mine_only or context.role == STAFF:
+    if context.role == STAFF:
         query = query.filter(CustomerFollowupPlan.owner_id == context.user_id)
-    if due_only:
-        query = query.filter(CustomerFollowupPlan.plan_date <= date.today())
     return (
         query
         .order_by(
@@ -311,17 +308,3 @@ def open_plans(user, scope=None, *, mine_only=False, due_only=False):
         )
         .all()
     )
-
-
-def my_plans(user, scope=None, *, mine_only=True):
-    """集中展示当前用户未办结计划；默认只看本人负责的计划。"""
-    return open_plans(user, scope, mine_only=mine_only, due_only=False)
-
-
-def due_plans(user, scope):
-    """Return due/overdue planned items visible in the supplied scope.
-
-    Staff see their own planned items. Managers and GM/SUPER see all planned
-    items for customers in their normal server-side data scope.
-    """
-    return open_plans(user, scope, mine_only=False, due_only=True)

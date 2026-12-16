@@ -9,9 +9,6 @@
     
   </div>
   <div class="act">
-    {% if _handover_visible|default(true) %}
-    <a class="btn ghost" href="{{ url_for('handover.handover') }}">人员交接</a>
-    {% endif %}
     {% if current_user.has_permission('employee','view') %}
     <a class="btn ghost" href="{{ url_for('employees.export_employees', **request.args.to_dict()) }}">导出 Excel</a>
     {% endif %}
