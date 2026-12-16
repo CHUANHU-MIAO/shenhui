@@ -1,0 +1,10 @@
+[Unit]
+Description=Shenhui DB daily backup at 02:00 (system setting backup_at default)
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

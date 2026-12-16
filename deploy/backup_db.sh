@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# 生产库每日备份（shenhui-backup.timer 每日 02:00 触发）。
+# - 从 /etc/shenhui/db.env 读 SHENHUI_DATABASE_URL，pg_dump | gzip 单文件落盘
+# - 目录：/opt/shenhui/runtime/backup/；保留 14 天（RETAIL_DAYS 可改）
+# - 校验：产物 < 1KB 视为失败（运维手册口径），失败时 exit 1（systemd 标记 failed 可告警）
+# - 幂等：目录不存在自动创建；文件名带时间戳不覆盖历史
+set -u
+
+RETAIL_DAYS=14
+BACKUP_DIR="/opt/shenhui/runtime/backup"
+TS=$(date +%Y%m%d_%H%M%S)
+OUT="$BACKUP_DIR/backup_$TS.sql.gz"
+
+set -a
+[ -f /etc/shenhui/db.env ] && . /etc/shenhui/db.env
+set +a
+
+if [ -z "${SHENHUI_DATABASE_URL:-}" ]; then
+    echo "[$TS] 失败：SHENHUI_DATABASE_URL 未配置（/etc/shenhui/db.env）" >&2
+    exit 1
+fi
+
+URL="${SHENHUI_DATABASE_URL/postgresql+psycopg:/postgresql:}"
+mkdir -p "$BACKUP_DIR"
+
+if pg_dump "$URL" | gzip > "$OUT"; then
+    SIZE=$(stat -c%s "$OUT" 2>/dev/null || echo 0)
+    if [ "$SIZE" -lt 1024 ]; then
+        echo "[$TS] 失败：备份产物仅 ${SIZE} 字节（按失败处理，勿当备份使用）" >&2
+        rm -f "$OUT"
+        exit 1
+    fi
+    # 保留策略：删除 14 天前的备份
+    find "$BACKUP_DIR" -name "backup_*.sql.gz" -mtime "+$RETAIL_DAYS" -delete 2>/dev/null
+    echo "[$TS] 备份完成：$OUT（$(du -h "$OUT" | cut -f1)），保留 $RETAIL_DAYS 天"
+else
+    echo "[$TS] 失败：pg_dump 退出码非 0" >&2
+    rm -f "$OUT"
+    exit 1
+fi

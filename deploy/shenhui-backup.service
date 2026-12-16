@@ -1,0 +1,14 @@
+[Unit]
+Description=Shenhui DB daily backup (pg_dump | gzip)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/shenhui/deploy/backup_db.sh
+User=postgres
+Group=postgres
+# 备份产物落 /opt/shenhui/runtime/backup，postgres 用户需可写
+PermissionsStartOnly=true
+ExecStartPre=/bin/mkdir -p /opt/shenhui/runtime/backup
+ExecStartPre=/bin/chown xazx:xazx /opt/shenhui/runtime/backup
