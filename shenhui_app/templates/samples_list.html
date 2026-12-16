@@ -150,6 +150,15 @@
     <span>共 <b class="num">{{ total }}</b> 条 · 第 <b class="num">{{ page_num }}</b> / {{ pages }} 页</span>
     <div class="grow"></div>
     {% if page_num > 1 %}<a class="btn ghost sm" href="{{ url_for('samples.list_samples', page=page_num-1, **base_args) }}">上一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">上一页</span>{% endif %}
+    {# 页码窗口：当前页 ±2，首尾恒显，超出以省略号代替 #}
+    {% set window_start = [1, page_num - 2] | max %}
+    {% set window_end = [pages, window_start + 4] | min %}
+    {% if window_start > 1 %}<a class="btn ghost sm" href="{{ url_for('samples.list_samples', page=1, **base_args) }}">1</a>{% if window_start > 2 %}<span class="muted small">…</span>{% endif %}{% endif %}
+    {% for p in range(window_start, window_end + 1) %}
+      {% if p == page_num %}<span class="btn sm primary" aria-current="page">{{ p }}</span>
+      {% else %}<a class="btn ghost sm" href="{{ url_for('samples.list_samples', page=p, **base_args) }}">{{ p }}</a>{% endif %}
+    {% endfor %}
+    {% if window_end < pages %}{% if window_end < pages - 1 %}<span class="muted small">…</span>{% endif %}<a class="btn ghost sm" href="{{ url_for('samples.list_samples', page=pages, **base_args) }}">{{ pages }}</a>{% endif %}
     {% if page_num < pages %}<a class="btn ghost sm" href="{{ url_for('samples.list_samples', page=page_num+1, **base_args) }}">下一页</a>{% else %}<span class="btn ghost sm" aria-disabled="true" style="opacity:.45;pointer-events:none">下一页</span>{% endif %}
   </div>
 </div>

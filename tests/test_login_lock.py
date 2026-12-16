@@ -26,6 +26,7 @@ class LoginLockTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app()
         cls.app.config["WTF_CSRF_ENABLED"] = False
+        cls.app.config["LOGIN_RATE_LIMIT"] = (10_000, 1)
         with cls.app.app_context():
             init_db()
 

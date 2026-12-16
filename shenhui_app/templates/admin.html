@@ -91,8 +91,8 @@
   <div class="tbl-wrap"><table id="deptTable" data-collapse="3">
     <thead><tr><th>部门（按组织层级）</th><th style="width:110px">类型</th><th style="width:120px">上级部门</th><th style="width:180px">职能简介</th><th style="width:70px">排序</th><th style="width:80px">状态</th><th style="width:70px">账号数</th><th style="width:120px">负责人</th><th style="width:88px"></th></tr></thead>
     <tbody>
-      {% for d, level in dept_rows %}<tr data-filter="{{ d.name }} {{ d.parent.name if d.parent else '' }} {{ d.function_desc or '' }} {{ d.leader.real_name if d.leader else '' }}">
-        <td class="nowrap" style="padding-left:{{ 10 + level * 18 }}px">{% if level %}<span class="muted">└─ </span>{% endif %}<b>{{ d.name }}</b></td>
+      {% for d, level in dept_rows %}<tr data-filter="{{ d.name }} {{ d.parent.name if d.parent else '' }} {{ d.function_desc or '' }} {{ d.leader.real_name if d.leader else '' }}" data-depth="{{ level }}" data-parent="{{ d.parent.id if d.parent else '' }}" data-dept-row="{{ d.id }}">
+        <td class="nowrap" style="padding-left:{{ 10 + level * 18 }}px"><span class="dept-fold" data-fold="{{ d.id }}" style="cursor:pointer;display:none;margin-right:4px;color:var(--ink-3)">▾</span>{% if level %}<span class="muted">└─ </span>{% endif %}<b>{{ d.name }}</b></td>
         <td class="nowrap">{{ dept_type_labels[dept_type_of[d.id]] }}</td>
         <td class="nowrap muted">{{ d.parent.name if d.parent else '—' }}</td>
         <td class="muted small" title="{{ d.function_desc or '' }}">{{ (d.function_desc or '—')|truncate(24, true) }}</td>
@@ -170,4 +170,62 @@
 
 {% endif %}
 <script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
+<script>
+/* 部门树折叠（2026-12-16）：有子部门的行显示 ▾/▸，点击折叠其后代行；
+   状态记 localStorage（sh.deptFold），默认全展开。 */
+(function () {
+  var KEY = "sh.deptFold";
+  var folded = {};
+  try { folded = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var rows = document.querySelectorAll("tr[data-dept-row]");
+  if (!rows.length) return;
+  // 建父子索引
+  var byParent = {};
+  rows.forEach(function (tr) {
+    var pid = tr.getAttribute("data-parent");
+    if (pid) (byParent[pid] = byParent[pid] || []).push(tr);
+  });
+  function hasChildren(id) { return (byParent[id] || []).length > 0; }
+  function descendants(id) {
+    var out = [];
+    (byParent[id] || []).forEach(function (tr) {
+      out.push(tr);
+      out = out.concat(descendants(tr.getAttribute("data-dept-row")));
+    });
+    return out;
+  }
+  function apply() {
+    var hidden = {};
+    Object.keys(folded).forEach(function (id) {
+      if (folded[id]) descendants(id).forEach(function (tr) { hidden[tr.getAttribute("data-dept-row")] = true; });
+    });
+    rows.forEach(function (tr) {
+      var id = tr.getAttribute("data-dept-row");
+      tr.hidden = !!hidden[id];
+      var mark = tr.querySelector(".dept-fold");
+      if (mark) {
+        mark.style.display = hasChildren(id) ? "inline" : "none";
+        mark.textContent = folded[id] ? "▸" : "▾";
+      }
+    });
+    // 折叠祖先时后代隐藏，重置 hidden 标记避免叠加
+    rows.forEach(function (tr) { tr.hidden = false; });
+    Object.keys(folded).forEach(function (id) {
+      if (folded[id]) descendants(id).forEach(function (tr) { tr.hidden = true; });
+    });
+  }
+  rows.forEach(function (tr) {
+    var mark = tr.querySelector(".dept-fold");
+    if (!mark) return;
+    mark.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var id = tr.getAttribute("data-dept-row");
+      folded[id] = !folded[id];
+      try { localStorage.setItem(KEY, JSON.stringify(folded)); } catch (e) {}
+      apply();
+    });
+  });
+  apply();
+})();
+</script>
 {% endblock %}

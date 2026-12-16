@@ -178,3 +178,42 @@ def fetch_instance_detail(instance_id):
 def ms(dt):
     """datetime → 毫秒时间戳（钉钉接口要求毫秒，直接用 Shell 校验过的转换）。"""
     return int(dt.timestamp() * 1000)
+
+# ---------------------------------------------------------------- 扫码登录（OAuth 免登码换身份）
+
+OAUTH_TOKEN_URL = "https://api.dingtalk.com/v1.0/oauth2/userAccessToken"
+OAUTH_ME_URL = "https://api.dingtalk.com/v1.0/contact/users/me"
+
+
+def exchange_code_for_unionid(code, values):
+    """扫码登录回调：authCode 换 userAccessToken → 拉取用户信息取 unionid。
+
+    ``values``：{"dingtalk_app_key", "dingtalk_app_secret"}（回调页传入，
+    与组织同步共用同一对凭证）。失败抛 DingTalkError。
+    """
+    import json as _json
+    import urllib.request as _request
+
+    body = _json.dumps({
+        "clientId": values["dingtalk_app_key"],
+        "clientSecret": values["dingtalk_app_secret"],
+        "code": code,
+        "grantType": "authorization_code",
+    }, ensure_ascii=False).encode("utf-8")
+    req = _request.Request(OAUTH_TOKEN_URL, data=body, method="POST",
+                           headers={"Content-Type": "application/json"})
+    with _request.urlopen(req, timeout=20) as resp:
+        token_payload = _json.loads(resp.read().decode("utf-8"))
+    access_token = token_payload.get("accessToken")
+    if not access_token:
+        raise DingTalkError("钉钉 OAuth 换取 accessToken 失败（响应缺 accessToken）")
+
+    me_req = _request.Request(OAUTH_ME_URL, method="GET",
+                              headers={"x-acs-dingtalk-access-token": access_token})
+    with _request.urlopen(me_req, timeout=20) as resp:
+        me = _json.loads(resp.read().decode("utf-8"))
+    unionid = me.get("unionId") or me.get("openId")
+    if not unionid:
+        raise DingTalkError("钉钉 OAuth 用户信息缺 unionId")
+    return unionid
+

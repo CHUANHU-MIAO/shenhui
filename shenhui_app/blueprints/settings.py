@@ -78,6 +78,7 @@ SECTION_KEYS = {
     ],
     "dingtalk": [
         "dingtalk_app_key", "dingtalk_app_secret", "dingtalk_corp_id",
+        "dingtalk_redirect_host",
         "dingtalk_root_dept", "dingtalk_sample_process_code",
         "dingtalk_form_field_map", "dingtalk_sync_enabled",
     ],

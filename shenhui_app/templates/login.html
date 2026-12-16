@@ -35,6 +35,11 @@
         <input type="password" name="password" autocomplete="current-password" required placeholder="请输入密码">
       </div>
       <button class="btn" type="submit">登 录</button>
+      {% if dingtalk_ready %}
+      <div style="margin-top:12px;text-align:center">
+        <a class="btn ghost" href="{{ url_for('auth.login_dingtalk_start') }}">钉钉扫码登录</a>
+      </div>
+      {% endif %}
     </form>
   </div>
 </body>

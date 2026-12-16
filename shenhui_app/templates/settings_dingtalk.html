@@ -16,6 +16,12 @@
       <div class="field"><label>CorpId（企业编号）</label>
         <input name="dingtalk_corp_id" value="{{ s.dingtalk_corp_id or '' }}" placeholder="dingxxxxxxxxxxxx">
       </div>
+      <div class="field">
+        <label>扫码登录回调域名（公网，选填）</label>
+        <input name="dingtalk_redirect_host" value="{{ s.dingtalk_redirect_host or '' }}"
+               placeholder="例如 crm.example.com；填齐后登录页显示「钉钉扫码登录」">
+        <span class="muted small">回调地址为 https://该域名/login/dingtalk/callback，需在钉钉开放平台应用里登记同名重定向 URL。</span>
+      </div>
       <div class="field"><label>AppKey</label>
         <input name="dingtalk_app_key" value="{{ s.dingtalk_app_key or '' }}" placeholder="dingxxxxxxxxxxxx">
       </div>
