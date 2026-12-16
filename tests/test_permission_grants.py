@@ -482,10 +482,12 @@ class GrantRouteTest(PermissionGrantBase):
         return f"/admin/grants/{uid or self.ids['staff']}"
 
     def test_01_super_opens_pages(self):
+        # 2026-12-16 收敛：/admin/grants 重做为「成员授权」（分配角色）；
+        # 个人授权点详情页保留（grant_detail）。
         resp = self.super_client.get("/admin/grants")
         self.assertEqual(resp.status_code, 200)
         body = resp.get_data(as_text=True)
-        self.assertIn("授权点下发", body)
+        self.assertIn("成员授权", body)
         self.assertIn("T5员工", body)
 
         resp = self.super_client.get(self._detail_url())

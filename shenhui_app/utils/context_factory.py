@@ -52,13 +52,16 @@ def build_permission_context(user: User | None, *, _now: Optional[datetime] = No
 
     now = _now or datetime.now()
     user_id = getattr(user, "id", None)
-    role_id = getattr(getattr(user, "role", None), "id", None)
 
     subjects: list[tuple[str, int]] = []
     if user_id is not None:
         subjects.append(("user", user_id))
-    if role_id is not None:
-        subjects.append(("role", role_id))
+    # 多角色（2026-12-16 起）：role 层收集全部生效角色（user_roles 启用未过期
+    # 并集，无行回退主角色），层内按「任一授予即授予」决策。
+    if user_id is not None and getattr(user, "id", None) is not None:
+        for rid in user.effective_role_ids():
+            if ("role", rid) not in subjects:
+                subjects.append(("role", rid))
     if dept_id is not None:
         subjects.append(("dept", dept_id))
 
@@ -80,17 +83,33 @@ def build_permission_context(user: User | None, *, _now: Optional[datetime] = No
     }
     codes = {row.permission_code for row in rows}
     grants: set[str] = set()
+    # 多角色（2026-12-16 起）：role 层可能有多个主体（user_roles 并集）。
+    # 层内决策：任一行「启用且未过期」→ 授予；无授予但有显式拒绝 → 拒绝；
+    # 仅有已过期的授予行 → 本层没有决定，继续看下一层。
+    layers = ("user", "role", "dept")
     for code in codes:
-        for subject_type, subject_id in subjects:  # 已按 user -> role -> dept 排序
-            row = by_subject.get((subject_type, subject_id, code))
-            if row is None:
+        decided = False
+        for layer in layers:
+            layer_rows = [
+                by_subject[(st, sid, code)]
+                for st, sid in subjects
+                if st == layer and (st, sid, code) in by_subject
+            ]
+            if not layer_rows:
                 continue
-            if not row.enabled:
-                break  # 显式拒绝压过低层；本码最终不授予
-            if row.expire_at is None or row.expire_at > now:
+            granted = any(
+                r.enabled and (r.expire_at is None or r.expire_at > now)
+                for r in layer_rows
+            )
+            denied = any(not r.enabled for r in layer_rows)
+            if granted:
                 grants.add(code)
+                decided = True
+            elif denied:
+                decided = True
+            if decided:
                 break
-            # enabled=True 但已过期：本层没有决定，继续看下一层。
+        # 三层都没有决定 → 不授予
 
     if not grants:
         return base

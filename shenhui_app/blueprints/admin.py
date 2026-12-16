@@ -218,35 +218,11 @@ def admin_home():
 @login_required
 @admin_required
 def permissions_page():
-    """权限设置二级页：部门 × 模块 × 动作，进页即可编辑，另有类型模板一键套用。"""
-    depts = Dept.query.order_by(Dept.sort).all()
-    matrix = {(p.dept_id, p.module, p.action): p.allowed for p in Permission.query.all()}
-    types = []
-    for key, label in DEPT_TYPE_LABELS.items():
-        types.append({
-            "key": key,
-            "label": label,
-            "hint": DEPT_TYPE_HINTS.get(key, ""),
-            "modules": dept_perms.editable_modules(key),
-        })
-    type_of = {d.id: dept_perms.normalize_type(d.dept_type) for d in depts}
-    drift = {
-        d.id: dept_perms.diff_count(matrix, type_of[d.id], d.id) for d in depts
-    }
-    return render_template(
-        "admin_permissions.html",
-        depts=depts,
-        modules=[m for m in MODULE_KEYS if module_enabled(m)],
-        module_labels=MODULE_LABELS,
-        actions=ACTION_KEYS,
-        action_labels=ACTION_LABELS,
-        matrix=matrix,
-        dept_types=DEPT_TYPE_LABELS,
-        type_of=type_of,
-        drift=drift,
-        templates={k: dept_perms.template(k) for k in DEPT_TYPE_LABELS},
-        type_cards=types,
-    )
+    """权限设置（部门矩阵）已于 2026-12-16 下线：权限唯一配置点收敛为角色管理。
+
+    判定链回退口径仍读 Permission 表（历史数据保留），旧链接统一跳转角色管理。
+    """
+    return redirect(url_for("admin.roles_page"))
 
 
 # ---------------------------------------------------------------- 账号
@@ -1190,32 +1166,120 @@ def delete_dict_item(did):
     return redirect(url_for("admin.dictionary_home"))
 
 # ================================================================ 角色管理与权限审计
-# （GoodJob 式权限管理板块，2026-12-16 需求；只读视图 + 复用现有审计，零迁移）
+# （GoodJob 式权限管理板块，2026-12-16 重做：权限唯一配置点 = 角色绑定）
 
-#: 权限审计关注的动作闭集：授权点授予/撤销 + 权限矩阵保存/套模板。
-PERMISSION_LOG_ACTIONS = ("授予授权点", "撤销授权点", "保存权限", "套用权限模板")
+from services import role_permission_service as rp_svc  # noqa: E402
+from config import ACTION_KEYS, MODULE_KEYS, MODULE_LABELS  # noqa: E402
+
+#: 权限审计关注的动作闭集：角色绑定发布/模块开关/授权点授予撤销/矩阵旧动作。
+PERMISSION_LOG_ACTIONS = (
+    "发布权限", "开通界面模块", "关闭界面模块", "调整角色权限",
+    "新增角色", "删除角色", "分配角色",
+    "授予授权点", "撤销授权点", "保存权限", "套用权限模板",
+)
 
 
 @bp.route("/admin/roles")
 @login_required
 @admin_required
 def roles_page():
-    """角色管理：角色列表 + 成员数 + 生效授权点数，入口指向界面开通与授权明细。"""
-    roles = Role.query.order_by(Role.id).all()
-    role_users = dict(
-        db.session.query(User.role_id, db.func.count(User.id))
-        .filter(User.role_id.is_not(None))
-        .group_by(User.role_id)
-        .all()
-    )
-    role_grants = grant_svc.effective_subject_counts(grant_svc.SUBJECT_ROLE)
+    """角色管理：左列角色（成员数/权限数/系统预设标记），右侧权限明细与发布。"""
+    rid = request.args.get("role_id", type=int)
+    overview = rp_svc.role_overview()
+    selected = next((o for o in overview if o["role"].id == rid),
+                    overview[0] if overview else None)
+    selected_bindings = rp_svc.bindings(selected["role"].id) if selected else {}
     return render_template(
         "admin_roles.html",
-        roles=roles,
-        role_users=role_users,
-        role_grants=role_grants,
-        total_codes=len(grant_svc.known_codes()),
+        overview=overview,
+        selected=selected,
+        selected_bindings=selected_bindings,
+        modules=MODULE_KEYS,
+        actions=ACTION_KEYS,
+        module_labels=MODULE_LABELS,
+        action_labels={"view": "查看", "edit": "编辑"},
     )
+
+
+@bp.route("/admin/roles/create", methods=["POST"])
+@login_required
+@admin_required
+def roles_create():
+    """新增角色（可复制现有角色绑定）。"""
+    try:
+        role = rp_svc.create_role(
+            request.form.get("name"), request.form.get("remark"),
+            copy_from_id=request.form.get("copy_from", type=int),
+            actor=current_user)
+        db.session.commit()
+        flash(f"角色「{role.name}」已创建，请在权限明细中配置后发布", "success")
+        return redirect(url_for("admin.roles_page", role_id=role.id))
+    except rp_svc.RolePermissionError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+        return redirect(url_for("admin.roles_page"))
+
+
+@bp.route("/admin/roles/<int:rid>/copy", methods=["POST"])
+@login_required
+@admin_required
+def roles_copy(rid):
+    """复制角色（GoodJob：复制后可自由调整，绕开预设角色保护基线）。"""
+    src_role = db.session.get(Role, rid)
+    if src_role is None:
+        abort(404)
+    new_name = (request.form.get("name") or "").strip() or f"{src_role.name}-副本"
+    try:
+        role = rp_svc.create_role(new_name, request.form.get("remark", ""),
+                                  copy_from_id=rid, actor=current_user)
+        db.session.commit()
+        flash(f"已复制为「{role.name}」，可自由调整权限后发布", "success")
+        return redirect(url_for("admin.roles_page", role_id=role.id))
+    except rp_svc.RolePermissionError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+        return redirect(url_for("admin.roles_page", role_id=rid))
+
+
+@bp.route("/admin/roles/<int:rid>/publish", methods=["POST"])
+@login_required
+@admin_required
+def roles_publish(rid):
+    """发布权限：全量替换该角色绑定（保护基线强制保留）。"""
+    allowed = set()
+    for module in MODULE_KEYS:
+        for action in ACTION_KEYS:
+            if request.form.get(f"perm_{module}_{action}") == "1":
+                allowed.add((module, action))
+    try:
+        changed, locked = rp_svc.save_bindings(rid, allowed, actor=current_user)
+        db.session.commit()
+        role = db.session.get(Role, rid)
+        if changed:
+            flash(f"角色「{role.name}」权限已发布", "success")
+        else:
+            flash("权限未变化，无需发布", "info")
+        if locked:
+            flash(f"保护基线已保留：{'、'.join(sorted(f'{m}.{a}' for m, a in locked))}", "info")
+    except rp_svc.RolePermissionError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+    return redirect(url_for("admin.roles_page", role_id=rid))
+
+
+@bp.route("/admin/roles/<int:rid>/delete", methods=["POST"])
+@login_required
+@admin_required
+def roles_delete(rid):
+    """删除自定义角色（预设角色/仍有成员的角色服务端拒绝）。"""
+    try:
+        name = rp_svc.delete_role(rid, actor=current_user)
+        db.session.commit()
+        flash(f"角色「{name}」已删除", "success")
+    except rp_svc.RolePermissionError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+    return redirect(url_for("admin.roles_page"))
 
 
 @bp.route("/admin/permission-logs")
@@ -1223,11 +1287,19 @@ def roles_page():
 @admin_required
 def permission_logs_page():
     """权限审计：授权点与权限矩阵变更的专项流水（超管/部门管理员可见）。"""
-    q = OpLog.query.filter(OpLog.action.in_(PERMISSION_LOG_ACTIONS))
+    def _perm_action_filter(qobj):
+        """审计动作闭集过滤：前缀动作（开通界面模块：xxx）与精确动作并存。"""
+        from sqlalchemy import or_ as _or
+        conds = [OpLog.action.in_(_A for _A in PERMISSION_LOG_ACTIONS)]
+        conds += [OpLog.action.like(f"{a}%") for a in
+                  ("开通界面模块", "关闭界面模块")]
+        return qobj.filter(_or(*conds))
+
+    q = _perm_action_filter(OpLog.query)
     action = (request.args.get("action") or "").strip()
     operator = (request.args.get("operator") or "").strip()
     if action:
-        q = q.filter(OpLog.action == action)
+        q = q.filter(OpLog.action.ilike(f"%{action}%"))
     if operator:
         q = q.filter(OpLog.operator.ilike(f"%{operator}%"))
     logs = q.order_by(OpLog.created_at.desc()).limit(300).all()

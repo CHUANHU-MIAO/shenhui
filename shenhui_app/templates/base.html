@@ -115,7 +115,7 @@
       </button>
       <div class="subnav" {{ '' if _employee_active else 'hidden' }}>
         {% if _nav_super or _nav_dept_admin %}
-        <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') and not request.path.startswith('/admin/handover') and not request.path.startswith('/admin/roles') and not request.path.startswith('/admin/interface') and not request.path.startswith('/admin/grants') and not request.path.startswith('/admin/permission-logs') }}"><span class="tx">部门与权限</span></a>
+        <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/dept-leaders') and not request.path.startswith('/admin/handover') and not request.path.startswith('/admin/roles') and not request.path.startswith('/admin/interface') and not request.path.startswith('/admin/grants') and not request.path.startswith('/admin/permission-logs') }}"><span class="tx">成员管理</span></a>
         {% endif %}
         {% if _nav_gm %}
         <a href="{{ url_for('admin.dept_leaders_page') }}" class="{{ 'active' if request.path.startswith('/admin/dept-leaders') }}"><span class="tx">部门负责人</span></a>

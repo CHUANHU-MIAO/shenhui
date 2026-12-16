@@ -429,7 +429,7 @@ class TestDeptLeaderNav(GovernanceBase):
     只能靠 `templates/base.html` 的独立入口；入口只对总经理与超管渲染，
     但**真正的闸门仍是服务端**（员工直达一律 403）。"""
 
-    def _page(self, uid, path="/"):
+    def _page(self, uid, path="/workbench"):
         resp = self._client(uid).get(path)
         self.assertEqual(resp.status_code, 200, f"{path} 必须能打开")
         return resp.get_data(as_text=True)
@@ -501,12 +501,15 @@ class TestPermissionCodeMigration(unittest.TestCase):
         self.assertEqual(self.current_revision(), target)
 
     def drop_everything(self):
-        """模拟空库：删掉全部业务表 + 版本表（视图随 CASCADE 一起走）。"""
+        """模拟空库：整 schema 重建（2026-12-16 同 test_dept_leader_tree 修复）。
+
+        A1 删除合同模块后 models 已无 invoices 等旧表，按 metadata 删表会留下
+        残留导致 0001 baseline 撞表；改为 DROP SCHEMA 级联后重建，彻底清残留。
+        """
         db.session.remove()
         with db.engine.begin() as conn:
-            for table in reversed(db.metadata.sorted_tables):
-                conn.execute(text(f'DROP TABLE IF EXISTS "{table.name}" CASCADE'))
-            conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
         db.session.remove()
 
     def constraints(self):

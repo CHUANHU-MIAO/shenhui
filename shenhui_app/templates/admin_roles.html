@@ -1,45 +1,119 @@
 {% extends "base.html" %}
 {% block title %}角色管理{% endblock %}
-{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">部门与权限</a><i>/</i><b>角色管理</b>{% endblock %}
+{% block crumb %}<span>管理</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">成员管理</a><i>/</i><b>角色管理</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
     <h1>角色管理</h1>
-    <span class="muted small">角色为系统预设（超管/GM/部门经理/员工），授权点共 {{ total_codes }} 个；开通模块请用「界面开通」。</span>
+    <span class="muted small">权限的唯一配置点：为角色逐项配置模块权限，「发布权限」即时生效；界面开通是同一批权限的模块视角。</span>
   </div>
   <div class="act">
-    <a class="btn ghost" href="{{ url_for('grants.interface_page') }}">界面开通</a>
-    <a class="btn ghost" href="{{ url_for('grants.grants_home') }}">成员授权</a>
+    <a class="btn ghost" href="{{ url_for('grants.interface_page') }}{{ '?role_id=' ~ selected.role.id if selected else '' }}">界面开通</a>
     <a class="btn ghost" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
   </div>
 </div>
 
-<div class="card">
-  <div class="card-titlerow"><h2>角色</h2></div>
-  <div class="tbl-wrap"><table>
-    <thead><tr>
-      <th>角色</th>
-      <th style="width:90px">成员数</th>
-      <th style="width:130px">生效授权点</th>
-      <th style="width:110px">状态</th>
-      <th>说明</th>
-      <th style="width:220px"></th>
-    </tr></thead>
-    <tbody>
-      {% for r in roles %}<tr>
-        <td><b>{{ r.name }}</b></td>
-        <td class="num">{{ role_users.get(r.id, 0) }}</td>
-        <td class="num">{{ role_grants.get(r.id, 0) }}</td>
-        <td><span class="badge {{ 'ok' if r.status == '启用' else 'muted' }}">{{ r.status }}</span></td>
-        <td class="muted small">{{ r.remark or '—' }}</td>
-        <td class="actions nowrap">
-          <a class="btn sm" href="{{ url_for('grants.interface_page', role_id=r.id) }}">界面开通</a>
-          <a class="btn link sm" href="{{ url_for('grants.role_detail', rid=r.id) }}">授权明细</a>
-        </td>
-      </tr>{% else %}<tr><td colspan="6" class="muted small">暂无角色</td></tr>{% endfor %}
-    </tbody>
-  </table></div>
+<div style="display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start;">
+
+  <aside>
+    <div class="card">
+      <div class="card-titlerow" style="display:flex;justify-content:space-between;align-items:center;">
+        <h2>角色</h2>
+        <button type="button" class="btn primary sm" onclick="const f=document.getElementById('roleAddForm');f.hidden=!f.hidden;">+ 新增角色</button>
+      </div>
+      <form id="roleAddForm" hidden method="post" action="{{ url_for('admin.roles_create') }}" style="display:grid;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);">
+        <input type="text" name="name" placeholder="角色名称（必填）" required>
+        <input type="text" name="remark" placeholder="备注（可选）">
+        <select name="copy_from">
+          <option value="">空白权限（待发布）</option>
+          {% for o in overview %}
+          <option value="{{ o.role.id }}">复制「{{ o.role.name }}」的权限</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn primary sm">创建角色</button>
+      </form>
+      <div class="role-picker" style="padding:12px;">
+        {% for o in overview %}
+        <a class="role-item {{ 'active' if selected and o.role.id == selected.role.id }}"
+           href="{{ url_for('admin.roles_page', role_id=o.role.id) }}">
+          <span class="ac-role-symbol">{{ o.role.name[:1] }}</span>
+          <span class="ac-role-copy">
+            <b>{{ o.role.name }}</b>
+            <small>{{ o.member_count }} 名成员 · {{ o.permission_count }} 项权限 · {{ '系统预设' if o.is_protected else '可自定义' }}</small>
+          </span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+  </aside>
+
+  <section>
+    {% if selected %}
+    <div class="card">
+      <div class="card-titlerow" style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+        <div>
+          <h2>{{ selected.role.name }}
+            <span class="badge">{{ '系统预设' if selected.is_protected else '可自定义' }}</span>
+          </h2>
+          <p class="muted small" style="margin:6px 0 0;">
+            {{ selected.member_count }} 名成员 · 已开通 {{ selected.permission_count }}/{{ selected.total_actions }} 项权限。
+            {% if selected.is_protected %}
+            系统预设角色的基础权限不能取消；需要完全自定义时，请先复制角色。
+            {% else %}
+            当前是自定义角色，可按岗位逐项开通或关闭权限。
+            {% endif %}
+          </p>
+        </div>
+        <div class="form-inline">
+          <form method="post" action="{{ url_for('admin.roles_copy', rid=selected.role.id) }}">
+            <input type="hidden" name="name" value="{{ selected.role.name }}-副本">
+            <button type="submit" class="btn sm">复制角色</button>
+          </form>
+          {% if not selected.is_protected %}
+          <form method="post" action="{{ url_for('admin.roles_delete', rid=selected.role.id) }}"
+                onsubmit="return confirm('确认删除角色「{{ selected.role.name }}」？');">
+            <button type="submit" class="btn danger sm">删除</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+
+      <form method="post" action="{{ url_for('admin.roles_publish', rid=selected.role.id) }}">
+        <div class="tbl-wrap"><table>
+          <thead><tr>
+            <th style="width:32%;">模块</th>
+            {% for a in actions %}<th>{{ action_labels[a] }}（{{ a }}）</th>{% endfor %}
+          </tr></thead>
+          <tbody>
+            {% for m in modules %}
+            <tr>
+              <td><b>{{ module_labels[m] }}</b> <small class="muted">{{ m }}</small></td>
+              {% for a in actions %}
+              {% set pair_locked = selected.is_protected and m == 'customer' and a == 'view' %}
+              <td>
+                <label class="form-inline" style="gap:6px;">
+                  <input type="checkbox" name="perm_{{ m }}_{{ a }}" value="1"
+                         {{ 'checked' if selected_bindings.get((m, a)) }}
+                         {{ 'disabled' if pair_locked }}>
+                  {% if pair_locked %}<span class="muted small">基础必需</span>{% endif %}
+                </label>
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table></div>
+        <div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;">
+          <span class="muted small">编辑从属于查看：关闭「查看」后同模块「编辑」不生效。</span>
+          <button type="submit" class="btn primary">发布权限</button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <div class="card"><p class="muted">暂无角色，请先新增。</p></div>
+    {% endif %}
+  </section>
 </div>
 
 {% endblock %}

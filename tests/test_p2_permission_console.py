@@ -117,66 +117,80 @@ class TestInterfacePage(ConsoleBase):
         self.assertIn(MODULE_GROUP, html)
         self.assertIn("未开通", html)
 
-    def test_04_module_toggle_grants_all_codes_with_audit(self):
+    def test_04_module_toggle_grants_all_actions_with_audit(self):
+        """2026-12-16 新口径：界面开通写 role_permissions（角色绑定）。"""
         rid = self.role_ids["员工"]
         resp = self.super_client.post(
             f"/admin/interface/role/{rid}/module",
-            data={"group": MODULE_GROUP, "on": "1"}, follow_redirects=True)
+            data={"module": "customer", "on": "1"}, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
-            effective = svc.effective_subject_grants(svc.SUBJECT_ROLE, rid)
-            self.assertIn(CODE, effective)
-            logs = OpLog.query.filter_by(action="授予授权点").all()
+            from models import RolePermission
+            rows = {(r.module, r.action): r.allowed for r in
+                    RolePermission.query.filter_by(role_id=rid).all()}
+            self.assertTrue(rows[("customer", "view")])
+            self.assertTrue(rows[("customer", "edit")])
+            logs = OpLog.query.filter_by(action="开通界面模块：customer").all()
             self.assertGreaterEqual(len(logs), 1)
             # 幂等：重复开通不产生新审计
-            before = OpLog.query.filter_by(action="授予授权点").count()
+            before = OpLog.query.filter_by(action="开通界面模块：customer").count()
             self.super_client.post(
                 f"/admin/interface/role/{rid}/module",
-                data={"group": MODULE_GROUP, "on": "1"}, follow_redirects=True)
+                data={"module": "customer", "on": "1"}, follow_redirects=True)
             self.assertEqual(
-                OpLog.query.filter_by(action="授予授权点").count(), before)
+                OpLog.query.filter_by(action="开通界面模块：customer").count(),
+                before)
 
     def test_05_module_close_revokes_all(self):
         rid = self.role_ids["员工"]
         self.super_client.post(
             f"/admin/interface/role/{rid}/module",
-            data={"group": MODULE_GROUP, "on": "1"}, follow_redirects=True)
+            data={"module": "supplier", "on": "1"}, follow_redirects=True)
         resp = self.super_client.post(
             f"/admin/interface/role/{rid}/module",
-            data={"group": MODULE_GROUP, "on": "0"}, follow_redirects=True)
+            data={"module": "supplier", "on": "0"}, follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
-            effective = svc.effective_subject_grants(svc.SUBJECT_ROLE, rid)
-            self.assertNotIn(CODE, effective)
+            from models import RolePermission
+            rows = {(r.module, r.action): r.allowed for r in
+                    RolePermission.query.filter_by(role_id=rid).all()}
+            self.assertFalse(rows[("supplier", "view")])
+            self.assertFalse(rows[("supplier", "edit")])
 
-    def test_06_single_code_toggle(self):
+    def test_06_single_perm_toggle(self):
+        """单格微调走同一写入路径（module.action）。"""
         rid = self.role_ids["员工"]
         resp = self.super_client.post(
-            f"/admin/interface/role/{rid}/code",
-            data={"permission_code": AGENT_CODE, "on": "1"}, follow_redirects=True)
+            f"/admin/interface/role/{rid}/perm",
+            data={"module": "customer", "action": "edit", "on": "0"},
+            follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
-            self.assertIn(
-                AGENT_CODE,
-                svc.effective_subject_grants(svc.SUBJECT_ROLE, rid))
+            from models import RolePermission
+            row = RolePermission.query.filter_by(
+                role_id=rid, module="customer", action="edit").first()
+            self.assertIsNotNone(row)
+            self.assertFalse(row.allowed)
         resp = self.super_client.post(
-            f"/admin/interface/role/{rid}/code",
-            data={"permission_code": AGENT_CODE, "on": "0"}, follow_redirects=True)
+            f"/admin/interface/role/{rid}/perm",
+            data={"module": "customer", "action": "edit", "on": "1"},
+            follow_redirects=True)
         self.assertEqual(resp.status_code, 200)
         with self.app.app_context():
-            self.assertNotIn(
-                AGENT_CODE,
-                svc.effective_subject_grants(svc.SUBJECT_ROLE, rid))
+            from models import RolePermission
+            row = RolePermission.query.filter_by(
+                role_id=rid, module="customer", action="edit").first()
+            self.assertTrue(row.allowed)
 
     def test_07_write_non_super_403(self):
         rid = self.role_ids["员工"]
         resp = self._client(self.ids["mgr"]).post(
             f"/admin/interface/role/{rid}/module",
-            data={"group": MODULE_GROUP, "on": "1"})
+            data={"module": "customer", "on": "1"})
         self.assertEqual(resp.status_code, 403)
         resp = self._client(self.ids["mgr"]).post(
-            f"/admin/interface/role/{rid}/code",
-            data={"permission_code": CODE, "on": "1"})
+            f"/admin/interface/role/{rid}/perm",
+            data={"module": "customer", "action": "edit", "on": "1"})
         self.assertEqual(resp.status_code, 403)
 
 
@@ -184,17 +198,17 @@ class TestPermissionLogsPage(ConsoleBase):
     def test_08_lists_and_filters(self):
         rid = self.role_ids["员工"]
         self.super_client.post(
-            f"/admin/interface/role/{rid}/code",
-            data={"permission_code": CODE, "on": "1"}, follow_redirects=True)
+            f"/admin/interface/role/{rid}/module",
+            data={"module": "supplier", "on": "1"}, follow_redirects=True)
         resp = self.super_client.get("/admin/permission-logs")
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
-        self.assertIn("授予授权点", html)
-        self.assertIn("customer.export", html)
-        # 动作筛选：查一个必然为空的动作值时不出现授予记录
+        self.assertIn("开通界面模块：supplier", html)
+        self.assertIn("supplier.view", html)
+        # 动作筛选：查一个必然为空的动作值时不出现该记录
         resp = self.super_client.get("/admin/permission-logs?action=套用权限模板")
         self.assertEqual(resp.status_code, 200)
-        self.assertNotIn("customer.export", resp.get_data(as_text=True))
+        self.assertNotIn("supplier.view", resp.get_data(as_text=True))
 
     def test_09_non_super_403(self):
         resp = self._client(self.ids["mgr"]).get("/admin/permission-logs")

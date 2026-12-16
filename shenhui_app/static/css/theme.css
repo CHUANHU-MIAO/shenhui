@@ -2293,3 +2293,43 @@ html.fold .brand::after { content: none; }
 }
 .role-item.active b { color: var(--ink); }
 .form-inline { display: inline-flex; gap: 8px; align-items: center; }
+
+/* ------------------------------------- 角色权限板块（GoodJob 式，2026-12-16） */
+.role-item {
+  display: flex; flex-direction: column; gap: 3px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--canvas-2);
+  color: var(--ink); text-decoration: none; margin-bottom: 8px;
+  transition: border-color .15s ease-out, background .15s ease-out;
+}
+.role-item:hover { border-color: #B9AE99; }
+.role-item.active {
+  border-color: var(--ink); background: var(--canvas);
+  box-shadow: inset 3px 0 0 var(--ink);
+}
+.role-item.active b { color: var(--ink); }
+.role-item b { display: block; }
+.role-item small { display: block; }
+.ac-role-symbol {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border-radius: 50%; flex: none;
+  background: var(--ink); color: #fff; font-weight: 600;
+}
+.ac-role-copy { flex: 1; min-width: 0; }
+.ac-count {
+  align-self: center; min-width: 26px; text-align: center;
+  border: 1px solid var(--line); border-radius: 999px;
+  padding: 2px 8px; font-size: 12px; color: var(--ink-3);
+}
+.role-item, .role-item[style*="display:flex"] { display: flex; align-items: center; gap: 10px; }
+.ac-ui-legend { display: inline-flex; gap: 14px; align-items: center; }
+.ac-ui-legend span { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-2); }
+.ac-ui-legend i {
+  width: 10px; height: 10px; border-radius: 3px; display: inline-block;
+  background: var(--line); border: 1px solid #C9BFA9;
+}
+.ac-ui-legend i.is-active { background: var(--ok-bg); border-color: var(--ok); }
+.ac-ui-legend i.is-warning { background: var(--warn-bg); border-color: var(--warn); }
+.ac-ui-card.is-open { border-color: #CFE7DA; }
+.ac-ui-card.is-partial { border-color: #EEDCB4; }
+.ac-ui-card.is-closed { border-color: var(--line); }
+.form-inline { display: inline-flex; gap: 8px; align-items: center; }

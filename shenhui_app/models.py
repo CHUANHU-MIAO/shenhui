@@ -234,21 +234,55 @@ class User(db.Model, UserMixin):
         self.session_epoch = int(self.session_epoch or 0) + 1
         return self.session_epoch
 
-    def has_permission(self, module, action="view"):
-        """权限按部门判定：部门矩阵行决定该部门所有人的模块权限；超管直通。
+    def effective_role_ids(self, now=None):
+        """生效角色 id 集：user_roles 启用且未过期的行 ∪ 主角色回退。
 
-        编辑必须建立在可查看之上：view 未开时 edit 一律视为无权
-        （矩阵界面会联动关闭，这里再兜一层，防止历史脏数据放行）。
-        交付时被关掉的模块（SHENHUI_OFF_MODULES）对所有人无权，超管也不豁免。
+        权威判定源是 ``user_roles``；表内无有效行的用户回退 ``role_id``
+        （兼容历史数据）。多角色权限取并集，由 ``has_permission`` 实现。
+        """
+        now = now or datetime.now()
+        ids: list[int] = []
+        has_rows = False
+        for ur in UserRole.query.filter_by(user_id=self.id).all():
+            has_rows = True
+            if not ur.enabled:
+                continue
+            if ur.expires_at is not None and ur.expires_at < now:
+                continue
+            if ur.role_id not in ids:
+                ids.append(ur.role_id)
+        # user_roles 已有任何行（即使全过期/停用）即视为权威分配，不回退主角色；
+        # 完全没有分配行的历史用户才回退 role_id（迁移兼容）。
+        if not ids and not has_rows and self.role_id:
+            ids.append(self.role_id)
+        return ids
+
+    def has_permission(self, module, action="view"):
+        """权限判定（2026-12-16 切换为角色模型）。
+
+        - 模块关停（SHENHUI_OFF_MODULES）对所有人无权，超管不豁免；
+        - 超管直通；
+        - 编辑必须建立在查看之上：view 未开时 edit 一律视为无权；
+        - 判定源：``role_permissions``——用户**全部生效角色**（user_roles 启用
+          且未过期，并集口径）中任一角色 allowed=True 即有权；
+        - 回退：用户角色在该模块**没有任何绑定行**时，按旧部门矩阵判定
+          （迁移兜底；角色一旦在角色管理里「发布权限」即以角色绑定为准）。
         """
         if not module_enabled(module):
             return False
         if self.role and self.role.name == SUPER_ADMIN:
             return True
-        if not self.dept_id:
-            return False
         if action != "view" and not self.has_permission(module, "view"):
             return False
+        role_ids = self.effective_role_ids()
+        if role_ids:
+            rows = RolePermission.query.filter(
+                RolePermission.role_id.in_(role_ids),
+                RolePermission.module == module,
+            ).all()
+            if rows:
+                return any(r.allowed and r.action == action for r in rows)
+        # 回退：角色尚无绑定行（迁移前旧数据/旧夹具）→ 旧部门矩阵口径
         p = Permission.query.filter_by(
             dept_id=self.dept_id, module=module, action=action, allowed=True
         ).first()
@@ -268,7 +302,12 @@ def _bump_session_epoch_on_status_change(target, value, oldvalue, initiator):
 
 
 class Permission(db.Model):
-    """权限矩阵：部门 × 模块 × 动作。role_id 保留仅为兼容旧库，不再参与判定。"""
+    """权限矩阵：部门 × 模块 × 动作。role_id 保留仅为兼容旧库，不再参与判定。
+
+    【2026-12-16 退役判定】运行时判定已切换为角色模型（RolePermission），
+    本表仅在「用户角色尚无任何角色绑定行」时作为回退口径（见 User.has_permission）。
+    表与历史数据保留不删（AGENTS §5），后台不再提供矩阵编辑界面。
+    """
     __tablename__ = "permissions"
     __table_args__ = (
         db.UniqueConstraint("dept_id", "module", "action", name="uq_dept_module_action"),
@@ -279,6 +318,52 @@ class Permission(db.Model):
     module = db.Column(db.String(32), nullable=False)
     action = db.Column(db.String(16), nullable=False)
     allowed = db.Column(db.Boolean, default=False)
+
+    role = db.relationship("Role")
+
+
+class RolePermission(db.Model):
+    """角色 × 模块 × 动作 权限绑定：``has_permission`` 的判定源（2026-12-16 起）。
+
+    对齐 GoodJob 口径：**权限的唯一配置点是角色**——角色管理页逐项配置并
+    「发布权限」；界面开通按模块整开/整关；系统预设角色的基础权限为保护基线
+    （不可关闭，提示复制角色后调整）。部门矩阵退役为本表的回退口径。
+    """
+    __tablename__ = "role_permissions"
+    __table_args__ = (
+        db.UniqueConstraint("role_id", "module", "action", name="uq_role_module_action"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    role_id = db.Column(db.Integer, db.ForeignKey("roles.id"), nullable=False, index=True)
+    module = db.Column(db.String(32), nullable=False)
+    action = db.Column(db.String(16), nullable=False)
+    allowed = db.Column(db.Boolean, default=False, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+    updated_by = db.Column(db.String(64))
+
+    role = db.relationship("Role")
+
+
+class UserRole(db.Model):
+    """成员 ↔ 角色多对多分配（GoodJob 式「成员授权」，2026-12-16 起）。
+
+    一个成员可同时持有多个角色，权限取**并集**；``User.role_id`` 保留为
+    「主角色」（显示兼容与旧代码回退），本表是**权威判定源**：表为空的
+    用户回退主角色（兼容历史数据）。临时授权必须填原因与截止时间
+    （GoodJob 口径），过期行自动失效。
+    """
+    __tablename__ = "user_roles"
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "role_id", name="uq_user_roles_user_role"),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    role_id = db.Column(db.Integer, db.ForeignKey("roles.id"), nullable=False, index=True)
+    enabled = db.Column(db.Boolean, default=True, nullable=False)
+    reason = db.Column(db.String(128))
+    expires_at = db.Column(db.DateTime)
+    assigned_by = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, default=datetime.now)
 
     role = db.relationship("Role")
 

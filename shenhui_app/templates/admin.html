@@ -52,6 +52,7 @@
               </div><button class="btn sm mt8" type="submit">保存</button>
             </form>
             <div class="row-acts">
+              {% if is_super and grants_nav_home %}<a class="btn link sm" href="{{ grants_nav_home }}?uid={{ u.id }}">角色授权</a>{% endif %}
               {% if is_super and grants_user_url %}<a class="btn link sm" href="{{ grants_user_url(u.id) }}">授权点</a>{% endif %}
               <form method="post" action="{{ url_for('admin.toggle_user', uid=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">{{ '停用账号' if u.status=='启用' else '启用账号' }}</button></form>
               <form method="post" action="{{ url_for('admin.reset_password', uid=u.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn link sm" type="submit">重置密码</button></form>
@@ -157,21 +158,15 @@
 {% if is_super %}
 <div class="card">
   <div class="card-titlerow">
-    <h2>权限设置 </h2>
-    <a class="btn sm" href="{{ url_for('admin.permissions_page') }}">编辑权限</a>
+    <h2>权限管理 </h2>
+    <span class="form-inline" style="gap:8px;">
+      <a class="btn sm" href="{{ url_for('admin.roles_page') }}">角色管理</a>
+      {% if grants_interface_url %}<a class="btn sm" href="{{ grants_interface_url }}">界面开通</a>{% endif %}
+      {% if grants_nav_home %}<a class="btn sm" href="{{ grants_nav_home }}">成员授权</a>{% endif %}
+      <a class="btn sm" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
+    </span>
   </div>
-  
 </div>
-
-{% if is_super and grants_nav_home %}
-<div class="card">
-  <div class="card-titlerow">
-    <h2>授权点下发 </h2>
-    <a class="btn sm" href="{{ grants_nav_home }}">下发授权点</a>
-  </div>
-  
-</div>
-{% endif %}
 
 {% endif %}
 <script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
