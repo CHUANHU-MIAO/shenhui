@@ -5,10 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# 以应用属主 xazx 运行：可读 /etc/shenhui/db.env（root:www-data 640），
+# pg_dump 用其中的连接串（与 shenhui 主服务同一凭据）。
+User=xazx
+Group=xazx
 ExecStart=/opt/shenhui/deploy/backup_db.sh
-User=postgres
-Group=postgres
-# 备份产物落 /opt/shenhui/runtime/backup，postgres 用户需可写
-PermissionsStartOnly=true
-ExecStartPre=/bin/mkdir -p /opt/shenhui/runtime/backup
-ExecStartPre=/bin/chown xazx:xazx /opt/shenhui/runtime/backup
