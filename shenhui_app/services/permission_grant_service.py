@@ -10,7 +10,7 @@
 ------------------------------------------------
 1. **只有超级管理员**可以授予/撤销（A1）。总经理、部门经理即使持有其它权限也
    一律 ``PermissionDenied``；调用方（路由）再叠一层 403。
-2. ``permission_code`` 必须是**已登记的授权点编码**（``PermissionCode`` 的 14 个
+2. ``permission_code`` 必须是**已登记的授权点编码**（   ``PermissionCode`` 的 17 个
    + 其它模块显式登记的编码，见 :data:`EXTRA_PERMISSION_CODES`），禁止自由字符串：
    否则界面/接口勾错一次，库里就会留下永远不会被任何判定读取的死编码。
    同理**拒绝下发到超管账号**：超管已拥有全部权限（``has_grant`` 对 ``super``
@@ -78,6 +78,8 @@ PERMISSION_LABELS = {
     PermissionCode.CUSTOMER_EDIT_DEPT: "编辑本部门客户",
     PermissionCode.CUSTOMER_EDIT_ALL: "编辑全部客户",
     PermissionCode.CUSTOMER_FOLLOWUP: "协办客户登记进展",
+    PermissionCode.CUSTOMER_FOLLOWUP_CORRECT: "更正跟进记录（保留原文与原因）",
+    PermissionCode.CUSTOMER_FOLLOWUP_VOID: "作废跟进记录（软删除留痕）",
     PermissionCode.CUSTOMER_TRANSFER: "部门内移交客户",
     PermissionCode.CUSTOMER_TRANSFER_CROSS_DEPT: "跨部门移交客户",
     PermissionCode.CUSTOMER_RELEASE: "释放客户",
@@ -85,6 +87,7 @@ PERMISSION_LABELS = {
     PermissionCode.CUSTOMER_APPROVE_CLAIM: "审批认领申请",
     PermissionCode.CUSTOMER_EXPORT: "导出客户",
     PermissionCode.CUSTOMER_DELETE: "删除客户",
+    PermissionCode.ADMIN_MASTER_DATA: "基础字典与自定义字段维护（授权管理员）",
 }
 
 #: `PermissionCode` 之外、由其它模块登记的授权点编码（同样只能由超管下发）。
@@ -104,6 +107,7 @@ KNOWN_PERMISSION_CODES: tuple[str, ...] = _CODE_ATTRS + tuple(EXTRA_PERMISSION_C
 #: 编码 → 分组（界面分组用）。
 _CODE_GROUPS = (
     ("customer.", "客户维护"),
+    ("admin.", "系统管理"),
     ("agent.", "智能体"),
 )
 

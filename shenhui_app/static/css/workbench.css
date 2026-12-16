@@ -46,6 +46,7 @@
 
 .wb-panel { display: flex; flex-direction: column; gap: 14px; }
 .wb-panel-head { margin-bottom: 0; }
+.wb-plan-scopes { margin: -2px 0 0; }
 .wb-note {
   background: var(--canvas-2, #faf8f3);
   border-left: 3px solid var(--accent, #2f4a75);

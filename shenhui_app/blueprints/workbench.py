@@ -18,6 +18,9 @@
   若客户没有任何跟进计划，则归入「提醒」的停滞/缺字段清单，见页面口径说明。
 * **待审批**：pending 认领单、释放申请、移交申请与回收候选。
   员工只看自己的申请（只读，不出现审批按钮）；部门经理看本部门；总经理/超管看全部。
+* **我的计划**：全部未办结跟进计划（``status='planned'``），按计划日期升序；
+  默认只看本人负责的计划，经理/总经理/超管可切换为“可见范围”。
+  到期/逾期只做提醒徽章，不再把未来计划挡在列表外。
 * **待处理**：当前登录人未读站内通知（``channel='inapp' AND read_at IS NULL``），
   深链到客户或审批页；标记已读复用同一份“只能操作本人站内行”口径。
 * **提醒**：停滞客户（超过配置阈值未跟进）+ 缺关键字段客户（税号/地区编码）。
@@ -50,7 +53,8 @@ bp = Blueprint("workbench", __name__)
 # 单页每个区块的最大行数：工作台是“今日入口”，不做无限长列表。
 ROW_LIMIT = 200
 
-TABS = ("followups", "approvals", "todo", "reminders")
+TABS = ("plans", "followups", "approvals", "todo", "reminders")
+PLAN_SCOPES = ("mine", "visible")
 APPROVAL_SCOPES = ("mine", "submitted", "history")
 APPROVAL_HISTORY_STATUSES = ("approved", "rejected", "cancelled")
 APPROVAL_STATUS_LABELS = {
@@ -74,6 +78,11 @@ def _tab_arg():
 def _approval_scope_arg():
     scope = (request.args.get("scope") or "").strip()
     return scope if scope in APPROVAL_SCOPES else "mine"
+
+
+def _plan_scope_arg():
+    scope = (request.args.get("plan_scope") or "").strip()
+    return scope if scope in PLAN_SCOPES else "mine"
 
 
 def _visible_customer_ids(ctx):
@@ -171,6 +180,40 @@ def _due_followups(ctx):
         getattr(item["row"], "id", 0),
     ))
     return result[:ROW_LIMIT]
+
+
+# ---------------------------------------------------------------- 我的计划
+
+def _my_plan_items(ctx, plan_scope, limit=ROW_LIMIT):
+    """Adapt all open plans to the centralized list rows."""
+    today = date.today()
+    result = []
+    for plan in followup_plan_service.my_plans(
+        current_user, ctx, mine_only=(plan_scope == "mine")
+    ):
+        owner_name = plan.owner.real_name if plan.owner else f"#{plan.owner_id}"
+        overdue_days = (today - plan.plan_date).days
+        if overdue_days > 0:
+            due_label = f"逾期 {overdue_days} 天"
+            due_class = "danger"
+        elif overdue_days == 0:
+            due_label = "今天到期"
+            due_class = "warn"
+        else:
+            due_label = f"剩 {-overdue_days} 天"
+            due_class = ""
+        result.append({
+            "row": plan,
+            "customer": plan.customer,
+            "owner_name": owner_name,
+            "plan_date": plan.plan_date,
+            "due_label": due_label,
+            "due_class": due_class,
+            "overdue_days": overdue_days,
+            "way": plan.way or "待跟进",
+            "note": plan.note or "待完成跟进计划",
+        })
+    return result[:limit]
 
 
 # ---------------------------------------------------------------- 待审批
@@ -667,8 +710,8 @@ def _missing_field_customers(ctx):
 
 # ---------------------------------------------------------------- 汇总
 
-def build_workbench_data(ctx, tab=None):
-    """一次性组装四个页签与数字卡；模板只渲染，不做业务判断。
+def build_workbench_data(ctx, tab=None, plan_scope=None):
+    """一次性组装工作台页签与数字卡；模板只渲染，不做业务判断。
 
     P2-10 审批中心收口：``tab=approvals`` 只聚合认领、释放、移交、回收候选
     四类审批事项，**不再组装**待跟进、停滞、缺字段客户清单；这些提醒留在
@@ -676,12 +719,28 @@ def build_workbench_data(ctx, tab=None):
     但审批中心页内不存在客户跟进清单。审批状态机与行内动作完全不改动。
     """
     tab = tab or _tab_arg()
+    plan_scope = plan_scope or _plan_scope_arg()
     approval_center = tab == "approvals"
+    plan_center = tab == "plans"
     # 卡片数字全页签一致；列表只在对应页签组装，避免审批中心混入客户提醒。
     due_plan_count = len(
         followup_plan_service.due_plans(current_user, ctx)
     )
     followup_count = _due_followup_query(ctx).count() + due_plan_count
+    mine_plans = followup_plan_service.my_plans(
+        current_user, ctx, mine_only=True
+    )
+    visible_plans = followup_plan_service.my_plans(
+        current_user, ctx, mine_only=False
+    )
+    plan_counts = {
+        "mine": len(mine_plans),
+        "visible": (
+            len(visible_plans)
+            if ctx.role in (MANAGER, GM, SUPER) else len(mine_plans)
+        ),
+    }
+    my_plans = _my_plan_items(ctx, plan_scope) if plan_center else []
     stale_days = recycle.stale_days()
     stale_count = _stale_query(ctx).count()
     if approval_center:
@@ -709,6 +768,13 @@ def build_workbench_data(ctx, tab=None):
         "unread_notifications": unread,
         "stale_customers": stale_rows,
         "missing_field_customers": missing_rows,
+        "my_plans": my_plans,
+        "plan_scope": plan_scope,
+        "plan_scope_counts": plan_counts,
+        "my_plan_count": plan_counts["mine"],
+        "my_plan_due_count": sum(
+            1 for plan in mine_plans if plan.plan_date <= date.today()
+        ),
         # 卡片用精确计数；上面的列表只取前 ROW_LIMIT 行，避免工作台无限长。
         "followup_count": followup_count,
         "approval_count": approval_data["approval_scope_counts"]["mine"],

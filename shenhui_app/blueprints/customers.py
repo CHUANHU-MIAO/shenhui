@@ -42,6 +42,9 @@ bp = Blueprint("customers", __name__)
 FORM_FIELDS = [
     "customer_no", "name", "credit_code", "tax_no", "type", "stage",
     "industry", "region", "region_code",
+    # 0032 产品大类（2026-12-16）：只作客户分类筛分选项（客户答复 §三-10），
+    # 不作为成交统计口径；后续合同功能上线再考虑与成交记录映射。
+    "product_category",
     # 0029 市场维度（2026-12-16）：国内/国际 + 国际客户的国家/地区。
     # 「登记为国际客户」勾选框由 form_data 读为 international=1，服务层据此
     # 派生 market（勾选强制国际；未勾选一律国内——地区选择器只有国内区划，
@@ -54,7 +57,7 @@ FORM_FIELDS = [
     "deal_date", "basis",
     # 建档即录主联系人电话：D30 的「联系电话」查重维度需要有输入源
     # （电话存在主联系人上，customers 表没有 phone 列）。
-    "contact_name", "contact_phone",
+    "contact_name", "contact_phone", "contact_wechat", "contact_other",
     # R4-3：命中提示级相似客户时，必须填写主体关系说明方可保存。
     "relation_note",
 ]
@@ -173,6 +176,8 @@ def render_form(customer=None, data=None, confirm_key_change=False,
         if primary is not None:
             data["contact_name"] = primary.name or ""
             data["contact_phone"] = primary.phone or ""
+            data["contact_wechat"] = primary.wechat or ""
+            data["contact_other"] = primary.other_contact or ""
     get = lambda key, default="": data.get(key, getattr(customer, key, None) or default)
     prefix = f"KH-{date.today().year}-"
     from services import party_service
@@ -438,6 +443,10 @@ def _apply_customer_filters(query, args, *, include_stage=True):
     market = (args.get("market") or "").strip()
     if market in ("国内", "国际"):
         query = query.filter(Customer.market == market)
+    # 0032 产品大类筛选：只作客户分类筛分（客户答复 §三-10），不参与成交统计。
+    product_category = (args.get("product_category") or "").strip()
+    if product_category:
+        query = query.filter(Customer.product_category == product_category)
     if dept_raw.isdigit():
         query = query.filter(Customer.dept_id == int(dept_raw))
 
@@ -542,7 +551,7 @@ def _coowner_names_map(customer_ids):
 SAVED_VIEW_LIMIT = 20
 SAVED_VIEW_FILTER_KEYS = (
     "scope", "q", "type", "stage", "dept_id", "region", "region_code",
-    "owner_id", "updated_after", "stale_min", "market",
+    "owner_id", "updated_after", "stale_min", "market", "product_category",
 )
 SCOPE_LABELS = {
     "my": "我主负责",
@@ -617,6 +626,7 @@ def _clean_customer_filters(args, *, scope):
     owner_id = _positive_int(args.get("owner_id"))
     updated_after = _parse_iso_date(args.get("updated_after"))
     stale_min = _positive_int(args.get("stale_min"))
+    product_category = (args.get("product_category") or "").strip()
     return {
         "scope": scope,
         "q": q,
@@ -626,6 +636,7 @@ def _clean_customer_filters(args, *, scope):
         "region": region,
         "region_code": region_code,
         "market": market if market in ("国内", "国际") else "",
+        "product_category": product_category,
         "owner_id": str(owner_id) if owner_id is not None else "",
         "updated_after": updated_after.isoformat() if updated_after else "",
         "stale_min": str(stale_min) if stale_min is not None else "",
@@ -817,6 +828,13 @@ def list_customers():
         .order_by(User.real_name, User.id).all()
         if visible_owner_ids else []
     )
+    # 产品大类下拉：只列当前可见客户中实际出现的取值（不暴露范围外数据）。
+    product_categories = [
+        row[0] for row in visible_query.with_entities(Customer.product_category)
+        .filter(Customer.product_category.isnot(None),
+                Customer.product_category != "").distinct().order_by(
+            Customer.product_category).all()
+    ]
     query = _apply_customer_scope(visible_query, scope)
     # 与导出共用同一筛选口径（q/type/stage/dept_id/region_code，AND）。
     query = _apply_customer_filters(query, request.args)
@@ -905,6 +923,7 @@ def list_customers():
         stages=svc.CUSTOMER_STAGES,
         filter_depts=filter_depts,
         filter_owners=filter_owners,
+        product_categories=product_categories,
         total=total,
         page_num=page_num,
         pages=pages,
@@ -912,7 +931,7 @@ def list_customers():
         filters=filters,
         has_filter=any(filters.get(key) for key in (
             "q", "type", "stage", "dept_id", "region", "region_code",
-            "owner_id", "updated_after", "stale_min",
+            "owner_id", "updated_after", "stale_min", "product_category",
         )) or scope != _default_customer_scope(role),
         scope=scope,
         scope_tabs=scope_tabs,
@@ -1209,7 +1228,10 @@ def render_detail(customer, **extra):
         plan_manageable_ids=plan_manageable_ids,
         followup_map={f.id: f for f in followups},
         followup_atts=followup_atts,
-        editable_followup_ids=svc.followup_editable_ids(customer, current_user, followups),
+        editable_followup_ids=svc.followup_editable_ids(
+            customer, current_user, followups, action="delete", ctx=ctx),
+        correctable_followup_ids=svc.followup_editable_ids(
+            customer, current_user, followups, action="correct", ctx=ctx),
         # 写操作入口按范围级授权显隐（服务端仍会独立强制校验，前端只是配合）
         can_edit_scope=can_edit_scope,
         # A3：协办人编辑入口 —— 只在「非主负责/GM/经理、但是有效协办人」时点亮，

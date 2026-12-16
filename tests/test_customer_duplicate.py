@@ -348,7 +348,10 @@ class TestTaxNoKeys(DupBase):
         """
         with self.app.app_context():
             other_code = "91130400DUPTEST02Y"
-            created = self._seed(NAME_PRE + "税号独立", credit_code=CODE_SEED,
+            # 新税号口径：企业客户税号必须与信用代码派生一致（服务端强制），
+            # 「税号≠信用代码」的记录现在只会出现在政府/事业单位等保留差异的
+            # 类型上；查重本身仍是全类型按 tax_no 列探测，判别性不变。
+            created = self._seed(NAME_PRE + "税号独立", type="政府/事业单位",
                                  tax_no=other_code)
             hits = dup.detect({
                 "type": "企业", "name": NAME_PRE + "另一个名字",

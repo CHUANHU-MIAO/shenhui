@@ -38,6 +38,47 @@
         <input name="remark" maxlength="500" placeholder="选填">
       </div>
     </div>
+    <div class="fsec mt8">
+      <div class="fsh"><span class="n">1</span>可见范围与操作权限（上传时设定，之后可在清单中调整）</div>
+      <div class="form-grid cols-3">
+        <div class="field">
+          <label>可见范围</label>
+          <select name="visibility">
+            <option value="baseline">沿用角色基线（推荐）</option>
+            <option value="dept">本部门全员</option>
+            <option value="private">仅本人</option>
+            <option value="all">全公司</option>
+            <option value="specified">指定部门/人员</option>
+          </select>
+        </div>
+        {%- for action, label in action_labels.items() %}
+        <div class="field">
+          <label>{{ label }}</label>
+          <select name="perm_{{ action }}">
+            <option value="inherit">继承可见范围</option>
+            <option value="baseline">沿用角色基线</option>
+            <option value="private">仅本人</option>
+            <option value="dept">本部门全员</option>
+            <option value="all">全公司</option>
+            <option value="specified">指定部门/人员</option>
+          </select>
+        </div>
+        {%- endfor %}
+        <div class="field">
+          <label>指定部门（多选，可见范围=指定时生效）</label>
+          <select name="visible_dept_ids" multiple size="4">
+            {%- for d in all_depts %}<option value="{{ d.id }}">{{ d.name }}</option>{%- endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label>指定人员（多选，可见范围=指定时生效）</label>
+          <select name="visible_user_ids" multiple size="4">
+            {%- for u in all_users %}<option value="{{ u.id }}">{{ u.real_name or u.username }}</option>{%- endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="sub2">默认「沿用角色基线 + 各动作继承可见范围」与现有权限一致；指定范围需同时选择部门或人员。</div>
+    </div>
     <button class="btn sm mt8" type="submit">上传档案</button>
   </form>
 </div>
@@ -96,6 +137,39 @@
           </td>
           <td class="actions nowrap">
             {% if att %}
+            {% if can_perm(a, current_user) %}
+            <details style="display:inline-block">
+              <summary class="btn ghost sm">权限</summary>
+              <form method="post" action="{{ url_for('archives.update_permissions', aid=a.id) }}" class="mt8">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="field"><label>可见范围</label>
+                  <select name="visibility">
+                    {%- for v in visibility_values %}<option value="{{ v }}" {{ 'selected' if a.visibility == v }}>{{ {'baseline':'沿用基线','private':'仅本人','dept':'本部门全员','all':'全公司','specified':'指定部门/人员'}[v] }}</option>{%- endfor %}
+                  </select>
+                </div>
+                {%- for action, label in action_labels.items() %}
+                <div class="field"><label>{{ label }}</label>
+                  <select name="perm_{{ action }}">
+                    {%- for v in action_scope_values %}<option value="{{ v }}" {{ 'selected' if a['perm_' ~ action] == v }}>{{ {'inherit':'继承','baseline':'沿用基线','private':'仅本人','dept':'本部门全员','all':'全公司','specified':'指定'}[v] }}</option>{%- endfor %}
+                  </select>
+                </div>
+                {%- endfor %}
+                <div class="field"><label>指定部门</label>
+                  <select name="visible_dept_ids" multiple size="3">
+                    {%- set sel_depts = ids_of(a.visible_dept_ids) %}
+                    {%- for d in all_depts %}<option value="{{ d.id }}" {{ 'selected' if d.id in sel_depts }}>{{ d.name }}</option>{%- endfor %}
+                  </select>
+                </div>
+                <div class="field"><label>指定人员</label>
+                  <select name="visible_user_ids" multiple size="3">
+                    {%- set sel_users = ids_of(a.visible_user_ids) %}
+                    {%- for u in all_users %}<option value="{{ u.id }}" {{ 'selected' if u.id in sel_users }}>{{ u.real_name or u.username }}</option>{%- endfor %}
+                  </select>
+                </div>
+                <button class="btn sm mt8" type="submit">保存权限</button>
+              </form>
+            </details>
+            {% endif %}
             <a class="btn ghost sm" href="{{ url_for('archives.download', aid=a.id) }}">下载</a>
             {% if not _library %}
             <details style="display:inline-block">

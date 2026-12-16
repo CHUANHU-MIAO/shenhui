@@ -18,6 +18,8 @@ def _render_index(category="", keyword="", page=1):
         current_user, category=category, keyword=keyword, page=page
     )
     attachments = {a.id: svc.active_attachment(a) for a in rows}
+    from models import Dept, User
+
     return render_template(
         "archives.html",
         archives=rows,
@@ -25,6 +27,13 @@ def _render_index(category="", keyword="", page=1):
         categories=svc.enabled_categories(),
         category_label=svc.category_label,
         shares=svc.list_shares(current_user),
+        visibility_values=svc.VISIBILITY_VALUES,
+        action_scope_values=svc.ACTION_SCOPE_VALUES,
+        action_labels=svc.ACTION_LABELS,
+        all_depts=Dept.query.order_by(Dept.name).all(),
+        all_users=User.query.filter_by(is_active=True).order_by(User.real_name).all(),
+        can_perm=svc.can_manage_permissions,
+        ids_of=svc._id_list,
         category=category,
         keyword=keyword,
         total=total,
@@ -77,13 +86,30 @@ def upload():
 @module_permission("archive", "view")
 def download(aid):
     try:
-        archive = svc.get_or_403(aid, current_user)
+        # 下载单独按 perm_download 校验（默认继承 visibility）
+        archive = svc.get_or_403(aid, current_user, "download")
     except svc.ArchiveError:
         abort(403)
     att = svc.active_attachment(archive)
     if att is None:
         abort(404)
     return download_attachment(att)
+
+
+@bp.route("/archives/<int:aid>/permissions", methods=["POST"])
+@login_required
+@module_permission("archive", "edit")
+def update_permissions(aid):
+    """按档案调整可见范围与动作权限（服务端强制 + 留痕）。"""
+    try:
+        archive = svc.update_permissions(aid, request.form, current_user)
+    except svc.ArchivePermissionError:
+        abort(403)
+    except svc.ArchiveError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(f"档案「{archive.title}」的可见范围与操作权限已更新", "success")
+    return redirect(url_for("archives.index"))
 
 
 @bp.route("/archives/<int:aid>/delete", methods=["POST"])

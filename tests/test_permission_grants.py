@@ -597,12 +597,12 @@ class GrantRouteTest(PermissionGrantBase):
 
 
 class GrantCatalogTest(PermissionGrantBase):
-    """授权点登记表：14 个 PermissionCode + 显式登记的扩展编码，无自由字符串。"""
+    """授权点登记表：17 个 PermissionCode + 显式登记的扩展编码，无自由字符串。"""
 
     def test_01_catalog_covers_all_domain_codes(self):
         domain_codes = [value for name, value in vars(PermissionCode).items()
                         if not name.startswith("_") and isinstance(value, str)]
-        self.assertEqual(len(domain_codes), 14, "V1.3 定义 14 个授权点")
+        self.assertEqual(len(domain_codes), 17, "V1.3 定义 17 个授权点")
         for code in domain_codes:
             self.assertTrue(svc.is_valid_code(code), code)
             self.assertIn(code, svc.known_codes())

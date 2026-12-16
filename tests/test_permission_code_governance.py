@@ -2,7 +2,7 @@
 
 覆盖五组：
 
-1. **闭集**（不连库）：`PermissionCode` 的 14 个常量 + 显式登记的
+1. **闭集**（不连库）：`PermissionCode` 的 17 个常量 + 显式登记的
    ``agent.customer_agent`` 构成闭集；`domain.context` 与
    `permission_grant_service` 两份名单**逐字同源**（防漂移）；不开放自由字符串。
 2. **格式**（不连库）：``模块.动作[.范围]``（2～3 段），现有 15 个编码全部合规；
@@ -106,19 +106,19 @@ class TestPermissionCodeClosedSet(unittest.TestCase):
     def test_01_domain_and_service_share_one_closed_set(self):
         domain_codes = [value for name, value in vars(PermissionCode).items()
                         if not name.startswith("_") and isinstance(value, str)]
-        self.assertEqual(len(domain_codes), 14, "V1.3 定义 14 个授权点")
+        self.assertEqual(len(domain_codes), 17, "V1.3 定义 17 个授权点")
         self.assertEqual(
             set(ctx_domain.KNOWN_PERMISSION_CODES), set(svc.known_codes()),
             "domain.context 的闭集与 permission_grant_service 的名单必须逐字一致"
             "（改一处漏改另一处就是「两套真源」）")
-        self.assertEqual(len(ctx_domain.KNOWN_PERMISSION_CODES), 15,
-                         "闭集 = 14 个 PermissionCode + agent.customer_agent")
+        self.assertEqual(len(ctx_domain.KNOWN_PERMISSION_CODES), 18,
+                         "闭集 = 17 个 PermissionCode + agent.customer_agent")
         self.assertEqual(ctx_domain.EXTRA_PERMISSION_CODES, (AGENT_CODE,),
                          "显式登记的扩展编码只有智能体一个（一期闭集，C8）")
         self.assertIn(AGENT_CODE, ctx_domain.KNOWN_PERMISSION_CODES)
         # 顺序 = 界面展示顺序：常量在前、扩展在后
         self.assertEqual(
-            ctx_domain.KNOWN_PERMISSION_CODES[:14], tuple(domain_codes))
+            ctx_domain.KNOWN_PERMISSION_CODES[:17], tuple(domain_codes))
 
     def test_02_is_valid_code_is_whitelist_not_regex(self):
         """不可降级成正则：格式合法但未登记的编码必须被拒（PK-02 要点）。"""

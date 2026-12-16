@@ -122,6 +122,17 @@ SCOPE_LABELS = {
     STAFF: "员工 · 本人主负责/协办",
 }
 
+# 看板分区元数据：只描述"页面有哪些区块、后续图表挂哪里"，不承载统计口径。
+# 后续接入可视化图表或部门定制视图时，按 ``id`` 找到分区、按 ``chart_slot``
+# 插入组件即可；本轮不新增数据源、不改变任何指标。
+BOARD_SECTIONS = (
+    {"id": "overview", "label": "总览", "chart_slot": "overview_cards"},
+    {"id": "trend", "label": "趋势", "chart_slot": "followup_trend"},
+    {"id": "distribution", "label": "分布", "chart_slot": "segment_stage"},
+    {"id": "conversion", "label": "转化", "chart_slot": "release_claim_funnel"},
+    {"id": "stale", "label": "停滞客户", "chart_slot": "stale_table"},
+)
+
 
 # ---------------------------------------------------------------------------
 # 配置读取（AGENTS §2.7：窗口不得硬编码；改系统设置后下次打开看板即生效）
@@ -705,4 +716,6 @@ def board_stats(user=None, *, ctx: PermissionContext | None = None,
         # 看板筛选（C3）：当前窗口 + 可选值，页面不硬编码数字（AGENTS §2.7）
         "claim_window": deal_window_days,
         "claim_window_options": CLAIM_WINDOW_OPTIONS,
+        # 分区扩展位：页面结构稳定，后续图表/部门视图按 id 挂载，不改统计口径。
+        "board_sections": [dict(section) for section in BOARD_SECTIONS],
     }

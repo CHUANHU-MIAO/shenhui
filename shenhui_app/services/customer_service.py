@@ -9,11 +9,13 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 
 from config import SUPER_ADMIN
-from domain.context import GM, MANAGER, STAFF, SUPER, role_of
+from domain.context import (GM, MANAGER, STAFF, SUPER, PermissionCode,
+                            role_of)
 from domain import customer as rules
 from domain import customer_pool as pool_rules
 from domain.dept_tree import DeptTree
-from domain.masterdata import name_key, tax_no_key
+from domain.masterdata import (apply_customer_tax_rules, name_key,
+                               tax_no_key)
 from extensions import db
 from models import (Attachment, Customer, CustomerClaim,
                     CustomerCoOwner, CustomerContact, CustomerFollowup,
@@ -24,6 +26,7 @@ from models import (Attachment, Customer, CustomerClaim,
 from repositories import customer_repo as repo
 from utils import customer_duplicate as duplicate
 from utils.audit import write_log
+from utils.context_factory import build_permission_context
 from utils.dateutil_cn import parse_cn_date
 from utils.people import user_name
 
@@ -51,7 +54,9 @@ RELATION_NOTE_PREFIX = "【主体关系说明】"
 # 表单里的联系人字段：客户表没有 phone 列（电话在主联系人上），所以这两个键
 # 不能进 Customer(**data)/setattr，由 _sync_primary_contact 单独落到
 # customer_contacts；建档时带上电话，查重（D30 电话维度）才有输入源。
-CONTACT_FIELDS = ("contact_name", "contact_phone")
+CONTACT_FIELDS = (
+    "contact_name", "contact_phone", "contact_wechat", "contact_other",
+)
 DEFAULT_CONTACT_NAME = "主要联系人"
 
 # 非 customers 表列的提交键：构造实体/写字段时必须摘掉（否则 Customer(**data) 报错）。
@@ -183,7 +188,9 @@ def _sync_primary_contact(customer, data):
     """
     name = (data.get("contact_name") or "").strip()
     phone = (data.get("contact_phone") or "").strip()
-    if not name and not phone:
+    wechat = (data.get("contact_wechat") or "").strip()
+    other = (data.get("contact_other") or "").strip()
+    if not any((name, phone, wechat, other)):
         return None
     contact = _primary_contact(customer)
     if contact is None:
@@ -191,6 +198,8 @@ def _sync_primary_contact(customer, data):
             customer_id=customer.id,
             name=name or DEFAULT_CONTACT_NAME,
             phone=phone,
+            wechat=wechat,
+            other_contact=other,
             is_primary=True,
         )
         db.session.add(contact)
@@ -199,6 +208,10 @@ def _sync_primary_contact(customer, data):
         contact.name = name
     if phone:
         contact.phone = phone
+    if wechat:
+        contact.wechat = wechat
+    if other:
+        contact.other_contact = other
     return contact
 
 
@@ -399,6 +412,9 @@ def create_customer(data, actor, save_files=None):
         raise ValidationError(
             f"客户阶段「{data.get('stage')}」不在允许范围（{'、'.join(CUSTOMER_STAGES)}）", data)
     data["stage"] = stage
+    # 税号按客户类型收敛：企业只录统一社会信用代码，税号服务端派生且不接受
+    # 表单改写；个人不登记信用代码/税号；政府/事业单位保留存量差异。
+    apply_customer_tax_rules(data, duplicate.resolve_customer_type(data))
     # R1-6 一致性（B1）：建档直接建成「成交」同样是"标记成交"，
     # 必须同时给成交日期与判定依据 —— 否则建档就是绕过 R1-6 的旁路。
     # 校验实现与阶段变更共用 customer_stage_service.require_deal_evidence，
@@ -556,6 +572,14 @@ def update_customer(customer, data, actor, save_files=None):
     # 「关键字段二次确认」之前直接拒绝，给出明确提示而不是让用户去确认一次
     # 注定不合法的归属变更。移交/释放服务不走本函数，不受影响。
     _reject_ownership_change(customer, data)
+
+    # 税号按客户类型收敛（与建档同一口径）。表单没带 type 时用库内既有类型，
+    # 避免个人客户被历史隐藏字段回填值悄悄改写税号；政府/事业单位不强制统一。
+    ctype = (
+        duplicate.customer_type_of(data.get("type")) if "type" in data
+        else (getattr(customer, "customer_type", None) or getattr(customer, "type", None))
+    )
+    apply_customer_tax_rules(data, ctype)
 
     # 关键字段前后值（名称/税号按归一比较，只改空格不算变更）
     changes = []
@@ -972,6 +996,8 @@ def add_contact(customer, form, actor):
         position=(form.get("position") or "").strip(),
         phone=(form.get("phone") or "").strip(),
         email=(form.get("email") or "").strip(),
+        wechat=(form.get("wechat") or "").strip(),
+        other_contact=(form.get("other_contact") or "").strip(),
         is_primary=is_primary,
     )
     if is_primary:
@@ -1162,9 +1188,33 @@ def _followup_perm(customer, follow, actor):
     )
 
 
-def followup_editable_ids(customer, actor, followups):
-    """详情页用：哪些跟进记录当前用户可以删（避免模板里重复算权限）。"""
-    return {f.id for f in followups if _followup_perm(customer, f, actor)}
+# R5-5 更正/作废改为可配置授权点：管理角色天然可用，一线人员需管理员授予。
+FOLLOWUP_ACTION_CODES = {
+    "correct": PermissionCode.CUSTOMER_FOLLOWUP_CORRECT,
+    "delete": PermissionCode.CUSTOMER_FOLLOWUP_VOID,
+    "void": PermissionCode.CUSTOMER_FOLLOWUP_VOID,
+}
+FOLLOWUP_ACTION_LABELS = {"correct": "更正", "delete": "作废", "void": "作废"}
+
+
+def _can_followup_action(customer, follow, actor, action, *, ctx=None):
+    """服务端强制：角色基线 + 授权点双重校验，可授予也可收回。"""
+    if action not in FOLLOWUP_ACTION_CODES:
+        return False
+    if not _followup_perm(customer, follow, actor):
+        return False
+    context = ctx or build_permission_context(actor)
+    if context.role in (MANAGER, GM, SUPER):
+        return True
+    return context.has_grant(FOLLOWUP_ACTION_CODES[action])
+
+
+def followup_editable_ids(customer, actor, followups, action="delete", *, ctx=None):
+    """详情页用：哪些跟进记录可更正/作废（模板不重复算权限）。"""
+    return {
+        f.id for f in followups
+        if _can_followup_action(customer, f, actor, action, ctx=ctx)
+    }
 
 
 def correct_followup(customer, fid, form, actor):
@@ -1179,8 +1229,11 @@ def correct_followup(customer, fid, form, actor):
     if (getattr(follow, "status", None)
             or rules.FOLLOWUP_ACTIVE) != rules.FOLLOWUP_ACTIVE:
         raise ValidationError("已作废的进展记录不能再更正（V1.3 R5-5）")
-    if not _followup_perm(customer, follow, actor):
-        raise ValidationError("只有记录本人、客户责任人或部门经理可以更正该进展记录")
+    if not _can_followup_action(customer, follow, actor, "correct"):
+        raise ValidationError(
+            "更正跟进需要「更正跟进记录」授权点；只有记录本人、客户责任人或部门经理"
+            "在获得授权后可以更正，授权由管理员授予或收回"
+        )
 
     reason = (form.get("correction_reason") or form.get("reason") or "").strip()
     if not reason:
@@ -1224,8 +1277,11 @@ def delete_followup(customer, fid, actor):
         return None
     if getattr(follow, "status", None) == rules.FOLLOWUP_DELETED:
         return follow
-    if not _followup_perm(customer, follow, actor):
-        raise ValidationError("只有记录本人、客户责任人或部门经理可以删除该跟进记录")
+    if not _can_followup_action(customer, follow, actor, "delete"):
+        raise ValidationError(
+            "作废跟进需要「作废跟进记录」授权点；只有记录本人、客户责任人或部门经理"
+            "在获得授权后可以作废，授权由管理员授予或收回"
+        )
     follow.status = rules.FOLLOWUP_DELETED
     from datetime import datetime as _dt
     follow.deleted_at = _dt.now()

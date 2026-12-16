@@ -725,6 +725,9 @@ class Customer(db.Model):
     # 绝不再承载「总经理锁定」（历史字面量由 normalize_claim_status 转写为
     # pool_status='locked'）。
     claim_status = db.Column(db.String(16), default="")
+    # 产品大类（0032，2026-12-16 客户答复 §三-10）：仅作客户池/列表**筛分选项**，
+    # 不是成交统计口径（成交口径待合同功能上线后再映射）。值为自由分类文本。
+    product_category = db.Column(db.String(64), index=True)
     # 释放原因：表 5-4 的字典编码（domain.customer_pool.RELEASE_REASONS），
     # 不允许自由文本；分区由该编码归类映射，不落物理表（§5.6）。
     release_reason = db.Column(db.String(32))
@@ -946,6 +949,9 @@ class CustomerContact(db.Model):
     phone = db.Column(db.String(64))
     email = db.Column(db.String(128))
     is_primary = db.Column(db.Boolean, default=False)
+    # 2026-12-16 需求批次：联系人微信与其他联系方式（0032）
+    wechat = db.Column(db.String(64))
+    other_contact = db.Column(db.String(255))
 
     customer = db.relationship("Customer", back_populates="contacts")
 
@@ -1298,8 +1304,13 @@ class FileShare(db.Model):
 class Archive(db.Model):
     """档案管理工作台：档案主记录（文件实体复用通用 Attachment/FileShare）。
 
-    数据口径沿用客户档案：员工只看自己的、部门经理看本部门、总经理/超管看全部；
-    对全部部门开放，不按销售部门白名单裁剪。
+    2026-12-16 客户答复 §三-1 起按档案设置可见范围与动作权限：
+    * ``visibility``：``private`` 仅本人 / ``dept`` 本部门 / ``all`` 全公司 /
+      ``specified`` 指定部门或人员；默认 ``dept`` 与旧口径零收窄。
+    * ``visible_dept_ids`` / ``visible_user_ids``：JSON 数组文本，指定范围。
+    * ``perm_*``：查看/下载/编辑/删除/生成分享链接各动作的作用域（与 visibility
+      同枚举，或 ``inherit`` 继承可见范围）；默认 ``inherit`` 保持旧「能看到即
+      可操作」口径。实际判定一律在 ``services/archive_service`` 服务端强制。
     """
     __tablename__ = "archives"
     id = db.Column(db.Integer, primary_key=True)
@@ -1311,6 +1322,14 @@ class Archive(db.Model):
     dept_id = db.Column(db.Integer, db.ForeignKey("depts.id"), index=True)
     remark = db.Column(db.Text)
     status = db.Column("status", db.String(16), default="有效", index=True)
+    visibility = db.Column(db.String(16), nullable=False, default="baseline", index=True)
+    visible_dept_ids = db.Column(db.Text)   # JSON: [dept_id, ...]
+    visible_user_ids = db.Column(db.Text)   # JSON: [user_id, ...]
+    perm_view = db.Column(db.String(16), nullable=False, default="inherit")
+    perm_download = db.Column(db.String(16), nullable=False, default="inherit")
+    perm_edit = db.Column(db.String(16), nullable=False, default="inherit")
+    perm_delete = db.Column(db.String(16), nullable=False, default="inherit")
+    perm_share = db.Column(db.String(16), nullable=False, default="inherit")
     created_at = db.Column(db.DateTime, default=datetime.now, index=True)
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -1774,6 +1793,10 @@ class SampleMail(db.Model):
     # 跟单状态与备注（P2-03）：可空，与审批状态 approval_status 语义分离。
     followup_status = db.Column(db.String(32))
     followup_note = db.Column(db.Text)
+    # 2026-12-16 需求批次：来源标注（钉钉同步/手工添加），存量回填钉钉同步；
+    # followup_terminal 标记样品测试是否已终结（终结后停止状态提醒）。
+    source = db.Column(db.String(16), nullable=False, default="钉钉同步", index=True)
+    followup_terminal = db.Column(db.Boolean, nullable=False, default=False)
     # 客户关联标记：未关联 / 已关联（表 11-2 客户名称行「匹配不上标注未关联」）
     link_status = db.Column(
         db.String(16), nullable=False, default="未关联",
@@ -1825,6 +1848,26 @@ class SampleExpressItem(db.Model):
         from decimal import Decimal
 
         return format(Decimal(self.qty).normalize(), "f")
+
+
+class SampleCommunication(db.Model):
+    """样品沟通记录（2026-12-16 需求批次 §三-2）。
+
+    每条记录挂在样品主记录上，存沟通内容、操作人与时间；样品测试终结后
+    不再产生状态提醒，但沟通记录本身只增不改，供监督办理进度追溯。
+    """
+    __tablename__ = "sample_communications"
+    id = db.Column(db.Integer, primary_key=True)
+    sample_id = db.Column(
+        db.Integer, db.ForeignKey("sample_mails.id"), nullable=False, index=True
+    )
+    content = db.Column(db.Text, nullable=False)
+    operator_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    operator_name = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, default=datetime.now, index=True)
+
+    sample = db.relationship("SampleMail", backref="communications")
+    operator = db.relationship("User")
 
 
 class SampleReconcileLog(db.Model):

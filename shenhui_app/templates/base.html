@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {# 页面内直接 fetch 的 POST 从这里取 CSRF 令牌；异步换页不刷新 head，同一会话内令牌保持有效 #}
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  {# 关闭浏览器自动翻译/拼写提示：备注等输入框右下角的小图标来自浏览器而非系统按钮 #}
+  <meta name="google" content="notranslate">
+  <meta name="format-detection" content="telephone=no">
   <title>{% block title %}工作台{% endblock %} · {{ unit_name }}{{ system_name }}</title>
   <link rel="stylesheet" href="{{ asset_url('css/theme.css') }}">
   {# 移动端 / 窄屏（≤768px）适配：只覆盖布局，不改视觉与业务模板 #}
@@ -18,7 +21,7 @@
   </script>
 </head>
 {% set embed = request.args.get('embed') == '1' %}
-<body class="{{ 'embed' if embed }}">
+<body class="{{ 'embed' if embed }}" translate="no" spellcheck="false">
 {% if embed %}
   <div class="content embed-body">
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -117,9 +120,6 @@
     {% endif %}
     {% if _employee_visible %}
     <a href="{{ url_for('employees.list_employees') }}" class="{{ 'active' if request.path.startswith('/employees') }}"><span class="tx">员工管理</span></a>
-    {% endif %}
-    {% if _handover_visible %}
-    <a href="{{ url_for('handover.handover') }}" class="{{ 'active' if request.path.startswith('/admin/handover') }}"><span class="tx">人员交接</span></a>
     {% endif %}
     {% if _archive_visible %}
     <a href="{{ url_for('archives.index') }}" class="{{ 'active' if request.path.startswith('/archives') and not request.path.startswith('/archives/library') }}"><span class="tx">档案管理（文件中心）</span></a>

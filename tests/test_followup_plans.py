@@ -348,5 +348,94 @@ class FollowupPlanTest(unittest.TestCase):
         self.assertEqual(due.status, "planned")
 
 
+    def test_my_plans_include_future_items_and_skip_closed(self):
+        past = plan_svc.create_plan(
+            self.customer(), date.today() - timedelta(days=2), "电话",
+            "逾期未办结", self.owner, self.owner,
+        )
+        future = plan_svc.create_plan(
+            self.customer(), date.today() + timedelta(days=3), "走访",
+            "未来未办结", self.owner, self.owner,
+        )
+        due_today = plan_svc.create_plan(
+            self.customer(), date.today(), "邮件", "今日未办结",
+            self.owner, self.owner,
+        )
+        completed = plan_svc.create_plan(
+            self.customer(), date.today() + timedelta(days=1), "电话",
+            "完成后不显示", self.owner, self.owner,
+        )
+        plan_svc.complete_plan(
+            completed, "已完成", "", None, self.owner
+        )
+        cancelled = plan_svc.create_plan(
+            self.customer(), date.today() + timedelta(days=2), "电话",
+            "取消后不显示", self.owner, self.owner,
+        )
+        plan_svc.cancel_plan(cancelled, self.owner, "测试取消")
+
+        rows = plan_svc.my_plans(self.owner, mine_only=True)
+        self.assertEqual(
+            [row.id for row in rows],
+            [past.id, due_today.id, future.id],
+        )
+
+    def test_my_plans_respect_owner_and_manager_scope(self):
+        own = plan_svc.create_plan(
+            self.customer(), date.today(), "电话", "负责人本人计划",
+            self.owner, self.owner,
+        )
+        plan_svc.create_plan(
+            self.customer(), date.today(), "邮件", "协办人计划",
+            self.coowner, self.coowner,
+        )
+
+        own_rows = plan_svc.my_plans(self.owner, mine_only=True)
+        self.assertEqual([row.id for row in own_rows], [own.id])
+
+        manager_visible = [
+            row.id for row in plan_svc.my_plans(self.manager, mine_only=False)
+        ]
+        self.assertIn(own.id, manager_visible)
+        manager_mine = [
+            row.id for row in plan_svc.my_plans(self.manager, mine_only=True)
+        ]
+        self.assertNotIn(own.id, manager_mine)
+        outsider_rows = [
+            row.id for row in plan_svc.my_plans(self.outsider, mine_only=False)
+        ]
+        self.assertNotIn(own.id, outsider_rows)
+
+    def test_workbench_my_plans_page_sorts_and_marks_due(self):
+        past = plan_svc.create_plan(
+            self.customer(), date.today() - timedelta(days=3), "电话",
+            "工作台逾期计划", self.owner, self.owner,
+        )
+        future = plan_svc.create_plan(
+            self.customer(), date.today() + timedelta(days=5), "走访",
+            "工作台未来计划", self.owner, self.owner,
+        )
+        closed = plan_svc.create_plan(
+            self.customer(), date.today(), "邮件", "工作台已完成计划",
+            self.owner, self.owner,
+        )
+        plan_svc.complete_plan(closed, "已完成", "", None, self.owner)
+
+        self._login(self.owner)
+        response = self.client.get("/workbench?tab=plans")
+        body = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("我的计划", body)
+        self.assertIn("工作台逾期计划", body)
+        self.assertIn("工作台未来计划", body)
+        self.assertNotIn("工作台已完成计划", body)
+        self.assertIn("逾期 3 天", body)
+        self.assertLess(
+            body.index("工作台逾期计划"), body.index("工作台未来计划")
+        )
+        self.assertIn(f'id="wb-tab-plans" class="wb-tab on"', body)
+        self.assertIn("负责人：计划主负责人", body)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

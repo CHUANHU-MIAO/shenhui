@@ -27,8 +27,10 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from cli.db_init import seed_department_permissions  # noqa: E402
+from domain.context import PermissionCode  # noqa: E402
 from extensions import db  # noqa: E402
-from models import Customer, CustomField, CustomFieldValue, Dept, Role, User  # noqa: E402
+from models import (Customer, CustomField, CustomFieldValue, Dept,  # noqa: E402
+                    PermissionGrant, Role, User)
 from services import custom_field_service as cf  # noqa: E402
 
 DEPT_A = "字段测试部甲"
@@ -249,6 +251,46 @@ class CustomFieldTest(unittest.TestCase):
         """与导入模板固定列重名会让表头识别二义，直接在定义时就拦住。"""
         with self.assertRaises(cf.FieldError):
             self._mk(label="客户名称")
+
+    def test_14_authorized_admin_can_maintain_and_revoke(self):
+        """授权管理员可维护字段定义，授权收回后同一账号立即失去维护权。"""
+        def set_grant(enabled):
+            with self.app.app_context():
+                admin = User.query.filter_by(username="admin").first()
+                row = PermissionGrant.query.filter_by(
+                    subject_type="user", subject_id=self.ids[U_A],
+                    permission_code=PermissionCode.ADMIN_MASTER_DATA,
+                ).first()
+                if row is None:
+                    row = PermissionGrant(
+                        subject_type="user", subject_id=self.ids[U_A],
+                        permission_code=PermissionCode.ADMIN_MASTER_DATA,
+                        granted_by=admin.id,
+                    )
+                    db.session.add(row)
+                row.enabled = enabled
+                db.session.commit()
+
+        set_grant(True)
+        resp = self.client.post(
+            "/customers/fields/new",
+            data={"label": PRE + "授权字段", "field_type": "text"},
+            follow_redirects=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            self.assertIsNotNone(CustomField.query.filter_by(
+                label=PRE + "授权字段").first())
+
+        set_grant(False)
+        resp = self.client.post(
+            "/customers/fields/new",
+            data={"label": PRE + "收回后字段", "field_type": "text"},
+        )
+        self.assertEqual(resp.status_code, 403)
+        with self.app.app_context():
+            self.assertIsNone(CustomField.query.filter_by(
+                label=PRE + "收回后字段").first())
 
 
 if __name__ == "__main__":
