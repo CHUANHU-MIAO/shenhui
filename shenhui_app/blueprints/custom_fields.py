@@ -48,6 +48,16 @@ BIZ_PAGES = {
                       "custom_fields.edit_field", "custom_fields.toggle_field",
                       "custom_fields.delete_field"),
     },
+    svc.BIZ_SUPPLIER: {
+        "path": "/suppliers/fields",
+        "module": "supplier",
+        "back": ("suppliers.list_suppliers", "返回供应商列表"),
+        "return_label": "供应商列表",
+        "hint": "加完立刻出现在供应商登记表单与详情页（2026-12-16 供应商向客户对齐）",
+        "endpoints": ("custom_fields.list_supplier_fields", "custom_fields.create_supplier_field",
+                      "custom_fields.edit_supplier_field", "custom_fields.toggle_supplier_field",
+                      "custom_fields.delete_supplier_field"),
+    },
 }
 
 
@@ -174,3 +184,42 @@ def toggle_field(fid):
 @admin_required
 def delete_field(fid):
     return _delete(svc.BIZ_CUSTOMER, fid)
+
+
+# -------------------------------------------------------------- 供应商自定义字段
+# 2026-12-16 供应商模块向客户对齐：同构字段定义/值体系（biz_type=supplier）。
+# 列表守卫与供应商模块一致（supplier.edit）；字段增删改仍仅超管。
+
+@bp.route("/suppliers/fields")
+@login_required
+@module_permission("supplier", "edit")
+def list_supplier_fields():
+    return _render(svc.BIZ_SUPPLIER)
+
+
+@bp.route("/suppliers/fields/new", methods=["POST"])
+@login_required
+@admin_required
+def create_supplier_field():
+    return _create(svc.BIZ_SUPPLIER)
+
+
+@bp.route("/suppliers/fields/<int:fid>/edit", methods=["POST"])
+@login_required
+@admin_required
+def edit_supplier_field(fid):
+    return _edit(svc.BIZ_SUPPLIER, fid)
+
+
+@bp.route("/suppliers/fields/<int:fid>/toggle", methods=["POST"])
+@login_required
+@admin_required
+def toggle_supplier_field(fid):
+    return _toggle(svc.BIZ_SUPPLIER, fid)
+
+
+@bp.route("/suppliers/fields/<int:fid>/delete", methods=["POST"])
+@login_required
+@admin_required
+def delete_supplier_field(fid):
+    return _delete(svc.BIZ_SUPPLIER, fid)

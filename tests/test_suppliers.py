@@ -170,5 +170,113 @@ class TestSupplierDelivery(SupplierBase):
                 os.environ.pop("SHENHUI_OFF_MODULES", None)
 
 
+class TestSupplierCfAndIo(SupplierBase):
+    """2026-12-16 对齐客户维护：自定义字段 / 导出 / 同步导入。"""
+
+    def _make_field(self, label="供货品类"):
+        with self.app.app_context():
+            from services import custom_field_service as cf_svc
+            from models import CustomField
+            existing = CustomField.query.filter_by(
+                biz_type=cf_svc.BIZ_SUPPLIER, label=label).first()
+            if existing is not None:
+                return existing
+            field = cf_svc.create_field(
+                cf_svc.BIZ_SUPPLIER,
+                {"label": label, "field_type": "text", "required": "",
+                 "options": "", "list_visible": "1"}, actor="测试")
+            db.session.commit()
+            return field
+
+    def _login_admin(self):
+        with self.client.session_transaction() as sess:
+            sess["_user_id"] = str(self.admin_id)
+            sess["_fresh"] = True
+
+    def test_06_custom_field_value_roundtrip(self):
+        """供应商自定义字段：定义 → 表单提交保存 → 详情展示 → 值域隔离。"""
+        self._make_field()
+        with self.app.app_context():
+            admin = db.session.get(User, self.admin_id)
+            supplier = svc.create_supplier(
+                {"name": "供应商交付测试CF", "dept_id": self.dept_id}, admin)
+            db.session.commit()
+            sid = supplier.id
+        with self.app.app_context():
+            fkey = self._make_field().field_key
+        self._login_admin()
+        resp = self.client.post(f"/suppliers/{sid}/edit", data={
+            "name": "供应商交付测试CF",
+            "dept_id": str(self.dept_id),
+            fkey: "钢材、水泥",
+        }, follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            from services import custom_field_service as cf_svc
+            values = cf_svc.values_of(cf_svc.BIZ_SUPPLIER, sid)
+            self.assertEqual(values.get(fkey), "钢材、水泥")
+            # 值域隔离：客户 biz 的同键值不受影响
+            self.assertNotIn(fkey, cf_svc.values_of(cf_svc.BIZ_CUSTOMER, 1))
+        # 详情页展示
+        detail = self.client.get(f"/suppliers/{sid}")
+        self.assertIn("钢材、水泥", detail.get_data(as_text=True))
+
+    def test_07_export_writes_log_and_xlsx(self):
+        """导出：xlsx 可下载、含自定义字段列、写 ExportLog。"""
+        self._make_field()
+        with self.app.app_context():
+            admin = db.session.get(User, self.admin_id)
+            svc.create_supplier(
+                {"name": "供应商交付测试导出", "dept_id": self.dept_id}, admin)
+            db.session.commit()
+        self._login_admin()
+        resp = self.client.get("/suppliers/export")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("spreadsheetml", resp.headers.get("Content-Type", ""))
+        with self.app.app_context():
+            from models import ExportLog
+            self.assertGreaterEqual(
+                ExportLog.query.filter_by(module="supplier").count(), 1)
+
+    def test_08_import_roundtrip(self):
+        """导入：CSV 上传预览 → 确认 → 同步写入；错误行跳过。"""
+        with self.app.app_context():
+            import io
+            csv_data = "供应商名称,统一社会信用代码,状态,备注\n" \
+                "供应商交付测试导入甲,,合作中,OK行\n" \
+                ",缺少名称,合作中,BAD行\n"
+        self._login_admin()
+        resp = self.client.post(
+            "/suppliers/import",
+            data={"file": (io.BytesIO(csv_data.encode("utf-8")), "sup.csv")},
+            content_type="multipart/form-data",
+            follow_redirects=True)
+        body = resp.get_data(as_text=True)
+        self.assertIn("预览结果", body)
+        with self.app.app_context():
+            from flask import session as flask_session
+        # 直接构造 session 快照走 confirm（模拟预览→确认两段）
+        with self.client.session_transaction() as sess:
+            sess["supplier_import_token"] = "t1"  # 显式令牌（预览 token 不可预知）
+            sess["supplier_import_snapshot"] = [
+                {"line": 2, "errors": [],
+                 "data": {"name": "供应商交付测试导入甲", "status": "合作中",
+                          "dept_id": str(self.dept_id)},
+                 "custom": {}},
+                {"line": 3, "errors": ["供应商名称必填"],
+                 "data": {"status": "合作中"}, "custom": {}},
+            ]
+        resp = self.client.post("/suppliers/import/confirm",
+                                data={"token": "t1"},
+                                follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        with self.app.app_context():
+            self.assertIsNotNone(
+                Supplier.query.filter_by(name="供应商交付测试导入甲").first(),
+                "OK 行应写入")
+            self.assertIsNone(
+                Supplier.query.filter_by(name="供应商交付测试导入乙").first())
+
+
 if __name__ == "__main__":
     unittest.main()

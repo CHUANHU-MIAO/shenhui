@@ -13,8 +13,10 @@ from utils import customer_excel
 from utils.audit import write_log
 
 BIZ_CUSTOMER = "customer"
-BIZ_TYPES = (BIZ_CUSTOMER,)
-BIZ_LABELS = {BIZ_CUSTOMER: "客户"}
+# 2026-12-16 对齐：供应商维护也支持自定义字段（定义/值/表单/导入导出同构）。
+BIZ_SUPPLIER = "supplier"
+BIZ_TYPES = (BIZ_CUSTOMER, BIZ_SUPPLIER)
+BIZ_LABELS = {BIZ_CUSTOMER: "客户", BIZ_SUPPLIER: "供应商"}
 # 管理页权限跟着各自主模块的 edit 走：能改档案的人才能决定档案要收哪些信息
 BIZ_MODULES = {BIZ_CUSTOMER: "customer"}
 DEFAULT_BIZ = BIZ_CUSTOMER
@@ -288,13 +290,15 @@ def clean_values(fields, form):
     return cleaned
 
 
-def save_values(biz_type, biz_id, form, fields=None, cleaned=None):
+def save_values(biz_type, biz_id, form=None, fields=None, cleaned=None):
     """把校验过的值写库（空值删行）。不 commit，跟随调用方事务。
 
+    ``form`` 与 ``cleaned`` 二选一：已预清洗的调用方（供应商导入/编辑链路）
+    直接传 ``cleaned``；常规表单路径传 ``form``。form 缺省兼容旧调用方。
     返回实际变化的字段数，供日志用。
     """
     fields = fields if fields is not None else repo.list_fields(biz_type, only_enabled=True)
-    cleaned = cleaned if cleaned is not None else clean_values(fields, form)
+    cleaned = cleaned if cleaned is not None else clean_values(fields, form or {})
     changed = 0
     for field in fields:
         if field.field_key not in cleaned:

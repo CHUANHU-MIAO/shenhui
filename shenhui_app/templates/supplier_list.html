@@ -9,7 +9,13 @@
     
   </div>
   <div class="act">
+    {% if current_user.has_permission('supplier','view') %}
+    <a class="btn ghost" href="{{ url_for('suppliers.export_suppliers', **request.args) }}" title="按当前筛选导出 xlsx">导出</a>
+    {% endif %}
     {% if current_user.has_permission('supplier','edit') %}
+    <a class="btn ghost" href="{{ url_for('suppliers.import_template') }}" title="下载导入模板（含填写说明）">导入模板</a>
+    <a class="btn ghost" href="{{ url_for('suppliers.import_suppliers') }}">批量导入</a>
+    <a class="btn ghost" href="{{ url_for('custom_fields.list_supplier_fields') }}" title="增删供应商的扩展字段">字段设置</a>
     <a class="btn" href="{{ url_for('suppliers.new_supplier') }}" onclick="shOpen('{{ url_for('suppliers.new_supplier') }}?embed=1','新建供应商');return false">+ 新建供应商</a>
     {% endif %}
   </div>

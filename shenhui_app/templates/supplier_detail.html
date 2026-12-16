@@ -31,6 +31,18 @@
   </div>
 </div>
 
+{% if cf_rows %}
+<div class="card">
+  <b>扩展信息</b>
+  <a class="btn ghost sm" style="float:right;height:26px" href="{{ url_for('custom_fields.list_supplier_fields') }}">调整字段</a>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 18px;margin-top:8px">
+    {% for label, text, ftype, data, fkey in cf_rows %}
+    <div><span class="muted small">{{ label }}：</span><b>{{ text or '—' }}</b></div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 {% if missing %}
 <div class="card" style="border-color:var(--warn)">
   <b style="color:var(--warn)">信息待补全</b>

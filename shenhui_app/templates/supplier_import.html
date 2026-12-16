@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}批量导入供应商{% endblock %}
+{% block crumb %}<span>供应商维护</span><i>/</i><a href="{{ url_for('suppliers.list_suppliers') }}">供应商列表</a><i>/</i><b>批量导入</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>批量导入供应商</h1>
+    <span class="muted small">同步小批量口径：一次最多 {{ max_rows }} 行；逐行校验，错误行跳过并报告，不中断整批。</span>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('suppliers.import_template') }}">下载导入模板</a>
+    <a class="btn ghost" href="{{ url_for('suppliers.list_suppliers') }}">返回列表</a>
+  </div>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
+{% endwith %}
+
+{% if preview %}
+<div class="card">
+  <b>预览结果</b>
+  <span style="margin-left:12px">
+    共 {{ preview|length }} 行 ·
+    <b style="color:var(--ok)">可导入 {{ ok_count }}</b> ·
+    <b style="color:var(--danger)">错误 {{ bad_count }}</b>
+  </span>
+  {% if ok_count %}
+  <form method="post" action="{{ url_for('suppliers.confirm_import') }}" style="margin-top:10px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button class="btn" type="submit">确认导入 {{ ok_count }} 行</button>
+  </form>
+  {% endif %}
+  <div style="overflow:auto;margin-top:12px">
+    <table>
+      <thead><tr><th>行号</th><th>供应商名称</th><th>编号</th><th>信用代码</th><th>状态</th><th>校验结果</th></tr></thead>
+      <tbody>
+        {% for it in preview_rows %}
+        <tr>
+          <td class="mono">{{ it.line }}</td>
+          <td>{{ it.data.get('name') or '—' }}</td>
+          <td class="mono">{{ it.data.get('supplier_no') or '自动生成' }}</td>
+          <td class="mono">{{ it.data.get('credit_code') or '—' }}</td>
+          <td>{{ it.data.get('status') or '合作中' }}</td>
+          <td>
+            {% if it.errors %}
+            <span style="color:var(--danger)">{{ it.errors|join('；') }}</span>
+            {% else %}
+            <span style="color:var(--ok)">通过</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if preview|length > 50 %}<span class="muted small">仅显示前 50 行预览，确认后全部处理。</span>{% endif %}
+</div>
+{% else %}
+<div class="card">
+  <b>步骤</b>
+  <ol style="margin:8px 0 0 18px;line-height:1.9">
+    <li>下载导入模板（含已启用的自定义字段列与填写说明）；</li>
+    <li>按模板填写供应商信息：编号留空自动生成，名称必填，信用代码重复的行会被拒绝；</li>
+    <li>上传文件预览校验结果，确认后同步写入；错误行跳过并逐条报告。</li>
+  </ol>
+  <form method="post" enctype="multipart/form-data" style="margin-top:14px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="file" name="file" accept=".xlsx,.xlsm,.csv" required>
+    <button class="btn" type="submit">上传并预览</button>
+  </form>
+</div>
+{% endif %}
+
+{% endblock %}
