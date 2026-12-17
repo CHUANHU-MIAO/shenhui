@@ -19,6 +19,55 @@ def crm_role_of():
     from flask_login import current_user
     return role_of(current_user)
 
+
+def nav_group_for_request(path, tab=""):
+    """当前请求归属的唯一左侧一级导航组（手风琴只展开它）。
+
+    以前在模板里用多个互相重叠的 startswith 条件拼状态：/crm/recycle 同时命中
+    业务管理 /crm/* 和待办中心，/workbench?tab=todo 又漏在待办之外，于是同一
+    套手风琴在不同入口表现不同。这里用显式有序规则作为唯一归属来源：
+    返回 home / biz / todo / data / settings 或空字符串（独立顶级入口不展开分组）。
+    """
+    path = path or ""
+    tab = (tab or "").strip()
+    if path == "/workbench":
+        if tab in ("approvals", "todo"):
+            return "todo"
+        return "home"
+    if path.startswith("/workbench"):
+        return "home"
+    if path.startswith("/crm/assistant"):
+        return ""  # 智能助手是独立顶级入口，不属于业务管理折叠组
+    if path.startswith("/crm/"):
+        # 待办中心下的审批/回收/释放/移交页面也在 /crm/ 命名空间，先于 biz 判定
+        if (path.startswith("/crm/recycle")
+                or path.startswith("/crm/claims")
+                or path.startswith("/crm/release-requests")
+                or path.startswith("/crm/transfer-requests")):
+            return "todo"
+        return "biz"
+    if (path.startswith("/samples")
+            or path.startswith("/archives/library")
+            or path.startswith("/customers/maintenance")):
+        return "biz"
+    if (path.startswith("/customers/fields")
+            or path.startswith("/suppliers/fields")):
+        return "settings"
+    if (path.startswith("/admin/departments")
+            or path.startswith("/admin/handover")
+            or path.startswith("/admin/dept-leaders")):
+        return "data"
+    if path.startswith("/admin") or path.startswith("/settings") \
+            or path.startswith("/change-password"):
+        return "settings"
+    if (path.startswith("/customers")
+            or path.startswith("/suppliers")
+            or path.startswith("/employees")
+            or path.startswith("/archives")):
+        return "data"
+    return ""
+
+
 STATUS_LABELS = {
     "pending": "待签署", "active": "履行中",
     "archived": "已归档", "terminated": "已终止",
@@ -37,7 +86,8 @@ STATIC_VERSIONS = {
     "js/command-palette.js": "20261201b",
     "js/echarts.min.js": "5.6.0",
     "js/china.json": "20261208a",
-    "js/crm-map.js": "20261208a",
+    "js/world.json": "20261217a",
+    "js/crm-map.js": "20261217a",
     "js/archive-permissions.js": "20261217a",
 }
 
@@ -105,4 +155,5 @@ def inject_common():
         "CUSTOMER_TYPES": CUSTOMER_TYPES,
         "STATUS_LABELS": STATUS_LABELS,
         "today": date.today(),
+        "nav_group_for_request": nav_group_for_request,
     }

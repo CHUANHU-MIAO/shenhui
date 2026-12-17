@@ -175,6 +175,10 @@ class SettingsPagesTest(unittest.TestCase):
         """首次加载与异步换页同一手风琴口径：页面只展开当前所属一级组。"""
         cases = {
             "/workbench": [],
+            "/workbench?tab=approvals": ["todo"],
+            "/workbench?tab=todo": ["todo"],
+            "/crm/recycle": ["todo"],
+            "/crm/public": ["biz"],
             "/settings": ["settings"],
             "/customers/maintenance": ["biz"],
             "/customers/fields": ["settings"],
@@ -195,6 +199,16 @@ class SettingsPagesTest(unittest.TestCase):
                 )
                 self.assertEqual(expanded, expected,
                                  f"{path} 应只展开当前一级导航组")
+
+        todo_html = self.client.get("/workbench?tab=todo").get_data(as_text=True)
+        self.assertIn('<a href="/workbench?tab=todo" class="active">', todo_html,
+                      "待办计划必须高亮并展开待办中心")
+        self.assertNotIn('<a href="/workbench" class="active">', todo_html,
+                         "待办计划不应把首页标成当前项")
+        recycle_html = self.client.get("/crm/recycle").get_data(as_text=True)
+        self.assertIn('<a href="/crm/recycle" class="active">', recycle_html)
+        self.assertNotIn('<a href="/crm/public" class="active">', recycle_html,
+                         "回收复核不应再展开业务管理组")
 
     def test_customer_maintenance_belongs_to_business_group(self):
         """客户维护虽复用客户列表，但归属业务管理，不能错标到资料管理。"""

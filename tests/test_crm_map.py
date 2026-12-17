@@ -305,5 +305,22 @@ class TestCrmMap(unittest.TestCase):
             os.environ.pop("SHENHUI_CRM_SALES_DEPTS", None)
 
 
+class TestCrmMapAssetContract(unittest.TestCase):
+    def test_normalize_filters_does_not_read_uninitialized_state(self):
+        """回归：初始化 state 时 normalizeFilters 不得反向读尚未赋值的 state.mode。"""
+        js = (ROOT / "shenhui_app" / "static" / "js" / "crm-map.js").read_text(
+            encoding="utf-8")
+        self.assertIn(
+            "var state = normalizeFilters(currentData.filters || {}, 'china');", js)
+        self.assertIn("function normalizeFilters(f, fallbackMode)", js)
+        self.assertIn("mode: f.mode || fallbackMode || 'china'", js)
+        self.assertNotIn("f.mode || state.mode", js)
+        context = (ROOT / "shenhui_app" / "web" / "context.py").read_text(
+            encoding="utf-8")
+        self.assertIn('"js/crm-map.js": "20261217a"', context,
+                      "修了旧脚本必须 bump 版本，避免浏览器继续用坏缓存")
+        self.assertIn('"js/world.json": "20261217a"', context)
+
+
 if __name__ == "__main__":
     unittest.main()

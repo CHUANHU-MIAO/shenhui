@@ -43,17 +43,18 @@
     <nav>
   <div class="group">业务模块</div>
   {% if current_user.is_authenticated %}
+  {% set _nav_group = nav_group_for_request(request.path, request.args.get('tab') or '') %}
   {% set _approval_center = request.path == '/workbench' and request.args.get('tab') == 'approvals' %}
   {% set _customer_visible = current_user.has_permission('customer', 'view') %}
   {% set _archive_visible = current_user.has_permission('archive', 'view') %}
-  {% set _home_active = request.path.startswith('/workbench') and not _approval_center %}
+  {% set _home_active = _nav_group == 'home' %}
   {% set _maintenance = request.path.startswith('/customers/maintenance') %}
-  {% set _biz_active = (request.path.startswith('/crm/') and not request.path.startswith('/crm/assistant')) or request.path.startswith('/samples') or request.path.startswith('/archives/library') or _maintenance %}
-  {% set _todo_active = _approval_center or request.path.startswith('/crm/recycle') or request.path.startswith('/crm/claims') or request.path.startswith('/crm/release-requests') or request.path.startswith('/crm/transfer-requests') %}
+  {% set _biz_active = _nav_group == 'biz' %}
+  {% set _todo_active = _nav_group == 'todo' %}
   {% set _field_management = request.path.startswith('/customers/fields') or request.path.startswith('/suppliers/fields') %}
   {% set _admin_department_area = request.path.startswith('/admin/departments') or request.path.startswith('/admin/handover') or request.path.startswith('/admin/dept-leaders') %}
-  {% set _data_active = ((request.path.startswith('/customers') or request.path.startswith('/suppliers')) and not _field_management and not _maintenance) or request.path.startswith('/employees') or (request.path.startswith('/archives') and not request.path.startswith('/archives/library')) or _admin_department_area %}
-  {% set _settings_active = _field_management or request.path.startswith('/settings') or request.path.startswith('/change-password') or (request.path.startswith('/admin') and not _admin_department_area) %}
+  {% set _data_active = _nav_group == 'data' %}
+  {% set _settings_active = _nav_group == 'settings' %}
   {% set _nav_super = current_user.has_effective_role('超级管理员') %}
   {% set _nav_gm = current_user.has_effective_role('总经理') %}
   {% set _nav_dept_admin = current_user.is_dept_admin and current_user.has_permission('dept', 'view') %}

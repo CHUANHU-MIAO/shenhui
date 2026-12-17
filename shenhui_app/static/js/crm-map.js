@@ -24,16 +24,7 @@
     currentData = {};
   }
 
-  var state = Object.assign({
-    stage: '',
-    type: '',
-    segment: '',
-    province: '',
-    city: '',
-    dept_id: '',
-    owner_id: '',
-    mode: 'china',
-  }, normalizeFilters(currentData.filters || {}));
+  var state = normalizeFilters(currentData.filters || {}, 'china');
 
   var seq = 0;
   var chart = null;
@@ -47,7 +38,7 @@
   var selDept = document.getElementById('mapFilterDept');
   var resetBtn = document.getElementById('mapResetBtn');
 
-  function normalizeFilters(f) {
+  function normalizeFilters(f, fallbackMode) {
     return {
       stage: f.stage || '',
       type: f.type || '',
@@ -59,7 +50,8 @@
       owner_id: f.owner_id ? String(f.owner_id) : '',
       // 复审 P1-5：mode 必须透传保留——世界接口无 filters 字段，
       // 此前响应合并后 state.mode 立即丢失，世界渲染永远不执行
-      mode: f.mode || state.mode || 'china',
+      // 初始化时 state 还没赋值：必须由调用方传入兜底 mode，不能反向读 state。
+      mode: f.mode || fallbackMode || 'china',
     };
   }
 
@@ -164,7 +156,7 @@
       .then(function (data) {
         if (!data || mine !== seq) return;
         currentData = data;
-        state = normalizeFilters(data.filters || state);
+        state = normalizeFilters(data.filters || state, state.mode);
         if (statusEl) statusEl.textContent = '';
         renderAll();
       })
