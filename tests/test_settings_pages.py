@@ -43,7 +43,7 @@ class SettingsPagesTest(unittest.TestCase):
             "/settings/crm": "客户维护设置",
             "/settings/dingtalk": "钉钉集成设置",
             "/settings/basic": "基础设置",
-            "/settings/logs": "最近操作",
+            "/settings/dictionary": "字典维护",
         }
         for path, title in cases.items():
             with self.subTest(path=path):
@@ -53,7 +53,79 @@ class SettingsPagesTest(unittest.TestCase):
                 self.assertIn(title, html)
                 self.assertIn("settings-tabs", html)
                 self.assertIn("邮件设置", html)
-                self.assertIn("最近操作", html)
+                self.assertIn("字典维护", html)
+
+    def test_operation_log_is_second_level_without_param_tabs(self):
+        resp = self.client.get("/settings/logs")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("操作日志", html)
+        self.assertNotIn("最近操作", html)
+        self.assertNotIn('aria-label="系统参数页签"', html)
+
+    def test_permission_children_are_top_tabs_not_sidebar(self):
+        for path, label in (
+            ("/admin", "账号管理"),
+            ("/admin/roles", "角色管理"),
+            ("/admin/interface", "界面开通"),
+            ("/admin/grants", "成员授权"),
+            ("/admin/permission-logs", "权限审计"),
+        ):
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertEqual(resp.status_code, 200, path)
+                html = resp.get_data(as_text=True)
+                self.assertIn('aria-label="权限设置页签"', html)
+                self.assertRegex(
+                    html,
+                    rf'class="stab active"[^>]*>{label}<',
+                    f"{label} 应为当前页签",
+                )
+                self.assertIn("数据授权 <small>暂不启用</small>", html)
+                sidebar = html.split('<aside class="sidebar">', 1)[1].split(
+                    "</aside>", 1)[0]
+                for child in ("账号管理", "角色管理", "界面开通", "成员授权", "权限审计"):
+                    self.assertNotIn(
+                        f'<span class="tx">{child}</span>', sidebar,
+                        f"系统设置左侧不应再出现三级入口：{child}",
+                    )
+
+    def test_fields_module_switches_by_top_tabs(self):
+        customer = self.client.get("/customers/fields")
+        self.assertEqual(customer.status_code, 200)
+        html = customer.get_data(as_text=True)
+        self.assertIn('aria-label="字段管理业务模块"', html)
+        self.assertRegex(html, r'class="stab active"[^>]*>客户档案<')
+        self.assertRegex(html, r'class="stab "[^>]*>供应商管理<')
+
+        supplier = self.client.get("/suppliers/fields")
+        self.assertEqual(supplier.status_code, 200)
+        html = supplier.get_data(as_text=True)
+        self.assertRegex(html, r'class="stab active"[^>]*>供应商管理<')
+
+    def test_server_renders_at_most_one_open_nav_group(self):
+        """首次加载与异步换页同一手风琴口径：页面只展开当前所属一级组。"""
+        cases = {
+            "/workbench": [],
+            "/settings": ["settings"],
+            "/customers/fields": ["settings"],
+            "/suppliers/fields": ["settings"],
+            "/admin/roles": ["settings"],
+            "/admin/departments": ["data"],
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                resp = self.client.get(path)
+                self.assertEqual(resp.status_code, 200, path)
+                html = resp.get_data(as_text=True)
+                sidebar = html.split('<aside class="sidebar">', 1)[1].split(
+                    "</aside>", 1)[0]
+                expanded = re.findall(
+                    r'data-nav-toggle="([^"]+)"[^>]*aria-expanded="true"',
+                    sidebar,
+                )
+                self.assertEqual(expanded, expected,
+                                 f"{path} 应只展开当前一级导航组")
 
     def test_sidebar_subnav_collapses_by_default(self):
         """只有系统设置带二级导航：默认收起，进入设置页或点击父项才展开。"""

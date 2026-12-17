@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}账号管理{% endblock %}
-{% block crumb %}<span>系统设置</span><i>/</i><b>账号管理</b>{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">权限设置</a><i>/</i><b>账号管理</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -9,13 +9,11 @@
     
   </div>
   <div class="act">
-    {% if is_super and grants_nav_home %}
-    <a class="btn ghost" href="{{ grants_nav_home }}">授权点下发</a>
-    {% endif %}
     <a class="btn ghost" href="{{ url_for('admin.offboard') }}">离职处置</a>
     <a class="btn ghost" href="{{ url_for('handover.handover') }}">人员交接</a>
   </div>
 </div>
+{% include "_permission_tabs.html" %}
 
 {% if scoped_admin %}
 
@@ -88,20 +86,6 @@
 {% include "admin_dept_leader_block.html" %}
 {% endif %}
 
-{% if is_super %}
-<div class="card">
-  <div class="card-titlerow">
-    <h2>权限管理 </h2>
-    <span class="form-inline" style="gap:8px;">
-      <a class="btn sm" href="{{ url_for('admin.roles_page') }}">角色管理</a>
-      {% if grants_interface_url %}<a class="btn sm" href="{{ grants_interface_url }}">界面开通</a>{% endif %}
-      {% if grants_nav_home %}<a class="btn sm" href="{{ grants_nav_home }}">成员授权</a>{% endif %}
-      <a class="btn sm" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
-    </span>
-  </div>
-</div>
-
-{% endif %}
 <script src="{{ asset_url('js/admin-cards.js') }}" defer></script>
 <script>
 /* 部门树折叠（2026-12-16）：有子部门的行显示 ▾/▸，点击折叠其后代行；

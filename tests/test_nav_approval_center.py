@@ -260,8 +260,9 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
         首页 / 业务管理（公共客户池、客户维护、样品管理、档案管理、客户看板、
         客户地图）/ 待办中心（认领审批、回收复核、待办计划）/ 资料管理
         （客户管理、供应商管理、部门管理、员工管理、档案管理文件中心）/
-        智能助手 / 系统设置（修改密码、系统参数、字典维护、字段管理、
-        账号管理、角色管理、界面开通、成员授权、权限审计、操作日志）。
+        智能助手 / 系统设置（修改密码、系统参数、字段管理、权限设置、操作日志）。
+        账号管理、角色管理、成员授权、界面开通、权限审计改放权限设置页面顶部页签，
+        字典维护放系统参数页面顶部页签，不再堆在左侧二级导航。
         客户维护页 = /customers/maintenance（无新建/导入/导出）。
         """
         response = self._get("super", "/customers/maintenance")
@@ -294,9 +295,12 @@ class NavigationAndApprovalCenterTest(unittest.TestCase):
         for label in ("客户管理", "供应商管理", "部门管理", "员工管理",
                       "档案管理（文件中心）"):
             self.assertIn(f'<span class="tx">{label}</span>', sidebar)
-        # 权限设置相关入口在系统设置组
-        for label in ("账号管理", "角色管理", "权限审计"):
+        # 系统设置左侧只保留五个二级入口；三级入口改为页内顶部页签
+        for label in ("修改密码", "系统参数", "字段管理", "权限设置", "操作日志"):
             self.assertIn(f'<span class="tx">{label}</span>', sidebar)
+        for label in ("字典维护", "账号管理", "角色管理", "界面开通",
+                      "成员授权", "权限审计"):
+            self.assertNotIn(f'<span class="tx">{label}</span>', sidebar)
 
     def test_approval_center_three_scopes_switch_and_scope_rows(self):
         with self.app.app_context():

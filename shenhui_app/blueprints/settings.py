@@ -91,7 +91,7 @@ SECTION_TITLES = {
     "crm": "客户维护设置",
     "dingtalk": "钉钉集成设置",
     "basic": "基础设置",
-    "logs": "最近操作",
+    "logs": "操作日志",
 }
 
 # 上次 AI 连接测试结果（仅内存，重启即清）：user_id -> result

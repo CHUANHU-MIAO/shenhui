@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · 系统设置{% endblock %}
-{% block crumb %}<span>系统设置</span><i>/</i><b>{{ title }}</b>{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i>{% if active_tab == 'logs' %}<b>{{ title }}</b>{% else %}<a href="{{ url_for('settings.settings_page') }}">系统参数</a><i>/</i><b>{{ title }}</b>{% endif %}{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -11,15 +11,19 @@
   <div class="act">{% block page_act %}{% endblock %}</div>
 </div>
 
-<nav class="settings-tabs" aria-label="系统设置二级导航">
+{% if active_tab != 'logs' %}
+<nav class="settings-tabs" aria-label="系统参数页签">
+  {% if current_user.has_effective_role('超级管理员') %}
   <a class="stab {{ 'active' if active_tab == 'mail' }}" href="{{ url_for('settings.settings_page') }}">邮件设置</a>
   <a class="stab {{ 'active' if active_tab == 'ai' }}" href="{{ url_for('settings.ai_settings') }}">AI 设置</a>
   <a class="stab {{ 'active' if active_tab == 'api' }}" href="{{ url_for('settings.api_settings') }}">数据接口设置</a>
   <a class="stab {{ 'active' if active_tab == 'crm' }}" href="{{ url_for('settings.crm_settings') }}">客户维护设置</a>
   <a class="stab {{ 'active' if active_tab == 'dingtalk' }}" href="{{ url_for('settings.dingtalk_settings') }}">钉钉集成设置</a>
   <a class="stab {{ 'active' if active_tab == 'basic' }}" href="{{ url_for('settings.basic_settings') }}">基础设置</a>
-  <a class="stab {{ 'active' if active_tab == 'logs' }}" href="{{ url_for('settings.op_logs') }}">最近操作</a>
+  {% endif %}
+  <a class="stab {{ 'active' if active_tab == 'dictionary' }}" href="{{ url_for('admin.dictionary_home') }}">字典维护</a>
 </nav>
+{% endif %}
 
 {% block settings_body %}{% endblock %}
 {% endblock %}

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ biz_label }}自定义字段{% endblock %}
-{% block crumb %}<span>系统设置</span><i>/</i><b>{{ biz_label }}自定义字段</b>{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><b>字段管理</b><i>/</i><b>{{ biz_label }}</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
@@ -12,6 +12,15 @@
     <a class="btn ghost" href="{{ back_url }}">{{ back_label }}</a>
   </div>
 </div>
+
+<nav class="settings-tabs" aria-label="字段管理业务模块">
+  {% if current_user.has_permission('customer', 'edit') %}
+  <a class="stab {{ 'active' if biz == 'customer' }}" href="{{ url_for('custom_fields.list_fields') }}">客户档案</a>
+  {% endif %}
+  {% if current_user.has_permission('supplier', 'edit') %}
+  <a class="stab {{ 'active' if biz == 'supplier' }}" href="{{ url_for('custom_fields.list_supplier_fields') }}">供应商管理</a>
+  {% endif %}
+</nav>
 
 <div class="card" data-masterdata-note>
   <h2>维护口径与演示要点</h2>

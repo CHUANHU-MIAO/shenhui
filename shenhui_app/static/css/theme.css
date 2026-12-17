@@ -198,6 +198,10 @@ h3 { font-size: 14px; }
 }
 .settings-tabs .stab:hover { color: var(--accent); }
 .settings-tabs .stab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.settings-tabs .stab.disabled {
+  color: var(--ink-4); cursor: not-allowed; opacity: .62;
+}
+.settings-tabs .stab.disabled small { font-size: 11px; margin-left: 3px; }
 .side-foot {
   padding: 14px 20px 18px; border-top: 1px solid rgba(255, 255, 255, .08);
   font-size: 11.5px; line-height: 1.8; color: rgba(201, 211, 228, .42);

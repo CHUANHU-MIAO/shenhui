@@ -8,11 +8,8 @@
     <h1>角色管理</h1>
     <span class="muted small">权限的唯一配置点：为角色逐项配置模块权限，「发布权限」即时生效；界面开通是同一批权限的模块视角。</span>
   </div>
-  <div class="act">
-    <a class="btn ghost" href="{{ url_for('grants.interface_page') }}{{ '?role_id=' ~ selected.role.id if selected else '' }}">界面开通</a>
-    <a class="btn ghost" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
-  </div>
 </div>
+{% include "_permission_tabs.html" %}
 
 <div style="display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start;">
 

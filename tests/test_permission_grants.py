@@ -554,11 +554,17 @@ class GrantRouteTest(PermissionGrantBase):
             self.assertEqual(self._grant_rows(), [])
 
     def test_05_admin_page_entry_visible_only_for_super(self):
-        """2026-12-16 导航重组：授权点入口统一在「系统设置」组，随角色显隐。"""
-        super_nav = self._extract_nav(self.super_client.get("/admin"))
-        self.assertIn("/admin/grants", super_nav, "超管在系统设置组看得到授权点入口")
-        mgr_nav = self._extract_nav(self._client(self.ids["mgr"]).get("/admin"))
-        self.assertNotIn("/admin/grants", mgr_nav, "部门经理不显示（且直达 403）")
+        """2026-12-17 导航收口：成员授权入口在权限设置顶部页签，随角色显隐。"""
+        super_html = self.super_client.get("/admin").get_data(as_text=True)
+        self.assertIn('aria-label="权限设置页签"', super_html)
+        self.assertRegex(
+            super_html, r'href="/admin/grants[^"]*"[^>]*>成员授权<',
+            "超管在权限设置页签中看得到成员授权入口",
+        )
+        mgr_html = self._client(self.ids["mgr"]).get("/admin").get_data(as_text=True)
+        self.assertIn('aria-label="权限设置页签"', mgr_html)
+        self.assertNotRegex(mgr_html, r'href="/admin/grants[^"]*"[^>]*>成员授权<',
+                            "部门经理不显示成员授权（且直达 403）")
 
     def _extract_nav(self, resp):
         html = resp.get_data(as_text=True)

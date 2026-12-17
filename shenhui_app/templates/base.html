@@ -49,8 +49,10 @@
   {% set _home_active = request.path.startswith('/workbench') and not _approval_center %}
   {% set _biz_active = (request.path.startswith('/crm/') and not request.path.startswith('/crm/assistant')) or request.path.startswith('/samples') or request.path.startswith('/archives/library') %}
   {% set _todo_active = _approval_center or request.path.startswith('/crm/recycle') or request.path.startswith('/crm/claims') or request.path.startswith('/crm/release-requests') or request.path.startswith('/crm/transfer-requests') %}
-  {% set _data_active = request.path.startswith('/customers') or request.path.startswith('/suppliers') or request.path.startswith('/employees') or (request.path.startswith('/archives') and not request.path.startswith('/archives/library')) or request.path.startswith('/admin/departments') or request.path.startswith('/admin/handover') %}
-  {% set _settings_active = request.path.startswith('/settings') or request.path.startswith('/change-password') or request.path.startswith('/admin') %}
+  {% set _field_management = request.path.startswith('/customers/fields') or request.path.startswith('/suppliers/fields') %}
+  {% set _admin_department_area = request.path.startswith('/admin/departments') or request.path.startswith('/admin/handover') or request.path.startswith('/admin/dept-leaders') %}
+  {% set _data_active = ((request.path.startswith('/customers') or request.path.startswith('/suppliers')) and not _field_management) or request.path.startswith('/employees') or (request.path.startswith('/archives') and not request.path.startswith('/archives/library')) or _admin_department_area %}
+  {% set _settings_active = _field_management or request.path.startswith('/settings') or request.path.startswith('/change-password') or (request.path.startswith('/admin') and not _admin_department_area) %}
   {% set _nav_super = current_user.has_effective_role('超级管理员') %}
   {% set _nav_gm = current_user.has_effective_role('总经理') %}
   {% set _nav_dept_admin = current_user.is_dept_admin and current_user.has_permission('dept', 'view') %}
@@ -143,20 +145,13 @@
   <div class="subnav" {{ '' if _settings_active else 'hidden' }}>
     <a href="{{ url_for('auth.change_password') }}" class="{{ 'active' if request.path.startswith('/change-password') }}"><span class="tx">修改密码</span></a>
     {% if _nav_super %}
-    <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path.startswith('/settings') and not request.path.startswith('/settings/dictionary') and not request.path.startswith('/settings/logs') }}"><span class="tx">系统参数</span></a>
-    <a href="{{ url_for('admin.dictionary_home') }}" class="{{ 'active' if request.path.startswith('/settings/dictionary') }}"><span class="tx">字典维护</span></a>
+    <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path.startswith('/settings') and not request.path.startswith('/settings/logs') }}"><span class="tx">系统参数</span></a>
     {% endif %}
-    {% if current_user.has_permission('customer', 'edit') %}
-    <a href="{{ url_for('custom_fields.list_fields') }}" class="{{ 'active' if request.path.startswith('/customers/fields') }}"><span class="tx">字段管理</span></a>
+    {% if current_user.has_permission('customer', 'edit') or current_user.has_permission('supplier', 'edit') %}
+    <a href="{{ url_for('custom_fields.list_fields') if current_user.has_permission('customer', 'edit') else url_for('custom_fields.list_supplier_fields') }}" class="{{ 'active' if _field_management }}"><span class="tx">字段管理</span></a>
     {% endif %}
     {% if _nav_super or _nav_dept_admin %}
-    <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/departments') and not request.path.startswith('/admin/handover') and not request.path.startswith('/admin/roles') and not request.path.startswith('/admin/interface') and not request.path.startswith('/admin/grants') and not request.path.startswith('/admin/permission-logs') }}"><span class="tx">账号管理</span></a>
-    <a href="{{ url_for('admin.roles_page') }}" class="{{ 'active' if request.path.startswith('/admin/roles') }}"><span class="tx">角色管理</span></a>
-    {% if grants_nav_home and _nav_super %}
-    <a href="{{ grants_interface_url }}" class="{{ 'active' if request.path.startswith('/admin/interface') }}"><span class="tx">界面开通</span></a>
-    <a href="{{ grants_nav_home }}" class="{{ 'active' if request.path.startswith('/admin/grants') }}"><span class="tx">成员授权</span></a>
-    {% endif %}
-    <a href="{{ url_for('admin.permission_logs_page') }}" class="{{ 'active' if request.path.startswith('/admin/permission-logs') }}"><span class="tx">权限审计</span></a>
+    <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/departments') and not request.path.startswith('/admin/handover') }}"><span class="tx">权限设置</span></a>
     {% endif %}
     {% if _nav_super %}
     <a href="{{ url_for('settings.op_logs') }}" class="{{ 'active' if request.path.startswith('/settings/logs') }}"><span class="tx">操作日志</span></a>
@@ -310,9 +305,20 @@ document.addEventListener('change', function (e) {
     e.preventDefault();
     var sub = t.nextElementSibling;
     if (!sub || !sub.classList.contains('subnav')) return;
-    var open = sub.hasAttribute('hidden');
-    if (open) sub.removeAttribute('hidden'); else sub.setAttribute('hidden', '');
-    t.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var willOpen = sub.hasAttribute('hidden');
+    /* 统一手风琴：任意时刻最多展开一个一级导航组，避免“有的自动关、有的不关”。 */
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.sidebar nav [data-nav-toggle]'),
+      function (other) {
+        if (other === t) return;
+        var otherSub = other.nextElementSibling;
+        if (!otherSub || !otherSub.classList.contains('subnav')) return;
+        otherSub.setAttribute('hidden', '');
+        other.setAttribute('aria-expanded', 'false');
+      }
+    );
+    if (willOpen) sub.removeAttribute('hidden'); else sub.setAttribute('hidden', '');
+    t.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   });
   if (!btn) return;
   /* 折叠后只剩图标，靠原生 title 补回名称；展开时去掉，避免多余浮层。

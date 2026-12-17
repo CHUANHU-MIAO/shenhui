@@ -164,13 +164,30 @@
     Array.prototype.forEach.call(nav.querySelectorAll('a'), function (a) {
       a.classList.toggle('active', active.indexOf(a.getAttribute('href')) >= 0);
     });
-    var toggle = nav.querySelector('[data-nav-toggle]');
-    var sub = nav.querySelector('.subnav');
-    var freshToggle = freshNav.querySelector('[data-nav-toggle]');
-    if (!toggle || !sub || !freshToggle) return;
-    var open = freshToggle.getAttribute('aria-expanded') === 'true';
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) sub.removeAttribute('hidden'); else sub.setAttribute('hidden', '');
+    /* 同步所有一级导航组，而不是只同步第一个：
+       服务端模板按当前页面只展开所在组，异步换页后前后端必须是同一手风琴口径。 */
+    var freshState = Object.create(null);
+    Array.prototype.forEach.call(
+      freshNav.querySelectorAll('[data-nav-toggle]'),
+      function (freshToggle) {
+        freshState[freshToggle.getAttribute('data-nav-toggle')] = {
+          open: freshToggle.getAttribute('aria-expanded') === 'true',
+          active: freshToggle.classList.contains('active')
+        };
+      }
+    );
+    Array.prototype.forEach.call(
+      nav.querySelectorAll('[data-nav-toggle]'),
+      function (toggle) {
+        var state = freshState[toggle.getAttribute('data-nav-toggle')];
+        var sub = toggle.nextElementSibling;
+        var open = !!(state && state.open);
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggle.classList.toggle('active', !!(state && state.active));
+        if (!sub || !sub.classList.contains('subnav')) return;
+        if (open) sub.removeAttribute('hidden'); else sub.setAttribute('hidden', '');
+      }
+    );
   }
 
   function syncCmdkSeed(doc) {

@@ -8,12 +8,8 @@
     <h1>成员授权</h1>
     <span class="muted small">给成员分配角色（可多选，权限取并集）；临时授权必须填写原因和截止时间。角色本身的权限请在「角色管理」或「界面开通」中配置。</span>
   </div>
-  <div class="act">
-    <a class="btn ghost" href="{{ url_for('admin.roles_page') }}">角色管理</a>
-    <a class="btn ghost" href="{{ url_for('grants.interface_page') }}">界面开通</a>
-    <a class="btn ghost" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
-  </div>
 </div>
+{% include "_permission_tabs.html" %}
 
 <div class="card">
   <div class="tbl-wrap"><table>

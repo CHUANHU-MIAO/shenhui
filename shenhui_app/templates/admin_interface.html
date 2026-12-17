@@ -8,12 +8,8 @@
     <h1>界面开通</h1>
     <span class="muted small">菜单显示取决于查看权限；「部分开通」表示菜单可见但操作权限未全部配置。每次变更均留痕（权限审计可查）。</span>
   </div>
-  <div class="act">
-    <a class="btn ghost" href="{{ url_for('admin.roles_page') }}{{ '?role_id=' ~ selected.role.id if selected else '' }}">角色管理</a>
-    <a class="btn ghost" href="{{ url_for('grants.grants_home') }}">成员授权</a>
-    <a class="btn ghost" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
-  </div>
 </div>
+{% include "_permission_tabs.html" %}
 
 <div style="display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start;">
 

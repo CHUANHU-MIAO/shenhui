@@ -1136,6 +1136,8 @@ def dictionary_home():
             DictItem.category, DictItem.sort, DictItem.id
         ).all(),
         dict_categories=DICT_CATEGORIES,
+        active_tab="dictionary",
+        title="字典维护",
     )
 
 
