@@ -70,7 +70,7 @@ def _nav():
 def grants_home():
     """成员授权（GoodJob 口径重做，2026-12-16）：给成员分配角色 + 个人临时授权点。
 
-    - 角色的权限配置收敛到「角色管理 / 界面开通」（role_permissions）；
+    - 角色的权限配置收敛到唯一的「角色管理」（role_permissions）；
     - 本页只做两件事：① 成员 ↔ 角色分配（多选，并集生效）；
       ② 个人临时授权点（原因 + 截止时间，PermissionGrant user 粒度）。
     - 旧三粒度管理视图下线：角色/部门详情路由重定向回本页。
@@ -99,9 +99,38 @@ def grants_home():
         "admin_grants.html",
         member_rows=member_rows,
         roles=roles,
+        preset_names=rp_svc.PRESET_ROLE_NAMES,
         highlight_uid=request.args.get("uid", type=int),
         user_counts=svc.effective_counts(),
         total_codes=len(svc.known_codes()),
+    )
+
+
+@bp.route("/admin/grants/<int:uid>/roles")
+@login_required
+def member_roles_page(uid):
+    """成员角色授权抽屉：永久角色与临时授权分区填写，不再堆在表格行内。"""
+    super_required()
+    user = db.session.get(User, uid)
+    if user is None:
+        abort(404)
+    roles = Role.query.order_by(Role.id).all()
+    now = datetime.now()
+    rows = UserRole.query.filter_by(user_id=uid, enabled=True).all()
+    return render_template(
+        "admin_member_roles.html",
+        user=user,
+        roles=roles,
+        preset_names=rp_svc.PRESET_ROLE_NAMES,
+        selected_role_ids=rp_svc.permanent_user_role_ids(user),
+        # 管理身份（超管/总经理/部门经理）只能永久分配，临时授权只列业务角色。
+        temp_roles=[
+            r for r in roles if r.name not in rp_svc.PRIVILEGED_ROLE_NAMES
+        ],
+        temp_rows=[
+            r for r in rows
+            if r.expires_at is not None and r.expires_at > now
+        ],
     )
 
 
@@ -241,7 +270,7 @@ def grant_detail(uid):
 @login_required
 def role_detail(rid):
     """旧角色授权点详情：角色权限配置已收敛到角色管理页。"""
-    return redirect(url_for("grants.interface_page", role_id=rid))
+    return redirect(url_for("admin.roles_page", role_id=rid))
 
 
 @bp.route("/admin/grants/dept/<int:did>")
@@ -435,25 +464,17 @@ def revoke_dept_code(did):
 @bp.route("/admin/interface")
 @login_required
 def interface_page():
-    """界面开通首页：左列角色选择，右侧模块卡片与状态。"""
+    """旧「界面开通」入口下线：与角色管理写同一批角色绑定，统一收口到角色管理。"""
     super_required()
     rid = request.args.get("role_id", type=int)
-    overview = rp_svc.role_overview()
-    selected = next((o for o in overview if o["role"].id == rid),
-                    overview[0] if overview else None)
-    blocks = rp_svc.module_blocks(selected["role"].id) if selected else []
-    return render_template(
-        "admin_interface.html",
-        overview=overview,
-        selected=selected,
-        blocks=blocks,
-        actions=ACTION_KEYS,
-        action_labels=ACTION_LABELS,
-    )
+    if rid:
+        return redirect(url_for("admin.roles_page", role_id=rid))
+    return redirect(url_for("admin.roles_page"))
 
 
 def _interface_redirect(rid: int):
-    return redirect(url_for("grants.interface_page", role_id=rid))
+    """旧模块开关接口保留兼容，提交后统一回到唯一配置点「角色管理」。"""
+    return redirect(url_for("admin.roles_page", role_id=rid))
 
 
 @bp.route("/admin/interface/role/<int:rid>/module", methods=["POST"])

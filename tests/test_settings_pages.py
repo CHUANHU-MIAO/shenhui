@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 
 from app import create_app, init_db  # noqa: E402
 from extensions import db  # noqa: E402
-from models import OpLog, User, get_setting, set_setting  # noqa: E402
+from models import OpLog, Role, User, get_setting, set_setting  # noqa: E402
 from utils import ai_ocr  # noqa: E402
 from utils import mailer  # noqa: E402
 
@@ -67,7 +67,6 @@ class SettingsPagesTest(unittest.TestCase):
         for path, label in (
             ("/admin", "账号管理"),
             ("/admin/roles", "角色管理"),
-            ("/admin/interface", "界面开通"),
             ("/admin/grants", "成员授权"),
             ("/admin/permission-logs", "权限审计"),
         ):
@@ -82,13 +81,80 @@ class SettingsPagesTest(unittest.TestCase):
                     f"{label} 应为当前页签",
                 )
                 self.assertIn("数据授权 <small>暂不启用</small>", html)
+                self.assertNotIn("界面开通", html,
+                                 "界面开通与角色管理重复，已合并，不应再作为入口出现")
                 sidebar = html.split('<aside class="sidebar">', 1)[1].split(
                     "</aside>", 1)[0]
-                for child in ("账号管理", "角色管理", "界面开通", "成员授权", "权限审计"):
+                for child in ("账号管理", "角色管理", "成员授权", "权限审计"):
                     self.assertNotIn(
                         f'<span class="tx">{child}</span>', sidebar,
                         f"系统设置左侧不应再出现三级入口：{child}",
                     )
+
+    def test_interface_page_redirects_to_role_management(self):
+        with self.app.app_context():
+            role = Role.query.order_by(Role.id).first()
+            self.assertIsNotNone(role)
+            rid = role.id
+        resp = self.client.get(f"/admin/interface?role_id={rid}")
+        self.assertEqual(resp.status_code, 302)
+        loc = resp.headers.get("Location", "")
+        self.assertIn("/admin/roles", loc)
+        self.assertIn(f"role_id={rid}", loc)
+
+    def test_role_create_get_redirects_and_post_creates_role(self):
+        """旧页面/书签的 GET 不再 405；正式提交走 POST 并在页内展开表单。"""
+        resp = self.client.get("/admin/roles/create")
+        self.assertEqual(resp.status_code, 302)
+        loc = resp.headers.get("Location", "")
+        self.assertIn("/admin/roles", loc)
+        self.assertIn("new=1", loc)
+        page = self.client.get(loc)
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        match = re.search(r'<form id="roleAddForm"[^>]*>', html)
+        self.assertIsNotNone(match)
+        self.assertIn('method="post"', match.group(0))
+        self.assertNotIn(" hidden", match.group(0))
+        self.assertIn("data-no-ajax", match.group(0))
+
+        name = "测试业务助理角色"
+        created = self.client.post("/admin/roles/create", data={
+            "name": name, "remark": "回归角色", "copy_from": "",
+        })
+        self.assertEqual(created.status_code, 302)
+        self.assertIn("/admin/roles?role_id=", created.headers.get("Location", ""))
+        with self.app.app_context():
+            role = Role.query.filter_by(name=name).first()
+            self.assertIsNotNone(role)
+            from services import role_permission_service as rp_svc
+            rp_svc.delete_role(role.id, actor="测试")
+            db.session.commit()
+
+    def test_member_roles_drawer_separates_permanent_and_temp(self):
+        with self.app.app_context():
+            admin = User.query.filter_by(username="admin").first()
+            self.assertIsNotNone(admin)
+            uid = admin.id
+        resp = self.client.get(f"/admin/grants/{uid}/roles?embed=1")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn('name="embed" value="1"', html)
+        self.assertIn("永久角色", html)
+        self.assertIn("临时授权", html)
+        self.assertIn("保存永久角色", html)
+        self.assertIn("增加临时授权", html)
+        for role_name in ("超级管理员", "总经理", "部门经理", "员工"):
+            self.assertIn(role_name, html)
+        self.assertIn("管理身份", html)
+        self.assertRegex(html, r'<input type="checkbox" name="role_ids" value="\d+" checked>')
+
+        grants = self.client.get("/admin/grants").get_data(as_text=True)
+        self.assertIn("角色授权", grants)
+        self.assertIn(f"/admin/grants/{uid}/roles?embed=1", grants)
+        self.assertNotIn('name="role_ids"', grants,
+                         "成员清单不应再把角色表单直接塞在表格行里")
+        self.assertNotIn('name="temp_role_id"', grants)
 
     def test_fields_module_switches_by_top_tabs(self):
         customer = self.client.get("/customers/fields")

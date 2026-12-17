@@ -1,9 +1,9 @@
-"""P2 权限管理板块（GoodJob 式，2026-12-16）：角色管理 / 界面开通 / 权限审计。
+"""P2 权限管理板块（2026-12-17 收口）：角色管理唯一配置 / 旧界面入口兼容 / 权限审计。
 
 锁以下行为（写入全部走 ``permission_grant_service``，判定逻辑零改动）：
 
 1. 角色管理页：角色列表 + 成员数 + 生效授权点数；非超管 403；
-2. 界面开通页：左列角色、右侧模块块状态（已开通/部分开通/未开通）；
+2. 旧「界面开通」入口下线：GET 重定向到角色管理，不再保留重叠的第二套开关页面；
 3. 整模块一键开通：该组全部编码落 ``permission_grants(role)`` 并写审计；
    再点一次为幂等提示、不重复写；一键关闭撤销全部；
 4. 单码微调：开通/关闭即时生效（``effective_subject_grants`` 口径）；
@@ -100,7 +100,8 @@ class TestRolesPage(ConsoleBase):
         self.assertEqual(resp.status_code, 200)
         html = resp.get_data(as_text=True)
         self.assertIn("角色管理", html)
-        self.assertIn("界面开通", html)
+        self.assertIn("成员授权", html)
+        self.assertNotIn("界面开通", html, "权限配置只保留角色管理一个编辑入口")
         self.assertIn("超级管理员", html)
 
     def test_02_non_super_403(self):
@@ -109,13 +110,16 @@ class TestRolesPage(ConsoleBase):
 
 
 class TestInterfacePage(ConsoleBase):
-    def test_03_page_shows_blocks_and_default_state(self):
-        resp = self.super_client.get("/admin/interface")
-        self.assertEqual(resp.status_code, 200)
-        html = resp.get_data(as_text=True)
-        self.assertIn("界面开通", html)
-        self.assertIn(MODULE_GROUP, html)
-        self.assertIn("未开通", html)
+    def test_03_interface_page_redirects_to_role_management(self):
+        rid = self.role_ids["员工"]
+        resp = self.super_client.get(f"/admin/interface?role_id={rid}")
+        self.assertEqual(resp.status_code, 302)
+        loc = resp.headers.get("Location", "")
+        self.assertIn("/admin/roles", loc)
+        self.assertIn(f"role_id={rid}", loc)
+        page = self.super_client.get(loc)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("角色管理", page.get_data(as_text=True))
 
     def test_04_module_toggle_grants_all_actions_with_audit(self):
         """2026-12-16 新口径：界面开通写 role_permissions（角色绑定）。"""

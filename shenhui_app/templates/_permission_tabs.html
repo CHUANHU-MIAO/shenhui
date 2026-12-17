@@ -3,18 +3,14 @@
 {% set _perm_is_super = current_user.has_effective_role('超级管理员') %}
 {% set _perm_is_roles = _perm_path.startswith('/admin/roles') %}
 {% set _perm_is_members = _perm_path.startswith('/admin/grants') %}
-{% set _perm_is_interface = _perm_path.startswith('/admin/interface') %}
 {% set _perm_is_logs = _perm_path.startswith('/admin/permission-logs') %}
-{% set _perm_is_account = _perm_path.startswith('/admin') and not (_perm_is_roles or _perm_is_members or _perm_is_interface or _perm_is_logs) %}
+{% set _perm_is_account = _perm_path.startswith('/admin') and not (_perm_is_roles or _perm_is_members or _perm_is_logs) %}
 <nav class="settings-tabs" aria-label="权限设置页签">
   <a class="stab {{ 'active' if _perm_is_account }}" href="{{ url_for('admin.admin_home') }}">账号管理</a>
   {% if _perm_is_super %}
   <a class="stab {{ 'active' if _perm_is_roles }}" href="{{ url_for('admin.roles_page') }}">角色管理</a>
   {% if grants_nav_home is defined and grants_nav_home %}
   <a class="stab {{ 'active' if _perm_is_members }}" href="{{ grants_nav_home }}">成员授权</a>
-  {% endif %}
-  {% if grants_interface_url is defined and grants_interface_url %}
-  <a class="stab {{ 'active' if _perm_is_interface }}" href="{{ grants_interface_url }}">界面开通</a>
   {% endif %}
   <a class="stab {{ 'active' if _perm_is_logs }}" href="{{ url_for('admin.permission_logs_page') }}">权限审计</a>
   <span class="stab disabled" aria-disabled="true" title="数据授权本期暂不启用">数据授权 <small>暂不启用</small></span>

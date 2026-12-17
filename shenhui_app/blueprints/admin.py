@@ -1248,11 +1248,14 @@ def roles_page():
     )
 
 
-@bp.route("/admin/roles/create", methods=["POST"])
+@bp.route("/admin/roles/create", methods=["GET", "POST"])
 @login_required
 @admin_required
 def roles_create():
     """新增角色（可复制现有角色绑定）。"""
+    # 兼容旧页面/书签的 GET：不再抛 405，回到角色管理并直接展开新增表单。
+    if request.method == "GET":
+        return redirect(url_for("admin.roles_page", new=1))
     try:
         role = rp_svc.create_role(
             request.form.get("name"), request.form.get("remark"),

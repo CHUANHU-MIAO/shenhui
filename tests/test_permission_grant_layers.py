@@ -276,14 +276,28 @@ class PermissionGrantLayersTest(unittest.TestCase):
         body = home.get_data(as_text=True)
         # 2026-12-16 收敛：/admin/grants 重做为「成员授权」（分配角色）
         self.assertIn("成员授权", body)
-        self.assertIn("保存分配", body)
-        self.assertIn("临时授权", body)
+        self.assertIn("角色授权", body)
+        self.assertIn("个人授权点", body)
+        self.assertNotIn("保存分配", body, "角色表单已移入抽屉，不再堆在表格行内")
+        self.assertNotIn("name=\"temp_role_id\"", body)
+
+        # 角色授权抽屉：永久角色（含管理身份）与临时授权（仅非管理角色）分区
+        drawer = client.get(
+            f"/admin/grants/{self.ids['staff']}/roles?embed=1")
+        self.assertEqual(drawer.status_code, 200)
+        drawer_html = drawer.get_data(as_text=True)
+        self.assertIn("永久角色", drawer_html)
+        self.assertIn("保存永久角色", drawer_html)
+        self.assertIn("临时授权", drawer_html)
+        self.assertIn("增加临时授权", drawer_html)
+        self.assertIn("超级管理员", drawer_html)
+        self.assertIn("管理身份", drawer_html)
 
         # 2026-12-16 收敛：角色/部门授权点详情页下线，分别重定向到
-        # 界面开通（角色视角）与成员授权（部门粒度界面已撤）
+        # 角色管理（唯一配置点）与成员授权（部门粒度界面已撤）
         detail = client.get(f"/admin/grants/role/{self.role_id}")
         self.assertEqual(detail.status_code, 302)
-        self.assertIn("/admin/interface", detail.headers.get("Location", ""))
+        self.assertIn("/admin/roles", detail.headers.get("Location", ""))
 
         dept_detail = client.get(f"/admin/grants/department/{self.dept_a_id}")
         self.assertEqual(dept_detail.status_code, 302)

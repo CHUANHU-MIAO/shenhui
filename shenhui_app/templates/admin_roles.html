@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>角色管理</h1>
-    <span class="muted small">权限的唯一配置点：为角色逐项配置模块权限，「发布权限」即时生效；界面开通是同一批权限的模块视角。</span>
+    <span class="muted small">权限的唯一配置点：为角色逐项配置模块权限并「发布权限」，即时生效；成员授权只负责把角色分配给成员。</span>
   </div>
 </div>
 {% include "_permission_tabs.html" %}
@@ -17,9 +17,13 @@
     <div class="card">
       <div class="card-titlerow" style="display:flex;justify-content:space-between;align-items:center;">
         <h2>角色</h2>
-        <button type="button" class="btn primary sm" onclick="const f=document.getElementById('roleAddForm');f.hidden=!f.hidden;">+ 新增角色</button>
+        <button type="button" class="btn primary sm" aria-controls="roleAddForm"
+                aria-expanded="{{ 'true' if request.args.get('new') == '1' else 'false' }}"
+                onclick="var f=document.getElementById('roleAddForm');f.hidden=!f.hidden;this.setAttribute('aria-expanded',f.hidden?'false':'true');">+ 新增角色</button>
       </div>
-      <form id="roleAddForm" hidden method="post" action="{{ url_for('admin.roles_create') }}" style="display:grid;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);">
+      <form id="roleAddForm" {{ '' if request.args.get('new') == '1' else 'hidden' }} method="post"
+            action="{{ url_for('admin.roles_create') }}" data-no-ajax
+            style="display:grid;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);">
         <input type="text" name="name" placeholder="角色名称（必填）" required>
         <input type="text" name="remark" placeholder="备注（可选）">
         <select name="copy_from">

@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}成员授权{% endblock %}
-{% block crumb %}<span>系统设置</span><i>/</i><span>权限设置</span><i>/</i><b>成员授权</b>{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><a href="{{ url_for('admin.admin_home') }}">权限设置</a><i>/</i><b>成员授权</b>{% endblock %}
 {% block content %}
 
 <div class="page-head">
   <div>
     <h1>成员授权</h1>
-    <span class="muted small">给成员分配角色（可多选，权限取并集）；临时授权必须填写原因和截止时间。角色本身的权限请在「角色管理」或「界面开通」中配置。</span>
+    <span class="muted small">给成员分配角色（可多选，权限取并集）；点「角色授权」调整永久角色或增加临时授权。角色本身的权限统一在「角色管理」配置。</span>
   </div>
 </div>
 {% include "_permission_tabs.html" %}
@@ -14,69 +14,33 @@
 <div class="card">
   <div class="tbl-wrap"><table>
     <thead><tr>
-      <th>工号</th><th>姓名</th><th>部门</th>
-      <th>当前角色</th><th style="width:50%;">角色分配与临时授权</th><th style="width:120px"></th>
+      <th style="width:100px">工号</th><th style="width:110px">姓名</th><th style="width:120px">部门</th>
+      <th>当前角色</th><th style="width:32%;">临时授权</th><th style="width:190px"></th>
     </tr></thead>
     <tbody>
       {% for row in member_rows %}{% set u = row.user %}
-      <tr {{ 'style="background:var(--canvas-2)"' if highlight_uid == u.id }}>
+      <tr {{ 'style="background:var(--accent-bg)"' if highlight_uid == u.id }}>
         <td class="mono nowrap">{{ u.username }}</td>
         <td class="nowrap"><b>{{ u.real_name }}</b>
           {% if u.status != '启用' %}<span class="badge danger">{{ u.status }}</span>{% endif %}
         </td>
         <td class="nowrap">{{ u.dept.name if u.dept else '—' }}</td>
-        <td class="nowrap">
+        <td>
           {% for rid in row.role_ids %}
           {% set r = roles | selectattr('id', 'equalto', rid) | first %}
           <span class="badge">{{ r.name if r else rid }}</span>
-          {% else %}<span class="muted small">无</span>
+          {% else %}<span class="muted small">未分配</span>
           {% endfor %}
         </td>
         <td>
-          {# 表单一：永久角色分配（复选框全集，全量替换） #}
-          <form class="form-inline" method="post" style="flex-wrap:wrap;gap:8px;align-items:center;"
-                action="{{ url_for('grants.assign_roles', uid=u.id) }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            {% for r in roles %}
-            {% if r.name not in ['超级管理员', '总经理', '部门经理', '员工'] or true %}
-            <label class="form-inline" style="gap:4px;">
-              <input type="checkbox" name="role_ids" value="{{ r.id }}"
-                     {{ 'checked' if r.id in row.role_ids }}>
-              <span class="small">{{ r.name }}</span>
-            </label>
-            {% endif %}
-            {% endfor %}
-            <button type="submit" class="btn sm primary">保存分配</button>
-          </form>
-          {# 表单二：新增临时授权（单角色 + 原因 + 截止时间，只影响该角色） #}
-          <form class="form-inline" method="post" style="flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;"
-                action="{{ url_for('grants.assign_temp_role', uid=u.id) }}"
-                onsubmit="return confirm('确认新增临时授权？到期后自动失效。');">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <span class="muted small">临时授权：</span>
-            <select name="temp_role_id" style="width:130px;" required>
-              <option value="">选择角色</option>
-              {% for r in roles %}
-              {% if r.name not in ['超级管理员', '总经理', '部门经理'] %}
-              <option value="{{ r.id }}">{{ r.name }}</option>
-              {% endif %}
-              {% endfor %}
-            </select>
-            <input type="text" name="reason" placeholder="原因（必填）" style="width:110px;" required>
-            <input type="datetime-local" name="expires_at" style="width:175px;" title="截止时间（必填）" required>
-            <button type="submit" class="btn sm">增加临时授权</button>
-          </form>
-          {% if row.temp_rows %}
-          <div class="muted small" style="margin-top:4px;">
-            生效中的临时授权：
-            {% for tr in row.temp_rows %}
-            {{ tr.role.name if tr.role else tr.role_id }}
-            （至 {{ tr.expires_at.strftime('%m-%d %H:%M') }}{% if tr.reason %}，{{ tr.reason }}{% endif %}）
-            {% endfor %}
-          </div>
-          {% endif %}
+          {% for tr in row.temp_rows %}
+          <span class="badge info" title="{{ tr.reason or '' }}">{{ tr.role.name if tr.role else tr.role_id }} · 至 {{ tr.expires_at.strftime('%m-%d %H:%M') }}</span>
+          {% else %}<span class="muted small">—</span>
+          {% endfor %}
         </td>
         <td class="actions nowrap">
+          <button type="button" class="btn sm"
+                  onclick="shOpen('{{ url_for('grants.member_roles_page', uid=u.id, embed=1) }}','角色授权');return false;">角色授权</button>
           <a class="btn link sm" href="{{ url_for('grants.grant_detail', uid=u.id) }}">个人授权点</a>
         </td>
       </tr>{% else %}<tr><td colspan="6" class="muted small">暂无账号</td></tr>{% endfor %}

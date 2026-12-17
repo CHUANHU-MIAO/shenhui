@@ -367,10 +367,15 @@ def permanent_user_role_ids(user) -> list[int]:
 
     复审 P1-4：成员授权页的**永久分配**复选框只回显/修改本集合——
     生效中的临时授权不混入回显，避免"临时角色被误勾成永久"。
+    完全没有 UserRole 行的历史账号与 effective_role_ids 同口径回退主角色，
+    否则抽屉会显示"未勾选"，保存时误清空原有主角色。
     """
+    rows = UserRole.query.filter_by(user_id=user.id).all()
+    if not rows:
+        return [user.role_id] if user.role_id else []
     return [
         row.role_id
-        for row in UserRole.query.filter_by(user_id=user.id).all()
+        for row in rows
         if row.enabled and row.expires_at is None
     ]
 
