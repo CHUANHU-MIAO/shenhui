@@ -48,7 +48,7 @@
       <th style="width:100px">工号</th><th style="width:90px">姓名</th><th style="width:110px">岗位</th>
       <th style="width:110px">部门</th><th style="width:110px">入职日</th><th style="width:80px">状态</th>
       <th style="width:100px">交接状态</th><th>接手人</th>
-      {% if current_user.has_permission('employee','edit') %}<th style="width:220px"></th>{% endif %}
+      {% if current_user.has_permission('employee','edit') %}<th style="width:260px"></th>{% endif %}
     </tr></thead>
     <tbody>
     {% for e in employees %}
@@ -62,7 +62,7 @@
         <td>{{ e.handover_status or '—' }}</td>
         <td>{{ e.handover_to or '—' }}</td>
         {% if current_user.has_permission('employee','edit') %}
-        <td>
+        <td class="actions nowrap">
           {% if e.status != '离职' and e.employee_no in issued %}
           <span class="badge muted">已发放账号</span>
           {% elif e.status != '离职' %}
@@ -72,7 +72,7 @@
           </form>
           {% endif %}
           {% if e.status != '离职' %}
-          <details style="display:inline"><summary style="color:var(--gold);cursor:pointer;font-size:12px">办理离职交接</summary>
+          <details><summary style="color:var(--gold);cursor:pointer;font-size:12px;margin-right:10px">办理离职交接</summary>
             <form method="post" action="{{ url_for('employees.handover', eid=e.id) }}" class="mt8">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <div class="field"><label>接手人 *</label><input name="handover_to" required placeholder="接手人姓名"></div>

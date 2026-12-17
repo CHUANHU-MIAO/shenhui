@@ -547,6 +547,43 @@ def create_archive(form, file_storage, actor):
     return archive
 
 
+def replace_archive_file(aid, file_storage, actor):
+    """替换档案的当前文件：保留档案主记录/权限/编号，旧文件入回收站并失效旧下载链接。"""
+    archive = get_or_403(aid, actor, "edit")
+    if file_storage is None or not (file_storage.filename or "").strip():
+        raise ArchiveError("请选择要替换的档案文件")
+    old_att = active_attachment(archive)
+    try:
+        new_att = save_attachment(
+            file_storage, BIZ_TYPE, archive.id, getattr(actor, "id", None),
+            archive.dept.name if archive.dept is not None else None,
+        )
+        if new_att is None:
+            raise ArchiveError("请选择要替换的档案文件")
+        db.session.flush()
+        old_name = "—"
+        if old_att is not None:
+            old_name = old_att.original_name
+            # 旧文件一旦被替换，旧分享链接不应再能下载旧内容。
+            for share in FileShare.query.filter_by(attachment_id=old_att.id).all():
+                share.status = SHARE_STATUS_REVOKED
+            soft_delete_attachment(old_att)
+        write_log(
+            "替换档案文件", "档案", archive.archive_no,
+            f"{archive.title} / {old_name} → {new_att.original_name}"
+            + ("（原分享链接已失效）" if old_name != "—" else ""),
+            operator=user_name(getattr(actor, "id", None)),
+        )
+        db.session.commit()
+    except ArchiveError:
+        db.session.rollback()
+        raise
+    except ValueError as exc:
+        db.session.rollback()
+        raise ArchiveError(str(exc)) from None
+    return archive, new_att
+
+
 def update_permissions(aid, form, actor):
     """按档案调整可见范围与动作权限（服务端强制 + 留痕）。"""
     archive = get_or_403(aid, actor, "edit")

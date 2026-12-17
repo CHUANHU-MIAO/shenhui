@@ -95,20 +95,33 @@
           <td class="nowrap">{{ a.created_at.strftime('%Y-%m-%d %H:%M') if a.created_at else '—' }}</td>
           <td>
             {% if att %}
+            {% if _library %}
             <a href="{{ url_for('archives.download', aid=a.id) }}" target="_blank">{{ att.original_name }}</a>
-            
+            {% else %}
+            {{ att.original_name }}
+            {% endif %}
             {% else %}<span class="muted small">—</span>{% endif %}
           </td>
           <td class="actions nowrap">
             {% if att %}
+            {% if _library %}
             {% if can_perm(a, current_user) %}
             <a class="btn ghost sm"
                href="{{ url_for('archives.update_permissions', aid=a.id) }}"
                onclick="shOpen('{{ url_for('archives.update_permissions', aid=a.id, embed=1) }}','档案权限');return false">权限</a>
             {% endif %}
             <a class="btn ghost sm" href="{{ url_for('archives.download', aid=a.id) }}">下载</a>
-            {% if not _library %}
-            <details style="display:inline-block">
+            {% else %}
+            <details>
+              <summary class="btn ghost sm">替换</summary>
+              <form method="post" action="{{ url_for('archives.replace_file', aid=a.id) }}" enctype="multipart/form-data" class="mt8"
+                    onsubmit="return confirm('确认用新文件替换当前档案文件？原分享链接将失效。');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="field"><label>新档案文件</label><input type="file" name="file" required></div>
+                <button class="btn sm mt8" type="submit">确认替换</button>
+              </form>
+            </details>
+            <details>
               <summary class="btn ghost sm">生成下载链接</summary>
               <form method="post" action="{{ url_for('archives.create_share', aid=a.id) }}" class="mt8">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -117,8 +130,6 @@
                 <button class="btn sm mt8" type="submit">生成</button>
               </form>
             </details>
-            {% endif %}
-            {% if not _library %}
             <form method="post" action="{{ url_for('archives.delete', aid=a.id) }}" onsubmit="return confirm('确认作废档案 {{ a.archive_no }}？');" style="display:inline-block">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn link sm danger" type="submit">作废</button>

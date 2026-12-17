@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "shenhui_app"))
 from app import create_app, init_db  # noqa: E402
 from config import DEPT_MANAGER, STAFF, SUPER_ADMIN  # noqa: E402
 from extensions import db  # noqa: E402
-from models import (Archive, Attachment, Dept, FileShare, Role, User)  # noqa: E402
+from models import (Archive, Attachment, Dept, FileShare, OpLog, Role, User)  # noqa: E402
 from services import archive_service as archive_svc  # noqa: E402
 from services import dept_leader_service as leader_svc  # noqa: E402
 
@@ -205,6 +205,110 @@ class TestArchiveWorkbench(ArchiveBase):
         resp = self.upload(client, "非销售部门档案")
         self.assertEqual(resp.status_code, 302)
         self.assertIsNotNone(self.archive_of("非销售部门档案"))
+
+    def test_file_center_and_library_actions_are_split(self):
+        """资料管理只留替换/生成下载链接/作废；业务档案视图保留权限与下载。"""
+        self.upload(self.login(self.staff_a.id), "动作分流档案")
+        arc = self.archive_of("动作分流档案")
+        mgr = self.login(self.mgr1.id)
+
+        center = mgr.get("/archives").get_data(as_text=True)
+        self.assertIn(f'action="/archives/{arc.id}/replace"', center)
+        self.assertIn(">替换</summary>", center)
+        self.assertIn(">生成下载链接</summary>", center)
+        self.assertIn(">作废</button>", center)
+        self.assertNotIn(f'href="/archives/{arc.id}/download"', center,
+                         "资料管理不再提供直接下载（文件名也不应再是下载链接）")
+        self.assertNotIn(f"/archives/{arc.id}/permissions?embed=1", center,
+                         "资料管理不再提供权限调整入口")
+
+        library = mgr.get("/archives/library").get_data(as_text=True)
+        self.assertIn(f"/archives/{arc.id}/permissions?embed=1", library)
+        self.assertIn(f'href="/archives/{arc.id}/download"', library)
+        self.assertIn(">下载</a>", library)
+        self.assertNotIn(f'action="/archives/{arc.id}/replace"', library)
+        self.assertNotIn(f'action="/archives/{arc.id}/share"', library)
+        self.assertNotIn(f'action="/archives/{arc.id}/delete"', library)
+
+    def test_replace_file_keeps_record_and_revokes_old_links(self):
+        owner = self.login(self.staff_a.id)
+        self.upload(owner, "待替换档案")
+        arc = self.archive_of("待替换档案")
+        old_att = archive_svc.active_attachment(arc)
+        before = (
+            arc.archive_no, arc.visibility, arc.perm_download,
+            arc.perm_edit, arc.visible_dept_ids, arc.visible_user_ids,
+        )
+        owner.post(f"/archives/{arc.id}/share", data={"hours": "72", "passcode": ""})
+        old_share = FileShare.query.filter_by(attachment_id=old_att.id).order_by(
+            FileShare.id.desc()).first()
+        self.assertIsNotNone(old_share)
+
+        # 缺文件不破坏当前档案
+        missing = owner.post(f"/archives/{arc.id}/replace",
+                             data={}, content_type="multipart/form-data")
+        self.assertEqual(missing.status_code, 302)
+        db.session.expire_all()
+        self.assertEqual(archive_svc.active_attachment(arc).id, old_att.id)
+
+        replaced = owner.post(
+            f"/archives/{arc.id}/replace",
+            data={"file": (io.BytesIO(b"new-archive-content"), "new-file.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(replaced.status_code, 302)
+        db.session.expire_all()
+        arc = db.session.get(Archive, arc.id)
+        new_att = archive_svc.active_attachment(arc)
+        self.assertNotEqual(new_att.id, old_att.id)
+        self.assertEqual(new_att.original_name, "new-file.pdf")
+        self.assertEqual(
+            (arc.archive_no, arc.visibility, arc.perm_download,
+             arc.perm_edit, arc.visible_dept_ids, arc.visible_user_ids),
+            before,
+            "替换文件不改档案编号、可见范围或权限",
+        )
+        old_row = db.session.get(Attachment, old_att.id)
+        self.assertEqual(old_row.status, "deleted")
+        old_share = db.session.get(FileShare, old_share.id)
+        self.assertEqual(old_share.status, "已失效")
+
+        dl = owner.get(f"/archives/{arc.id}/download")
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl.data, b"new-archive-content")
+        dl.close()
+        old_link = self.app.test_client().post(f"/a/{old_share.token}", data={})
+        self.assertNotEqual(old_link.status_code, 200)
+        log = OpLog.query.filter_by(
+            action="替换档案文件", object_id=arc.archive_no).order_by(
+            OpLog.id.desc()).first()
+        self.assertIsNotNone(log)
+        self.assertIn("new-file.pdf", log.detail)
+
+    def test_replace_requires_edit_permission(self):
+        owner = self.login(self.staff_a.id)
+        resp = owner.post(
+            "/archives/upload",
+            data={
+                "title": "仅上传人可编辑档案", "category": "荣誉资质",
+                "visibility": "all", "perm_edit": "private",
+                "file": (io.BytesIO(b"original"), "original.pdf"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(resp.status_code, 302)
+        arc = self.archive_of("仅上传人可编辑档案")
+        old_att = archive_svc.active_attachment(arc)
+        other = self.login(self.staff_b.id)
+        forbidden = other.post(
+            f"/archives/{arc.id}/replace",
+            data={"file": (io.BytesIO(b"hacked"), "hacked.pdf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(forbidden.status_code, 403)
+        db.session.expire_all()
+        self.assertEqual(archive_svc.active_attachment(arc).id, old_att.id)
+        self.assertEqual(db.session.get(Attachment, old_att.id).status, "active")
 
     def test_invalid_category_and_delete(self):
         client = self.login(self.staff_a.id)

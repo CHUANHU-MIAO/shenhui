@@ -223,14 +223,22 @@ class TestArchiveGranularPermissions(ArchiveBase):
         arc = self.archive_of("抽屉权限档案")
         mgr = self.login(self.mgr1.id)
 
-        list_html = mgr.get("/archives").get_data(as_text=True)
+        center_html = mgr.get("/archives").get_data(as_text=True)
+        self.assertNotIn(f'action="/archives/{arc.id}/permissions"', center_html,
+                         "列表单元格不应再内嵌权限表单")
+        self.assertNotIn("保存权限", center_html,
+                         "列表页不应再出现内嵌的权限保存按钮")
+        self.assertNotIn(f"/archives/{arc.id}/permissions?embed=1", center_html,
+                         "权限调整只保留在业务管理的档案视图")
+        self.assertIn("archivePermRules", center_html)
+        self.assertIn("archive-permissions.js", center_html)
+
+        list_html = mgr.get("/archives/library").get_data(as_text=True)
         self.assertNotIn(f'action="/archives/{arc.id}/permissions"', list_html,
                          "列表单元格不应再内嵌权限表单")
         self.assertNotIn("保存权限", list_html,
                          "列表页不应再出现内嵌的权限保存按钮")
         self.assertIn(f"/archives/{arc.id}/permissions?embed=1", list_html)
-        self.assertIn("archivePermRules", list_html)
-        self.assertIn("archive-permissions.js", list_html)
 
         editor = mgr.get(f"/archives/{arc.id}/permissions?embed=1")
         self.assertEqual(editor.status_code, 200)

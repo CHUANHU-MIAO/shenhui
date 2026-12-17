@@ -104,6 +104,13 @@ class EmployeeAccountTest(unittest.TestCase):
         self.assertIn("已发放账号", body)
         html = self.client.get("/employees").get_data(as_text=True)
         self.assertIn("已发放账号", html)
+        self.assertIn('<td class="actions nowrap">', html,
+                      "员工行操作必须横排，不能挤成竖排")
+        self.assertIn(
+            "margin-right:10px\">办理离职交接</summary>", html,
+            "离职交接入口应与编辑/账号状态在同一行",
+        )
+        self.assertNotIn('<details style="display:inline">', html)
 
     def test_route_without_employee_permission_is_forbidden(self):
         """发放账号属于员工档案写权限，不能绕过模块权限。"""

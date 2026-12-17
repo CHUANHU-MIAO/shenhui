@@ -105,6 +105,28 @@ def upload():
     return redirect(url_for("archives.index"))
 
 
+@bp.route("/archives/<int:aid>/replace", methods=["POST"])
+@login_required
+@module_permission("archive", "edit")
+def replace_file(aid):
+    """资料管理（文件中心）替换档案文件：保留档案记录与权限，旧链接失效。"""
+    try:
+        archive, att = svc.replace_archive_file(
+            aid, request.files.get("file"), current_user
+        )
+    except svc.ArchivePermissionError:
+        abort(403)
+    except svc.ArchiveError as exc:
+        flash(str(exc), "error")
+    else:
+        flash(
+            f"档案「{archive.title}」已替换为 {att.original_name}，"
+            "原下载链接已失效",
+            "success",
+        )
+    return redirect(url_for("archives.index"))
+
+
 @bp.route("/archives/<int:aid>/download")
 @login_required
 @module_permission("archive", "view")
