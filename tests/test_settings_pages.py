@@ -97,6 +97,8 @@ class SettingsPagesTest(unittest.TestCase):
         self.assertIn('aria-label="字段管理业务模块"', html)
         self.assertRegex(html, r'class="stab active"[^>]*>客户档案<')
         self.assertRegex(html, r'class="stab "[^>]*>供应商管理<')
+        self.assertNotIn('<a href="/customers" class="active">', html,
+                         "字段管理页不应把资料管理→客户管理标成当前项")
 
         supplier = self.client.get("/suppliers/fields")
         self.assertEqual(supplier.status_code, 200)
@@ -108,6 +110,7 @@ class SettingsPagesTest(unittest.TestCase):
         cases = {
             "/workbench": [],
             "/settings": ["settings"],
+            "/customers/maintenance": ["biz"],
             "/customers/fields": ["settings"],
             "/suppliers/fields": ["settings"],
             "/admin/roles": ["settings"],
@@ -126,6 +129,18 @@ class SettingsPagesTest(unittest.TestCase):
                 )
                 self.assertEqual(expanded, expected,
                                  f"{path} 应只展开当前一级导航组")
+
+    def test_customer_maintenance_belongs_to_business_group(self):
+        """客户维护虽复用客户列表，但归属业务管理，不能错标到资料管理。"""
+        resp = self.client.get("/customers/maintenance")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        sidebar = html.split('<aside class="sidebar">', 1)[1].split(
+            "</aside>", 1)[0]
+        self.assertIn('<a href="/customers/maintenance" class="active">', sidebar)
+        self.assertNotIn('<a href="/customers" class="active">', sidebar)
+        self.assertIn('data-nav-toggle="biz" aria-expanded="true"', sidebar)
+        self.assertIn('data-nav-toggle="data" aria-expanded="false"', sidebar)
 
     def test_sidebar_subnav_collapses_by_default(self):
         """只有系统设置带二级导航：默认收起，进入设置页或点击父项才展开。"""
