@@ -70,7 +70,7 @@ git -C <项目根> status --short          # 主工作区不得被改动
 
 ## 8. 演练记录：test-sandbox（2026-12-09）
 
-- 项目：`D:\opc\shenhui\shenhui`，主分支 `shenhui1203`，基线 commit `5edd8f7`
+- 项目：`D:\opc\shenhui\shenhui`，主分支 `main`，基线 commit `5edd8f7`
 - worktree：`D:\opc\shenhui\shenhui\.agents\worktrees\test-sandbox`，分支 `test-sandbox`
 - 子智能体：`subagent_codex`（codex-cli 0.174.0，模型 DeepSeek-Flash）；Codex 运行日志确认 `cwd=D:\opc\shenhui\shenhui\.agents\worktrees\test-sandbox`
 - 任务：只读读取 AGENTS.md 开头 H1 标题

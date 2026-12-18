@@ -34,7 +34,7 @@
 | Codex CLI | `codex-cli 0.174.0` | `codex --version` |
 | Claude Code CLI | `2.1.337` | `claude --version` |
 | OpenCode CLI | `v2.4.4` | `opencode --version`（需重定向 XDG 目录，见 §3.3） |
-| 项目 | `D:\opc\shenhui\shenhui`，分支 `shenhui1203`，HEAD `5edd8f7` | `git branch --show-current` / `git log -1` |
+| 项目 | `D:\opc\shenhui\shenhui`，分支 `main`，HEAD `5edd8f7` | `git branch --show-current` / `git log -1` |
 | 规范文件 | `AGENTS.md` 存在（11,080 字节）；无 `CLAUDE.md`、无 `opencode.json` | 项目根目录列表 |
 
 ### 1.2 证据类型
