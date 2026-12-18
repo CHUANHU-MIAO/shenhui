@@ -46,13 +46,14 @@ def nav_group_for_request(path, tab=""):
                 or path.startswith("/crm/transfer-requests")):
             return "todo"
         return "biz"
+    if (path.startswith("/customers/fields")
+            or path.startswith("/suppliers/fields")
+            or path.startswith("/samples/fields")):
+        return "settings"
     if (path.startswith("/samples")
             or path.startswith("/archives/library")
             or path.startswith("/customers/maintenance")):
         return "biz"
-    if (path.startswith("/customers/fields")
-            or path.startswith("/suppliers/fields")):
-        return "settings"
     if (path.startswith("/admin/departments")
             or path.startswith("/admin/handover")
             or path.startswith("/admin/dept-leaders")):
@@ -80,14 +81,15 @@ STATIC_VERSIONS = {
     "css/theme.css": "20261217d",
     "css/responsive.css": "20261214a",
     "js/searchable-select.js": "20261201e",
-    "js/region-picker.js": "20261130a",
+    "js/region-picker.js": "20261218a",
+    "js/product-category-picker.js": "20261218a",
     "js/async-ui.js": "20261217b",
     "js/admin-cards.js": "20261210a",
     "js/command-palette.js": "20261201b",
     "js/echarts.min.js": "5.6.0",
     "js/china.json": "20261208a",
     "js/world.json": "20261217a",
-    "js/crm-map.js": "20261217a",
+    "js/crm-map.js": "20261218a",
     "js/archive-permissions.js": "20261217a",
 }
 

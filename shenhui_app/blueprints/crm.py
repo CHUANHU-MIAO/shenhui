@@ -10,8 +10,8 @@
 from collections import Counter
 from datetime import datetime
 
-from flask import (Blueprint, abort, flash, jsonify, redirect, render_template,
-                   request, session, url_for)
+from flask import (Blueprint, Response, abort, flash, jsonify, redirect,
+                   render_template, request, session, url_for)
 from flask_login import current_user, login_required
 from sqlalchemy import false, or_
 
@@ -1801,6 +1801,17 @@ def _map_params():
     }
 
 
+def _world_map_params():
+    """世界模式的筛选与国家选择（权限与数据范围仍在服务层强制）。"""
+    return {
+        "stage": (request.args.get("stage") or "").strip(),
+        "customer_type": (request.args.get("type") or "").strip(),
+        "biz_segment": (request.args.get("biz_segment") or "").strip(),
+        "dept_id": request.args.get("dept_id", type=int),
+        "country": (request.args.get("country") or "").strip(),
+    }
+
+
 @bp.route("/crm/map")
 @login_required
 @module_permission("customer", "view")
@@ -1811,7 +1822,10 @@ def map_page():
     （不用颜色浓度），入口与数据接口共用同一权限守卫。
     """
     _guard()
-    data = map_svc.build_map_data(current_user, **_map_params())
+    if (request.args.get("mode") or "").strip() == "world":
+        data = map_svc.build_world_data(current_user, **_world_map_params())
+    else:
+        data = map_svc.build_map_data(current_user, **_map_params())
     return render_template("crm_map.html", initial_data=data)
 
 
@@ -1826,10 +1840,7 @@ def map_data():
     _guard()
     if (request.args.get("mode") or "").strip() == "world":
         return jsonify(map_svc.build_world_data(
-            current_user,
-            stage=request.args.get("stage") or "",
-            biz_segment=request.args.get("biz_segment") or "",
-        ))
+            current_user, **_world_map_params()))
     return jsonify(map_svc.build_map_data(current_user, **_map_params()))
 
 
@@ -1843,9 +1854,22 @@ def assistant_page():
     _guard()
     _agent_guard()
     from services import ai_gateway
+    from services import ai_chat_history_service as chat_history
+    selected = None
+    sid = request.args.get("session", type=int)
+    if sid:
+        selected = chat_history.get_session(current_user.id, sid)
+        if selected is None:
+            abort(404)
     # 示例问题里的天数取系统配置（R5-3 默认 30），不在模板里写死数字（D58）
     return render_template("crm_assistant.html", ready=ai_gateway.available(),
-                           stale_days=recycle.stale_days())
+                           stale_days=recycle.stale_days(),
+                           sessions=chat_history.list_sessions(current_user.id),
+                           selected=selected,
+                           selected_id=selected.id if selected else None,
+                           initial_session=(
+                               chat_history.serialize_session(selected)
+                               if selected else None))
 
 
 @bp.route("/crm/assistant/message", methods=["POST"])
@@ -1857,14 +1881,29 @@ def assistant_message():
     _agent_guard()  # §12.5：未授权直接 403，不产生模型调用与费用
     from flask import jsonify
     from services import crm_agent_service as agent
+    from services import ai_chat_history_service as chat_history
     from utils.ai_ocr import AiError
 
     message = (request.form.get("message") or "").strip()
     if not message:
         return jsonify(ok=False, error="请输入问题。")
     import json
+    session_row = None
+    raw_sid = (request.form.get("session_id") or "").strip()
+    if raw_sid:
+        if not raw_sid.isdigit():
+            return jsonify(ok=False, error="历史会话不存在或无权访问"), 404
+        session_row = chat_history.get_session(current_user.id, int(raw_sid))
+        if session_row is None:
+            return jsonify(ok=False, error="历史会话不存在或无权访问"), 404
     try:
-        history = json.loads(request.form.get("history") or "[]")
+        if session_row is not None:
+            # 已保存会话：上下文只认数据库里的该会话消息，不信任前端补传的历史。
+            history = chat_history.history_for_model(session_row)
+        else:
+            history = json.loads(request.form.get("history") or "[]")
+            if not isinstance(history, list):
+                history = []
     except (ValueError, TypeError):
         history = []
     meta = {}
@@ -1874,10 +1913,117 @@ def assistant_message():
         return jsonify(ok=False, error=str(exc))
     except Exception as exc:  # noqa: BLE001
         return jsonify(ok=False, error=f"智能体调用失败：{exc}")
+    if session_row is not None:
+        chat_history.append_turn(session_row, message, reply)
     write_log("客户关系智能体", "客户", None, message[:120],
               operator=current_user.real_name or current_user.username)
     db.session.commit()
-    return jsonify(ok=True, reply=reply)
+    return jsonify(ok=True, reply=reply,
+                   session_id=session_row.id if session_row is not None else None)
+
+
+@bp.route("/crm/assistant/sessions", methods=["POST"])
+@login_required
+@module_permission("assistant", "view")
+def assistant_session_save():
+    """手动保存当前对话：默认不保存，只有本接口才创建历史会话。"""
+    _guard()
+    _agent_guard()
+    from services import ai_chat_history_service as chat_history
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = request.form.to_dict(flat=True)
+    raw_messages = payload.get("messages")
+    if isinstance(raw_messages, str):
+        import json
+        try:
+            raw_messages = json.loads(raw_messages)
+        except (ValueError, TypeError):
+            raw_messages = []
+    try:
+        session_row = chat_history.create_session(
+            current_user.id, raw_messages, title=payload.get("title"))
+    except chat_history.ChatHistoryError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    data = chat_history.serialize_session(session_row)
+    write_log("保存智能助手对话", "智能助手", session_row.id,
+              f"保存 {len(data['messages'])} 条消息")
+    db.session.commit()
+    return jsonify(ok=True, session=data)
+
+
+@bp.route("/crm/assistant/sessions/<int:sid>/delete", methods=["POST"])
+@login_required
+@module_permission("assistant", "view")
+def assistant_session_delete(sid):
+    """逻辑删除当前用户自己的历史会话。"""
+    _guard()
+    _agent_guard()
+    from services import ai_chat_history_service as chat_history
+
+    session_row = chat_history.get_session(current_user.id, sid)
+    if session_row is None:
+        abort(404)
+    title = session_row.title
+    chat_history.delete_session(session_row)
+    write_log("删除智能助手对话", "智能助手", sid, f"删除会话「{title}」")
+    db.session.commit()
+    flash("历史会话已删除", "success")
+    return redirect(url_for("crm.assistant_page"))
+
+
+@bp.route("/crm/assistant/export.md", methods=["POST"])
+@login_required
+@module_permission("assistant", "view")
+def assistant_export_markdown():
+    """把当前对话导出为 Markdown（不保存未保存的对话）。"""
+    _guard()
+    _agent_guard()
+    from services import ai_chat_history_service as chat_history
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = request.form.to_dict(flat=True)
+    session_row = None
+    raw_sid = str(payload.get("session_id") or "").strip()
+    if raw_sid:
+        if not raw_sid.isdigit():
+            return jsonify(ok=False, error="历史会话不存在或无权访问"), 404
+        session_row = chat_history.get_session(current_user.id, int(raw_sid))
+        if session_row is None:
+            return jsonify(ok=False, error="历史会话不存在或无权访问"), 404
+    if session_row is not None:
+        title = session_row.title
+        raw_messages = [
+            {
+                "role": m.role,
+                "content": m.content,
+                "created_at": (m.created_at.strftime("%Y-%m-%d %H:%M:%S")
+                               if m.created_at else ""),
+            }
+            for m in session_row.messages
+        ]
+    else:
+        title = payload.get("title") or ""
+        raw_messages = payload.get("messages")
+        if isinstance(raw_messages, str):
+            import json
+            try:
+                raw_messages = json.loads(raw_messages)
+            except (ValueError, TypeError):
+                raw_messages = []
+    try:
+        markdown = chat_history.render_markdown(
+            title, raw_messages,
+            user_name=current_user.real_name or current_user.username)
+    except chat_history.ChatHistoryError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    resp = Response(markdown, mimetype="text/markdown; charset=utf-8")
+    resp.headers["Content-Disposition"] = (
+        f'attachment; filename="ai-chat-{stamp}.md"')
+    return resp
 
 
 # -------------------------------------------------------------- 离职交接

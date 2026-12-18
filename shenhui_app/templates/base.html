@@ -51,7 +51,10 @@
   {% set _maintenance = request.path.startswith('/customers/maintenance') %}
   {% set _biz_active = _nav_group == 'biz' %}
   {% set _todo_active = _nav_group == 'todo' %}
-  {% set _field_management = request.path.startswith('/customers/fields') or request.path.startswith('/suppliers/fields') %}
+  {% set _field_management = request.path.startswith('/customers/fields') or request.path.startswith('/suppliers/fields') or request.path.startswith('/samples/fields') %}
+  {% set _can_manage_customer_fields = current_user.has_permission('customer', 'edit') %}
+  {% set _can_manage_supplier_fields = current_user.has_permission('supplier', 'edit') %}
+  {% set _can_manage_sample_fields = current_user.has_permission('sample', 'edit') %}
   {% set _admin_department_area = request.path.startswith('/admin/departments') or request.path.startswith('/admin/handover') or request.path.startswith('/admin/dept-leaders') %}
   {% set _data_active = _nav_group == 'data' %}
   {% set _settings_active = _nav_group == 'settings' %}
@@ -149,8 +152,8 @@
     {% if _nav_super %}
     <a href="{{ url_for('settings.settings_page') }}" class="{{ 'active' if request.path.startswith('/settings') and not request.path.startswith('/settings/logs') }}"><span class="tx">系统参数</span></a>
     {% endif %}
-    {% if current_user.has_permission('customer', 'edit') or current_user.has_permission('supplier', 'edit') %}
-    <a href="{{ url_for('custom_fields.list_fields') if current_user.has_permission('customer', 'edit') else url_for('custom_fields.list_supplier_fields') }}" class="{{ 'active' if _field_management }}"><span class="tx">字段管理</span></a>
+    {% if _can_manage_customer_fields or _can_manage_supplier_fields or _can_manage_sample_fields %}
+    <a href="{{ url_for('custom_fields.list_fields') if _can_manage_customer_fields else (url_for('custom_fields.list_supplier_fields') if _can_manage_supplier_fields else url_for('custom_fields.list_sample_fields')) }}" class="{{ 'active' if _field_management }}"><span class="tx">字段管理</span></a>
     {% endif %}
     {% if _nav_super or _nav_dept_admin %}
     <a href="{{ url_for('admin.admin_home') }}" class="{{ 'active' if request.path.startswith('/admin') and not request.path.startswith('/admin/departments') and not request.path.startswith('/admin/handover') }}"><span class="tx">权限设置</span></a>

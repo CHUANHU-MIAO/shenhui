@@ -491,6 +491,7 @@ def _save_sample_mail(instance_id, detail, process_code=""):
 
     existing = SampleMail.query.filter_by(
         process_instance_id=str(instance_id)).first()
+    from services import custom_field_service
     if existing is not None:
         if (source_updated is not None and existing.source_updated_at is not None
                 and source_updated <= existing.source_updated_at):
@@ -499,6 +500,9 @@ def _save_sample_mail(instance_id, detail, process_code=""):
             existing, values, items, decision, raw_tax_no, submitter, process_code,
             source_status, started_at, finished_at, source_updated, field_missing,
             detail, json)
+        # 样品快递自定义字段（2026-12-18）：只同步与钉钉组件同名的基础类型字段；
+        # 不回写钉钉，也不覆盖没有同名组件的手工维护字段。
+        custom_field_service.sync_from_dingtalk(existing.id, detail)
         return "updated"
 
     mail = SampleMail(process_instance_id=str(instance_id), status="待确认")
@@ -508,6 +512,7 @@ def _save_sample_mail(instance_id, detail, process_code=""):
         detail, json, is_new=True)
     db.session.add(mail)
     db.session.flush()
+    custom_field_service.sync_from_dingtalk(mail.id, detail)
     _remember(instance_id, "sample_mail", mail.id)
     return "inserted"
 

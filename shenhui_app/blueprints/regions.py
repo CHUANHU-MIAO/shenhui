@@ -7,7 +7,7 @@
 from flask import Blueprint, jsonify, request
 from flask_login import login_required
 
-from services import region_service
+from services import country_service, region_service
 
 bp = Blueprint("regions", __name__)
 
@@ -16,9 +16,26 @@ bp = Blueprint("regions", __name__)
 @login_required
 def search_region():
     keyword = (request.args.get("q") or "").strip()
+    country = (request.args.get("country") or "").strip()
     try:
         limit = int(request.args.get("limit", 20))
     except (TypeError, ValueError):
         limit = 20
     limit = max(1, min(limit, 50))
+    if country and not country_service.is_china(country):
+        return jsonify({"data": country_service.search_regions(
+            country, keyword, limit)})
     return jsonify({"data": region_service.search(keyword, limit)})
+
+
+@bp.route("/regions/countries/search")
+@login_required
+def search_countries():
+    """国别搜索：支持中文短名、英文名、中文别名与 ISO2 代码。"""
+    keyword = (request.args.get("q") or "").strip()
+    try:
+        limit = int(request.args.get("limit", 20))
+    except (TypeError, ValueError):
+        limit = 20
+    limit = max(1, min(limit, 50))
+    return jsonify({"data": country_service.search_countries(keyword, limit)})

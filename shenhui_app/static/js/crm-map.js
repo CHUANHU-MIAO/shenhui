@@ -48,6 +48,7 @@
       city: f.city || '',
       dept_id: f.dept_id ? String(f.dept_id) : '',
       owner_id: f.owner_id ? String(f.owner_id) : '',
+      country: f.country || '',
       // 复审 P1-5：mode 必须透传保留——世界接口无 filters 字段，
       // 此前响应合并后 state.mode 立即丢失，世界渲染永远不执行
       // 初始化时 state 还没赋值：必须由调用方传入兜底 mode，不能反向读 state。
@@ -123,6 +124,7 @@
       if (state[k]) params.set(k, state[k]);
     });
     if (state.mode === 'world') params.set('mode', 'world');
+    if (state.country) params.set('country', state.country);
     return params.toString();
   }
 
@@ -175,6 +177,14 @@
   }
 
   function renderSummary() {
+    if (state.mode === 'world') {
+      var ws = currentData.summary || {};
+      setText('worldTotal', ws.total || 0);
+      setText('worldCountries', ws.countries || 0);
+      setText('worldRegions', ws.regions || 0);
+      setText('worldUnlabeled', ws.unlabeled || 0);
+      return;
+    }
     var s = currentData.summary || {};
     setText('sumTotal', s.total || 0);
     setText('sumMapped', s.mapped || 0);
@@ -189,6 +199,42 @@
   function setText(id, val) {
     var el = document.getElementById(id);
     if (el) el.textContent = String(val);
+  }
+
+  function setHidden(id, hidden) {
+    var el = document.getElementById(id);
+    if (el) el.hidden = !!hidden;
+  }
+
+  function renderDataStatus() {
+    var box = document.getElementById('crmMapDataStatus');
+    if (!box) return;
+    var msg = (currentData.data_status && currentData.data_status.message) || '';
+    box.hidden = !msg;
+    var textEl = box.querySelector('.muted.small');
+    if (textEl) textEl.textContent = msg;
+  }
+
+  function updateModeUI() {
+    var world = state.mode === 'world';
+    root.setAttribute('data-map-mode', state.mode);
+    setHidden('domesticSummary', world);
+    setHidden('worldSummary', !world);
+    setHidden('mapBlankWrap', world);
+    setHidden('ownerCard', world);
+    setHidden('mapFilterSegmentWrap', world);
+    var chinaHead = document.getElementById('chinaTableHead');
+    var worldHead = document.getElementById('worldTableHead');
+    if (chinaHead) chinaHead.hidden = world;
+    if (worldHead) worldHead.hidden = !world;
+    setText('mapChartTitle', world ? '世界客户分布（按国家气泡）' : '区域密度分布');
+    setText('mapTableTitle', world ? '当前国家客户明细' : '当前区域客户明细');
+    setText('areaPanelTitle', world ? '国家分布（点击查看地区）' : '省级覆盖排行（点击下钻）');
+    setText('deptPanelTitle', world ? '国家内地区分布' : '下钻：部门分布');
+    var btn = document.getElementById('mapModeBtn');
+    if (btn) btn.textContent = world ? '切换到国内地图' : '切换到世界地图';
+    var crumb = document.getElementById('crmMapCrumb');
+    if (crumb && world) crumb.innerHTML = '';
   }
 
   function renderBreadcrumb() {
@@ -352,36 +398,43 @@
     }).join('');
   }
 
-  function renderWorld() {
+  function renderWorldMap() {
     if (!chart || !window.echarts) return;
     var countries = currentData.countries || [];
-    var nameMap = currentData.name_map || {};
-    var total = currentData.total || 0;
-    // 中文国家名 → 世界地图英文国名；未映射的按原样匹配
-    var byEn = {};
-    countries.forEach(function (c) {
-      var en = nameMap[c.name] || c.name;
-      byEn[en] = (byEn[en] || 0) + c.count;
+    // 世界模式不使用颜色浓度：底图统一浅色，仅按经纬度显示国家级气泡。
+    var bubbles = countries.filter(function (c) {
+      return c.has_map && c.lat != null && c.lon != null && c.count > 0;
+    }).map(function (c) {
+      var selected = state.country === c.name;
+      return {
+        name: c.name,
+        countryKey: c.name,
+        value: [Number(c.lon), Number(c.lat), Number(c.count)],
+        size: Math.min(44, Math.max(16, 12 + Math.sqrt(c.count) * 5)),
+        selected: selected,
+        itemStyle: {
+          color: selected ? '#A9823F' : '#1C3358',
+          borderColor: '#FFFFFF',
+          borderWidth: 1.5,
+          shadowBlur: selected ? 14 : 6,
+          shadowColor: selected ? 'rgba(169,130,63,.55)' : 'rgba(28,51,88,.35)',
+        },
+        label: {
+          show: true,
+          position: 'inside',
+          formatter: String(c.count),
+          color: '#FFFFFF',
+          fontSize: 11,
+          fontWeight: 'bold',
+        },
+      };
     });
-    var seriesData = Object.keys(byEn).filter(function (k) { return byEn[k] > 0; })
-      .map(function (en) {
-        return {
-          name: en,
-          value: byEn[en],
-          label: {
-            show: true,
-            position: 'inside',
-            formatter: function () { return byEn[en] + ' 家'; },
-            color: '#0F1E36',
-            fontSize: 12,
-            fontWeight: 'bold',
-          },
-        };
-      });
-    var named = countries.map(function (c) {
-      var en = nameMap[c.name] || c.name;
-      return esc(c.name) + ' ' + c.count;
-    }).join(' · ');
+    var selectedInfo = countries.find(function (c) { return c.name === state.country; });
+    var sub = selectedInfo
+      ? ('已选：' + selectedInfo.name + ' · ' + selectedInfo.count + ' 家' +
+         (selectedInfo.has_map ? '，点击气泡/右侧国家可切换' : '（无地图坐标，无法画气泡）'))
+      : ((currentData.data_status && currentData.data_status.message) ||
+         '气泡大小代表客户数；点击气泡查看该国客户所在地区与明细');
     chart.setOption({
       tooltip: {
         trigger: 'item',
@@ -390,39 +443,136 @@
         borderWidth: 1,
         textStyle: { color: '#0F1E36', fontSize: 13 },
         formatter: function (params) {
-          var val = typeof params.value === 'number' ? params.value : 0;
-          return '<b>' + esc(params.name) + '</b>：<b>' + val + '</b> 家';
+          var d = params.data || {};
+          if (!d.countryKey) return '';
+          return '<b>' + esc(d.name) + '</b>：<b>' + d.value[2] + '</b> 家' +
+            (d.selected ? '<br><span style="color:#A9823F">已选中（再点可取消）</span>' : '');
         },
       },
       title: {
-        text: '国际客户 ' + total + ' 家',
-        subtext: named || '暂无已标注国家的国际客户',
+        text: '世界客户分布 · 气泡大小代表客户数',
+        subtext: sub,
         left: 16,
         top: 12,
         textStyle: { color: '#0F1E36', fontSize: 16, fontWeight: 'bold' },
         subtextStyle: { color: '#4C5A72', fontSize: 12 },
       },
-      visualMap: { show: false },
-      series: [{
-        name: '国际客户分布',
-        type: 'map',
+      geo: {
         map: 'world',
         roam: true,
-        scaleLimit: { min: 1, max: 6 },
+        zoom: 1.2,
+        scaleLimit: { min: 1, max: 8 },
         label: { show: false },
-        emphasis: {
-          label: { show: true, color: '#0F1E36', fontWeight: 'bold' },
-          itemStyle: { areaColor: '#D8B478', borderColor: '#A9823F', borderWidth: 1.2 },
+        itemStyle: { areaColor: '#F3EEE3', borderColor: '#FFFFFF', borderWidth: 0.6 },
+        emphasis: { label: { show: false } },
+      },
+      series: [{
+        name: '海外客户（按国家）',
+        type: 'scatter',
+        coordinateSystem: 'geo',
+        zlevel: 2,
+        symbol: 'circle',
+        symbolSize: function (val, params) {
+          var d = (params && params.data) || {};
+          return d.size || 16;
         },
-        itemStyle: {
-          borderColor: '#FFFFFF',
-          borderWidth: 0.6,
-          areaColor: '#F3EEE3',
-        },
-        data: seriesData,
+        data: bubbles,
+        emphasis: { scale: 1.25 },
       }],
     }, true);
     if (statusEl) statusEl.textContent = '';
+  }
+
+  function renderWorldCountryList() {
+    var el = document.getElementById('areaPanelBody');
+    if (!el) return;
+    var rows = currentData.countries || [];
+    if (!rows.length) {
+      el.innerHTML = '<div class="muted small" style="padding:12px 0">当前筛选条件下暂无海外客户</div>';
+      return;
+    }
+    var maxV = Math.max.apply(null, rows.map(function (r) { return r.count; }).concat([1]));
+    el.innerHTML = rows.map(function (r) {
+      var active = state.country === r.name ? ' is-on' : '';
+      var pct = Math.max(4, Math.round((r.count / maxV) * 100));
+      var noBubble = r.has_map ? '' : ' <small class="muted">（无气泡）</small>';
+      return '<button type="button" class="drill-row' + active + '" data-country="' + esc(r.name) + '">' +
+        '<span class="dr-name">' + esc(r.name) + noBubble + '</span>' +
+        '<span class="dr-bar"><i style="width:' + pct + '%"></i></span>' +
+        '<span class="dr-val num">' + r.count + '</span>' +
+      '</button>';
+    }).join('');
+  }
+
+  function renderWorldRegions() {
+    var el = document.getElementById('deptPanelBody');
+    if (!el) return;
+    var selected = currentData.selected_country || '';
+    setText('deptPanelTitle', '国家内地区分布' + (selected ? ' · ' + selected : ''));
+    if (!selected) {
+      el.innerHTML = '<div class="muted small" style="padding:12px 0;line-height:1.8">点击地图上的国家气泡，或点击右侧「国家分布」中的国家，查看该国客户所在地区与城市。</div>';
+      return;
+    }
+    var rows = currentData.regions || [];
+    if (!rows.length) {
+      el.innerHTML = '<div class="muted small" style="padding:12px 0">该国家在当前筛选条件下没有客户</div>';
+      return;
+    }
+    var maxV = Math.max.apply(null, rows.map(function (r) { return r.count; }).concat([1]));
+    el.innerHTML = rows.map(function (r) {
+      var pct = Math.max(4, Math.round((r.count / maxV) * 100));
+      return '<div class="drill-row" style="cursor:default">' +
+        '<span class="dr-name" title="' + esc(r.name) + '">' + esc(r.name) + '</span>' +
+        '<span class="dr-bar"><i style="width:' + pct + '%"></i></span>' +
+        '<span class="dr-val num">' + r.count + ' <small class="muted">家</small></span>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderWorldCustomers() {
+    var tbody = document.getElementById('crmMapCustomerRows');
+    var countEl = document.getElementById('crmMapCustomerCount');
+    if (!tbody) return;
+    var selected = currentData.selected_country || '';
+    if (!selected) {
+      if (countEl) countEl.textContent = '请点击国家气泡';
+      tbody.innerHTML = '<tr><td colspan="8" class="empty"><p>请点击地图上的国家气泡，或点击右侧国家分布查看该国的地区与客户</p></td></tr>';
+      return;
+    }
+    var list = currentData.customers || [];
+    var total = currentData.customers_total || 0;
+    if (countEl) {
+      countEl.textContent = total > list.length
+        ? ('共 ' + total + ' 家，当前展示前 ' + list.length + ' 家')
+        : ('共 ' + total + ' 家');
+    }
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="empty"><p>该国家在当前筛选条件下没有客户</p></td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (c) {
+      return '<tr>' +
+        '<td class="mono nowrap">' + esc(c.customer_no) + '</td>' +
+        '<td><b><a href="' + esc(c.detail_url) + '">' + esc(c.name) + '</a></b></td>' +
+        '<td class="nowrap"><span class="badge">' + esc(c.stage) + '</span></td>' +
+        '<td class="nowrap">' + esc(c.country) + '</td>' +
+        '<td>' + (c.region ? esc(c.region) : '<span class="muted">未填写地区</span>') + '</td>' +
+        '<td class="nowrap">' + esc(c.dept_name) + '</td>' +
+        '<td class="nowrap">' + esc(c.owner_name) + '</td>' +
+        '<td class="right nowrap"><a href="' + esc(c.detail_url) + '">查看</a></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderWorldAll() {
+    updateModeUI();
+    syncFilterControls();
+    renderSummary();
+    renderDataStatus();
+    renderWorldCountryList();
+    renderWorldRegions();
+    renderWorldCustomers();
+    renderWorldMap();
   }
 
   function renderMap() {
@@ -504,11 +654,13 @@
 
   function renderAll() {
     if (state.mode === 'world') {
-      renderWorld();
+      renderWorldAll();
       return;
     }
+    updateModeUI();
     syncFilterControls();
     renderSummary();
+    renderDataStatus();
     renderBreadcrumb();
     renderBlankProvinces();
     renderAreaList();
@@ -533,6 +685,14 @@
         if (prev) prev.dispose();
         chart = echarts.init(chartDom);
         chart.on('click', function (params) {
+          if (state.mode === 'world') {
+            var d = params && params.data;
+            if (!d || !d.countryKey) return;
+            state.country = state.country === d.countryKey ? '' : d.countryKey;
+            state.owner_id = '';
+            fetchData();
+            return;
+          }
           if (!params || !params.name) return;
           if (state.province === params.name) {
             state.province = '';
@@ -544,7 +704,7 @@
           state.owner_id = '';
           fetchData();
         });
-        renderMap();
+        if (state.mode === 'world') renderWorldMap(); else renderMap();
 
         var onResize = function () {
           if (!document.body.contains(chartDom)) {
@@ -589,7 +749,7 @@
   if (resetBtn) resetBtn.addEventListener('click', function () {
     // 复审 P1-5：重置保留当前地图模式（mode 不清）
     var keepMode = state.mode;
-    state = { stage: '', type: '', segment: '', biz_segment: '', province: '', city: '', dept_id: '', owner_id: '', mode: keepMode };
+    state = { stage: '', type: '', segment: '', biz_segment: '', province: '', city: '', dept_id: '', owner_id: '', country: '', mode: keepMode };
     fetchData();
   });
 
@@ -599,11 +759,11 @@
     // 必须先点省份才生效且每点一次地图重复绑定一个监听）
     modeBtn.addEventListener('click', function () {
       state.mode = state.mode === 'world' ? 'china' : 'world';
-      modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
-      if (state.mode === 'china') {
-        state.province = '';
-        state.city = '';
-      }
+      state.country = '';
+      state.province = '';
+      state.city = '';
+      state.owner_id = '';
+      updateModeUI();
       var echarts = window.echarts;
       if (echarts && chart) {
         (state.mode === 'world' ? loadWorldGeo(echarts) : loadChinaGeo(echarts))
@@ -615,12 +775,19 @@
         fetchData();
       }
     });
-    modeBtn.textContent = state.mode === 'world' ? '返回全国地图' : '切换世界地图';
+    updateModeUI();
   }
 
   root.addEventListener('click', function (e) {
-    var btn = e.target && e.target.closest && e.target.closest('[data-province],[data-city],[data-dept],[data-owner],[data-crumb],[data-clear],[data-zone-pick]');
+    var btn = e.target && e.target.closest && e.target.closest('[data-province],[data-city],[data-dept],[data-owner],[data-crumb],[data-clear],[data-zone-pick],[data-country]');
     if (!btn) return;
+    if (btn.hasAttribute('data-country')) {
+      var country = btn.getAttribute('data-country');
+      state.country = state.country === country ? '' : country;
+      state.owner_id = '';
+      fetchData();
+      return;
+    }
     if (btn.hasAttribute('data-clear')) {
       e.preventDefault();
       var key = btn.getAttribute('data-clear');

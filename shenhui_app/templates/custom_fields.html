@@ -13,14 +13,7 @@
   </div>
 </div>
 
-<nav class="settings-tabs" aria-label="字段管理业务模块">
-  {% if current_user.has_permission('customer', 'edit') %}
-  <a class="stab {{ 'active' if biz == 'customer' }}" href="{{ url_for('custom_fields.list_fields') }}">客户档案</a>
-  {% endif %}
-  {% if current_user.has_permission('supplier', 'edit') %}
-  <a class="stab {{ 'active' if biz == 'supplier' }}" href="{{ url_for('custom_fields.list_supplier_fields') }}">供应商管理</a>
-  {% endif %}
-</nav>
+{% set active_tab = biz %}{% include "_field_tabs.html" %}
 
 <div class="card" data-masterdata-note>
   <h2>维护口径与演示要点</h2>
@@ -29,6 +22,7 @@
     <li>字典维护与字段定义仅系统管理员，或持有「基础字典与自定义字段维护」授权点的授权管理员可操作；普通业务人员只使用，不维护。</li>
     <li>开户行、银行账号、联行行号等银行信息请用自定义字段承载，不写死在客户表；这些信息属敏感信息，上线前需由管理员确认可见范围，必要时再按角色/人员限制可见。</li>
     <li>配置演示顺序：先在字典维护确认通用选项 → 在自定义字段新增字段并选择类型 → 回到客户表单/详情核对显示 → 在客户列表验证筛选/列显示。</li>
+    <li><b>样品快递：</b>自定义字段可用于手工补录、单条记录「扩展字段」维护与台账额外列；钉钉同步为<b>单向拉取</b>，文本 / 多行 / 数字 / 日期 / 单选 / 多选字段只要与钉钉审批组件<b>同名</b>，每次同步审批时会自动取值并覆盖，其他类型以及钉钉模板里没有的字段只在本系统手工维护，不会回写钉钉。</li>
   </ul>
 </div>
 
@@ -47,6 +41,7 @@
             <th style="width:56px">列表</th>
             <th class="right" style="width:64px">已填</th>
             <th style="width:64px">状态</th>
+            {% if biz == 'sample' %}<th style="width:104px">钉钉同步</th>{% endif %}
             {% if can_manage %}<th style="width:130px"></th>{% endif %}
           </tr></thead>
           <tbody>
@@ -59,6 +54,9 @@
               <td>{% if f.show_in_list %}<span class="badge ac">显示</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
               <td class="right num">{{ row.count }}</td>
               <td>{% if f.status == '启用' %}<span class="badge ok">启用</span>{% else %}<span class="badge">停用</span>{% endif %}</td>
+              {% if biz == 'sample' %}
+              <td>{% if f.field_type in dingtalk_sync_types %}<span class="badge ok" title="钉钉审批同步时按字段名称取同名组件的值（单向）">同名同步</span>{% else %}<span class="badge" title="明细/图片/附件只在本地维护，不从钉钉同步">仅本系统</span>{% endif %}</td>
+              {% endif %}
               {% if can_manage %}
               <td class="actions nowrap">
                 <a href="{{ urls.list }}?edit={{ f.id }}">编辑</a>
@@ -75,7 +73,7 @@
               {% endif %}
             </tr>
             {% else %}
-            <tr><td colspan="{{ 7 if can_manage else 6 }}">
+            <tr><td colspan="{{ 6 + (1 if biz == 'sample' else 0) + (1 if can_manage else 0) }}">
               <div class="empty">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M9 10v9"/></svg>
                 <p>还没有自定义字段</p>

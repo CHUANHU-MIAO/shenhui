@@ -32,7 +32,86 @@
       <select name="followup_status">{% for s in followup_statuses %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select>
     </div>
     <div class="field full"><label>备注</label><textarea name="followup_note" rows="2" maxlength="500"></textarea></div>
+    {% if cf_fields %}
+    <div class="field full"><h2 style="margin:6px 0 0">扩展信息 <span class="muted small">按系统设置中的样品快递自定义字段填写</span></h2></div>
+    {% for f in cf_fields %}
+    {% set val = request.form.get(f.field_key, '') %}
+    {% if f.field_type == 'textarea' %}
+    <div class="field full">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <textarea name="{{ f.field_key }}" rows="2" {{ 'required' if f.required }}>{{ val }}</textarea>
+    </div>
+    {% elif f.field_type == 'select' %}
+    <div class="field">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <select name="{{ f.field_key }}" {{ 'required' if f.required }}>
+        <option value="">— 请选择 —</option>
+        {% for opt in f.options %}<option value="{{ opt }}" {{ 'selected' if val==opt }}>{{ opt }}</option>{% endfor %}
+      </select>
+    </div>
+    {% elif f.field_type == 'date' %}
+    <div class="field">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <input type="date" name="{{ f.field_key }}" value="{{ val }}" {{ 'required' if f.required }}>
+    </div>
+    {% elif f.field_type == 'number' %}
+    <div class="field">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <input type="number" step="any" name="{{ f.field_key }}" value="{{ val }}" {{ 'required' if f.required }}>
+    </div>
+    {% elif f.field_type == 'multi_select' %}
+    <div class="field full">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <input type="hidden" name="{{ f.field_key }}" value="">
+      {% set picked = request.form.getlist(f.field_key) %}
+      {% for opt in f.options %}
+      <label style="display:inline-flex;align-items:center;gap:4px;margin:2px 14px 2px 0;font-weight:400">
+        <input type="checkbox" name="{{ f.field_key }}" value="{{ opt }}" {{ 'checked' if opt in picked }}> {{ opt }}
+      </label>
+      {% endfor %}
+    </div>
+    {% elif f.field_type == 'table' %}
+    <div class="field full">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <textarea name="{{ f.field_key }}" data-cf-table rows="3" {{ 'required' if f.required }}
+        placeholder="每行一条：列名: 值 | 列名: 值（也可直接粘贴 JSON 行数组）">{{ val }}</textarea>
+      {% if f.options %}<span class="muted small">列名：{{ f.options|join('、') }}</span>{% endif %}
+    </div>
+    {% else %}
+    <div class="field">
+      <label>{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</label>
+      <input name="{{ f.field_key }}" value="{{ val }}" {{ 'required' if f.required }}>
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% endif %}
     <div class="field full"><button class="btn" type="submit">保存补录记录</button></div>
   </form>
 </div>
+<script>
+(function () {
+  var form = document.querySelector('form.form-grid');
+  if (!form) return;
+  form.addEventListener('submit', function () {
+    form.querySelectorAll('textarea[data-cf-table]').forEach(function (ta) {
+      var text = (ta.value || '').trim();
+      if (!text || text.charAt(0) === '[') return;
+      var rows = [];
+      text.split(/\n+/).forEach(function (line) {
+        var row = {};
+        line.replace(/：/g, ':').split(/[|；;]/).forEach(function (pair) {
+          var i = pair.indexOf(':');
+          if (i > 0) {
+            var key = pair.slice(0, i).trim();
+            var v = pair.slice(i + 1).trim();
+            if (key) row[key] = v;
+          }
+        });
+        if (Object.keys(row).length) rows.push(row);
+      });
+      ta.value = rows.length ? JSON.stringify(rows) : '';
+    });
+  });
+})();
+</script>
 {% endblock %}

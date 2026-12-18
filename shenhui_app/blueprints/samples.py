@@ -31,10 +31,12 @@ from flask_login import current_user, login_required
 from sqlalchemy import or_
 
 from decorators import module_permission
+from domain import custom_field as cf_rules
 from domain import sample as sample_rules
 from domain.context import GM, SUPER
 from extensions import db
 from models import SampleCommunication, SampleMail, SampleReconcileLog
+from services import custom_field_service
 from services import dingtalk_sync_service as sync_svc
 from services import sample_service
 from utils.audit import write_log
@@ -119,6 +121,9 @@ def _list_context(ctx):
     rows = query.offset(
         (page_num - 1) * sample_service.PER_PAGE
     ).limit(sample_service.PER_PAGE).all()
+    cf_cols = custom_field_service.list_fields(custom_field_service.BIZ_SAMPLE)
+    cf_map = custom_field_service.values_map(
+        custom_field_service.BIZ_SAMPLE, [r.id for r in rows])
     base_args = {
         key: value for key, value in request.args.items()
         if key != "page" and value
@@ -137,6 +142,12 @@ def _list_context(ctx):
         "followup_statuses": FOLLOWUP_STATUSES,
         "can_link": current_user.has_permission("customer", "edit"),
         "can_followup": current_user.has_permission("customer", "edit"),
+        "can_edit_sample": current_user.has_permission("sample", "edit"),
+        "cf_cols": cf_cols,
+        "cf_map": cf_map,
+        "has_sample_fields": bool(
+            custom_field_service.definitions(custom_field_service.BIZ_SAMPLE,
+                                             only_enabled=True)),
         "can_reconcile": ctx.role in (GM, SUPER),
         "reminder_count": len(sample_service.pending_reminders(current_user, ctx)),
         "back_url": request.full_path.rstrip("?"),
@@ -237,6 +248,63 @@ def manual_create():
         "sample_manual.html",
         followup_statuses=FOLLOWUP_STATUSES,
         candidates=sample_service.candidate_customers(ctx, ""),
+        cf_fields=[
+            f for f in custom_field_service.form_fields(custom_field_service.BIZ_SAMPLE)
+            if f.field_type not in cf_rules.FILE_TYPES
+        ],
+    )
+
+
+@bp.route("/samples/<int:sid>/fields", methods=["GET", "POST"])
+@login_required
+@module_permission("sample", "edit")
+def edit_sample_fields(sid):
+    """单条样品记录的扩展字段：查看 / 维护自定义字段值。
+
+    数据范围沿用样品台账口径（看不到的记录 404）；必填/类型/选项全部走
+    ``custom_field_service`` 与客户、供应商同一套服务端校验。图片与附件字段
+    由独立上传端点维护（见 ``attachments.upload_sample_field_attachment``）。
+    """
+    ctx = _ctx()
+    row = _scoped_sample_or_404(sid, ctx)
+    all_fields = custom_field_service.definitions(custom_field_service.BIZ_SAMPLE)
+    editable = [f for f in all_fields if f.field_type not in cf_rules.FILE_TYPES]
+    next_url = (request.values.get("next") or "").strip()
+    if not next_url.startswith("/samples") or next_url.startswith("//"):
+        next_url = url_for("samples.list_samples")
+    if request.method == "POST":
+        try:
+            cleaned = custom_field_service.clean_values(editable, request.form)
+            changed = custom_field_service.save_values(
+                custom_field_service.BIZ_SAMPLE, sid,
+                fields=editable, cleaned=cleaned)
+        except custom_field_service.FieldError as exc:
+            db.session.rollback()
+            flash(exc.message, "error")
+        else:
+            labels = [f.label for f in editable if f.field_key in cleaned]
+            write_log(
+                "更新样品自定义字段", "样品快递", row.process_instance_id,
+                f"保存扩展字段（{changed} 项有变化）：" + ("、".join(labels) or "无"),
+            )
+            db.session.commit()
+            flash("扩展字段已保存", "success")
+            return redirect(next_url)
+    display = {
+        item[4]: {"shown": item[1], "type": item[2], "data": item[3]}
+        for item in custom_field_service.display_rows(
+            custom_field_service.BIZ_SAMPLE, sid, all_fields)
+    }
+    return render_template(
+        "sample_fields.html",
+        row=row,
+        fields=all_fields,
+        editable_fields=editable,
+        file_fields=[f for f in all_fields if f.field_type in cf_rules.FILE_TYPES],
+        form_values=custom_field_service.form_values(
+            custom_field_service.BIZ_SAMPLE, sid, all_fields),
+        display=display,
+        next_url=next_url,
     )
 
 

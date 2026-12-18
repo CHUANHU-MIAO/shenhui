@@ -233,6 +233,27 @@ class TestCoownerWhitelistSuccess(CoownerEditBase):
         self.assertEqual(fresh.owner_id, u["u_owner"].id)
         self.assertGreater(OpLog.query.count(), before, "关键写操作必须写 op_logs")
 
+    def test_coowner_can_edit_country_and_region_with_validation(self):
+        """2026-12-18：地区改为国别联动后，协办人可同时改国别与地区，但仍走跨国校验。"""
+        u = self.users()
+        c = self.customer("W002", u["u_owner"], with_coowner=u["u_co"])
+        client = self._login("u_co")
+        resp = client.post(f"/customers/{c.id}/edit", data=self.edit_form(
+            c, country="美国", region="Los Angeles"))
+        self.assertEqual(resp.status_code, 302)
+        fresh = self.fresh(c.id)
+        self.assertEqual(fresh.country, "美国")
+        self.assertEqual(fresh.market, "国际")
+        self.assertEqual(fresh.region, "加利福尼亚州 · Los Angeles")
+
+        resp = client.post(f"/customers/{c.id}/edit", data=self.edit_form(
+            c, country="美国", region="河北省"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("不属于所选国别", resp.get_data(as_text=True))
+        again = self.fresh(c.id)
+        self.assertEqual(again.country, "美国")
+        self.assertEqual(again.region, "加利福尼亚州 · Los Angeles")
+
 
 # ------------------------------------------------ 2. 非白名单字段：整次拒绝、零写库
 
@@ -342,7 +363,7 @@ class TestStrangerStillDenied(CoownerEditBase):
 class TestFilterHelper(CoownerEditBase):
     def test_whitelist_constant_is_expected(self):
         self.assertEqual(set(WHITELIST),
-                         {"industry", "region", "region_code", "type",
+                         {"industry", "country", "region", "region_code", "type",
                           "address", "remark"})
 
     def test_filter_splits_allowed_and_rejected_ignoring_unchanged(self):

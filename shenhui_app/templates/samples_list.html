@@ -12,6 +12,7 @@
   </div>
   <div class="act">
     <a class="btn ghost" href="{{ url_for('samples.reminders') }}">状态提醒{% if reminder_count %} · {{ reminder_count }}{% endif %}</a>
+    {% if can_edit_sample %}<a class="btn ghost" href="{{ url_for('custom_fields.list_sample_fields') }}">字段设置</a>{% endif %}
     {% if can_followup %}<a class="btn" href="{{ url_for('samples.manual_create') }}">手工补录</a>{% endif %}
     {% if can_reconcile %}
     <form method="post" action="{{ url_for('samples.rematch_unlinked') }}" style="display:inline"
@@ -75,6 +76,7 @@
       <th style="width:90px">审批状态</th>
       <th style="width:150px">处理状态 / 持续标注</th>
       <th style="width:150px">发起 / 完成</th>
+      {% for f in cf_cols %}<th style="width:120px" title="{{ f.label }}">{{ f.label }}</th>{% endfor %}
       <th style="width:82px"></th>
     </tr></thead>
     <tbody>
@@ -145,14 +147,21 @@
           {{ r.started_at.strftime('%Y-%m-%d %H:%M') if r.started_at else '—' }}<br>
           {{ r.finished_at.strftime('%Y-%m-%d %H:%M') if r.finished_at else '—' }}
         </td>
+        {% for f in cf_cols %}
+        {% set cell = cf_map.get(r.id, {}).get(f.field_key, '') %}
+        <td>{% if cell %}{{ cell }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        {% endfor %}
         <td class="actions nowrap">
           {% if can_link %}
           <a href="{{ url_for('samples.link_sample', sid=r.id) }}">{{ '改关联' if r.customer_id else '关联客户' }}</a>
           {% endif %}
+          {% if can_edit_sample %}
+          <a href="{{ url_for('samples.edit_sample_fields', sid=r.id, next=back_url) }}">扩展字段</a>
+          {% endif %}
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="10">
+      <tr><td colspan="{{ 10 + cf_cols|length }}">
         <div class="empty">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17.5" cy="18" r="1.6"/></svg>
           <p>没有符合条件的样品快递记录</p>

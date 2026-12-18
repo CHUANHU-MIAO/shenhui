@@ -455,10 +455,22 @@ def create_manual(data, actor, ctx=None):
     """
     from datetime import datetime
     from models import Dept
+    from domain import custom_field as cf_rules
+    from services import custom_field_service
 
     sample_name = (data.get("sample_name") or "").strip()
     if not sample_name:
         raise ValueError("样品名称必填")
+    # 样品快递自定义字段（2026-12-18）：随手工补录同一事务写入。
+    # 图片/附件需要先有样品记录 ID，保存后到「扩展字段」页上传。
+    cf_fields = [
+        f for f in custom_field_service.form_fields(custom_field_service.BIZ_SAMPLE)
+        if f.field_type not in cf_rules.FILE_TYPES
+    ]
+    try:
+        cf_cleaned = custom_field_service.clean_values(cf_fields, data)
+    except custom_field_service.FieldError as exc:
+        raise ValueError(exc.message) from None
     customer = None
     customer_id = (data.get("customer_id") or "").strip()
     if customer_id.isdigit():
@@ -507,6 +519,10 @@ def create_manual(data, actor, ctx=None):
     )
     db.session.add(row)
     db.session.flush()
+    if cf_fields:
+        custom_field_service.save_values(
+            custom_field_service.BIZ_SAMPLE, row.id,
+            fields=cf_fields, cleaned=cf_cleaned)
     write_log(
         "手工补录样品", "样品快递", row.process_instance_id,
         f"来源：手工添加；样品：{sample_name}；客户：{row.customer_name or '未关联'}",

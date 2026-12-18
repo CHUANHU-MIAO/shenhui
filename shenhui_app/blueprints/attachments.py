@@ -50,6 +50,20 @@ def attachment_guard(att, action="view"):
         ):
             abort(403)
         return att
+    if att.biz_type == "sample":
+        # 2026-12-18：样品快递自定义「图片/附件」字段。权限与数据范围沿用样品台账
+        # （sample:view/edit + ledger_query），看不到的记录一律 404。
+        from models import SampleMail
+        from services import sample_service
+        from utils.context_factory import build_permission_context
+        if not current_user.has_permission("sample", action):
+            abort(403)
+        ctx = build_permission_context(current_user)
+        visible = sample_service.ledger_query(ctx).filter(
+            SampleMail.id == att.biz_id).first()
+        if visible is None:
+            abort(404)
+        return att
     biz_model = BIZ_MODELS.get(att.biz_type)
     if biz_model is None or not current_user.has_permission(att.biz_type, action):
         abort(403)
@@ -132,3 +146,55 @@ def delete(aid):
     db.session.commit()
     flash("附件已移入回收站", "success")
     return redirect(request.form.get("back") or "/")
+
+
+@bp.route("/attachment/custom-field/sample/<int:sid>/<field_key>", methods=["POST"])
+@login_required
+def upload_sample_field_attachment(sid, field_key):
+    """2026-12-18：样品快递自定义「图片/附件」字段上传。
+
+    记录可见范围走 ``sample_service.ledger_query``；字段必须启用且是图片/附件类型。
+    附件与字段值同事务提交，下载/预览走通用端点并按 biz_type=sample 再判范围。
+    """
+    from domain import custom_field as cf_rules
+    from models import SampleMail
+    from repositories import custom_field_repo as cf_repo
+    from services import custom_field_service as cf_svc
+    from services import sample_service
+    from utils.attachments import save_attachment
+    from utils.context_factory import build_permission_context
+
+    if not current_user.has_permission("sample", "edit"):
+        abort(403)
+    ctx = build_permission_context(current_user)
+    row = sample_service.ledger_query(ctx).filter(SampleMail.id == sid).first()
+    if row is None:
+        abort(404)
+    field = next(
+        (f for f in cf_repo.list_fields("sample", only_enabled=True)
+         if f.field_key == field_key and f.field_type in cf_rules.FILE_TYPES),
+        None,
+    )
+    if field is None:
+        abort(404)
+    next_url = (request.form.get("next") or "").strip()
+    if not next_url.startswith("/samples") or next_url.startswith("//"):
+        next_url = url_for("samples.edit_sample_fields", sid=sid)
+    att = save_attachment(
+        request.files.get("file"), "sample", sid, current_user.id,
+        row.applicant_dept or None,
+    )
+    if att is None:
+        flash("未选择文件", "error")
+        return redirect(next_url)
+    short_label = (request.form.get("short_label") or "").strip()[:64]
+    if short_label:
+        att.short_label = short_label
+    db.session.flush()
+    cf_svc.append_attachment_value(
+        sid, field, att.id, actor=current_user, biz_type="sample")
+    write_log("上传附件", "样品快递", row.process_instance_id,
+              short_label or att.original_name)
+    db.session.commit()
+    flash("文件已上传并关联到该字段", "success")
+    return redirect(next_url)

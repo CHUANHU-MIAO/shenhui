@@ -45,10 +45,7 @@ FORM_FIELDS = [
     # 0032 产品大类（2026-12-16）：只作客户分类筛分选项（客户答复 §三-10），
     # 不作为成交统计口径；后续合同功能上线再考虑与成交记录映射。
     "product_category",
-    # 0029 市场维度（2026-12-16）：国内/国际 + 国际客户的国家/地区。
-    # 「登记为国际客户」勾选框由 form_data 读为 international=1，服务层据此
-    # 派生 market（勾选强制国际；未勾选一律国内——地区选择器只有国内区划，
-    # 正好满足「国内地区 = 国内客户」的自动判定）。
+    # 市场维度：国内/国际由国别派生（2026-12-18 起取消国际客户勾选框）。
     "market", "country",
     "level", "status", "owner_id", "dept_id", "address", "remark",
     # R1-6：建档即判「成交」时必须同时提交成交日期与判定依据（服务端强制校验）。
@@ -70,8 +67,13 @@ def form_data():
     data["dept_id"] = int(data["dept_id"]) if data["dept_id"].isdigit() else None
     # 双身份开关：表单没勾即 False（服务层据此解除关联）
     data["also_supplier"] = request.form.get("also_supplier") == "1"
-    # 0029：登记为国际客户勾选框（虚拟键，不落列；服务层派生 market）
-    data["international"] = request.form.get("international") == "1"
+    # 2026-12-18 产品大类：表单是否已确认「把新填的产品大类加入字段选项」
+    data["confirm_add_product_category"] = (
+        request.form.get("confirm_add_product_category") == "1")
+    # 兼容旧缓存表单（旧页面仍可能提交 international）：新表单不渲染该勾选框，
+    # market 由 country 在服务层派生。只有旧页面显式带键时才透传。
+    if "international" in request.form:
+        data["international"] = request.form.get("international") == "1"
     # A4 二次确认标记：表单路径恒定带上这个键（未勾选为空），服务层据此拦截
     # 关键字段变更；直接调用服务的旧调用方不带该键，行为不变。
     data["confirm"] = "1" if request.form.get("confirm") == "1" else ""
@@ -169,6 +171,7 @@ def can_attach_scope(customer):
 def render_form(customer=None, data=None, confirm_key_change=False,
                 relation_preview=None, relation_error=None):
     from services import custom_field_service
+    from services import product_category_service
     data = dict(data or {})
     # 编辑时把主联系人回填到表单（建档/编辑页的联系人字段，D30 电话查重的输入源）
     if customer is not None and "contact_phone" not in data:
@@ -179,6 +182,18 @@ def render_form(customer=None, data=None, confirm_key_change=False,
             data["contact_wechat"] = primary.wechat or ""
             data["contact_other"] = primary.other_contact or ""
     get = lambda key, default="": data.get(key, getattr(customer, key, None) or default)
+    # 国别回显：新表单默认中国；编辑旧国内客户（country 为空）也回显中国；
+    # 历史国际客户未标国别的保持空，提醒补选。
+    from services import country_service
+    if data.get("country"):
+        country_value = data["country"]
+    elif customer is not None and (
+            "country" not in data
+            or ((customer.market or "") == "国际"
+                and not (customer.country or "").strip())):
+        country_value = country_service.customer_country_value(customer)
+    else:
+        country_value = "中国"
     prefix = f"KH-{date.today().year}-"
     from services import party_service
     linked = party_service.supplier_of(customer) if customer else None
@@ -196,6 +211,8 @@ def render_form(customer=None, data=None, confirm_key_change=False,
     dept_label = customer.dept.name if (customer is not None and customer.dept) else ""
     # A3：协办人编辑态 —— 只白名单字段可编辑，其余 render 为只读（模板据此收口）。
     coowner_mode = bool(customer is not None and coowner_can_edit(customer))
+    product_category_current = (
+        (customer.product_category or "") if customer is not None else "")
     return render_template(
         "customer_form.html",
         customer=customer,
@@ -222,6 +239,9 @@ def render_form(customer=None, data=None, confirm_key_change=False,
         relation_count=relation_svc.count_active(customer) if customer else 0,
         relation_preview=relation_preview,
         relation_error=relation_error,
+        country_value=country_value,
+        product_category_data=product_category_service.picker_data(
+            product_category_current),
     )
 
 

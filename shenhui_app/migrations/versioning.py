@@ -72,7 +72,9 @@ CUSTOMER_MARKET_REVISION = "0029_customer_market"
 MATERIALIZE_PRIMARY_REVISION = "0030_materialize_primary_role"
 USER_ROLES_CASCADE_REVISION = "0031_user_roles_fk_cascade"
 REQUIREMENT_BATCH2_REVISION = "0032_requirement_batch2"
-HEAD_REVISION = REQUIREMENT_BATCH2_REVISION
+AI_CHAT_HISTORY_REVISION = "0033_ai_chat_history"
+PRODUCT_CATEGORY_REVISION = "0034_product_categories"
+HEAD_REVISION = PRODUCT_CATEGORY_REVISION
 
 # create_all / 旧 init_db 库的 stamp 锚点：**最后一个只含 DDL 的 revision**。
 # 这类库的结构已等于 head，但 stamp 不执行 upgrade()，链尾的纯数据修订会被跳过
@@ -125,6 +127,8 @@ STAMP_SAFE_IDEMPOTENT_REVISIONS = frozenset({
     MATERIALIZE_PRIMARY_REVISION,  # 0030_materialize_primary_role
     USER_ROLES_CASCADE_REVISION,  # 0031_user_roles_fk_cascade
     REQUIREMENT_BATCH2_REVISION,  # 0032_requirement_batch2
+    AI_CHAT_HISTORY_REVISION,     # 0033_ai_chat_history
+    PRODUCT_CATEGORY_REVISION,    # 0034_product_categories
 })
 
 # head 建立的部分唯一索引：stamp head 前必须已经存在，否则说明库的
@@ -548,6 +552,20 @@ def plan_migration(probe: SchemaProbe, script) -> tuple[str, str]:
                     "库停在 0026，执行 0027 的角色权限模型：建 role_permissions / "
                     "user_roles（幂等建表）并按预设角色回填权限基线、"
                     "按主角色回填成员角色分配（NOT EXISTS 幂等）",
+                )
+            if probe.revision == REQUIREMENT_BATCH2_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0032，执行 0033 的智能助手手动保存历史会话："
+                    "幂等建表 ai_chat_sessions / ai_chat_messages 及索引"
+                    "（不改既有 ai_conversations 审计表）",
+                )
+            if probe.revision == AI_CHAT_HISTORY_REVISION:
+                return (
+                    "upgrade",
+                    "库停在 0033，执行 0034 的产品大类选项目录：幂等建表 "
+                    "product_categories 及索引，并把存量客户的 product_category "
+                    "去重回填为「存量数据」",
                 )
             if probe.revision == HEAD_REVISION:
                 _require_full_metadata(probe)

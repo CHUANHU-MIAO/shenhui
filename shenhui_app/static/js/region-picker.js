@@ -1,4 +1,4 @@
-/* 地区选择器：给 <input data-region-picker> 加全国省/市/区县候选面板。
+/* 地区/国别选择器：给 <input data-region-picker> 加全国省/市/区县候选面板。
  *
  * 为什么不用 <datalist>：
  *   浏览器原生 datalist 只有前缀/子串匹配，中文里搜"肥乡"能中、搜"河北 肥乡"不行，
@@ -6,7 +6,13 @@
  *   这里改成按需请求 /regions/search，输入框本身仍是普通 input：
  *   提交语义、手填任意文本、历史自由文本全部不变。
  *
- * 用法：<input name="region" data-region-picker>
+ * 2026-12-18 国别联动：
+ *   - <input data-country-picker> 使用 /regions/countries/search（中文短名/英文名/代码）；
+ *   - 地区输入可加 data-country-source="#countryInput"，检索时把当前国别带到
+ *     /regions/search?country=...；非中国由服务端返回该国州省/城市；
+ *   - 切换国别后的清空/显示联动由客户表单内联脚本负责。
+ *
+ * 用法：<input name="region" data-region-picker data-country-source="#countryInput">
  */
 (function () {
   'use strict';
@@ -18,6 +24,10 @@
     if (!input || input.dataset.rpReady === '1') return;
     input.dataset.rpReady = '1';
     input.setAttribute('autocomplete', 'off');
+    var isCountry = input.hasAttribute('data-country-picker');
+    var endpoint = isCountry ? '/regions/countries/search' : ENDPOINT;
+    var sourceSel = input.getAttribute('data-country-source') || '';
+    var sourceInput = sourceSel ? document.querySelector(sourceSel) : null;
 
     var wrap = document.createElement('div');
     wrap.className = 'rp-wrap';
@@ -52,7 +62,7 @@
       input.focus();
     }
 
-    function render(list, keyword) {
+    function render(list, keyword, emptyText) {
       panel.innerHTML = '';
       rows = list || [];
       active = -1;
@@ -60,7 +70,7 @@
       if (!rows.length) {
         var empty = document.createElement('div');
         empty.className = 'rp-empty';
-        empty.textContent = keyword ? '没有匹配的地区，可直接手填' : '';
+        empty.textContent = emptyText || (keyword ? '没有匹配的地区，可直接手填' : '');
         panel.appendChild(empty);
         panel.hidden = false;
         return;
@@ -104,7 +114,16 @@
 
     function query(keyword) {
       var mine = ++seq;
-      fetch(ENDPOINT + '?q=' + encodeURIComponent(keyword) + '&limit=20', {
+      var url = endpoint + '?q=' + encodeURIComponent(keyword) + '&limit=20';
+      if (!isCountry && sourceInput) {
+        var country = (sourceInput.value || '').trim();
+        if (!country) {
+          render([], keyword, '请先选择国别');
+          return;
+        }
+        url += '&country=' + encodeURIComponent(country);
+      }
+      fetch(url, {
         credentials: 'same-origin',
         headers: { 'X-Requested-With': 'fetch' },
       }).then(function (resp) {
@@ -153,6 +172,16 @@
       // 等一帧再关：点面板项的 mousedown 已经 preventDefault，这里只是兜底
       setTimeout(close, 130);
     });
+
+    input.addEventListener('focus', function () {
+      if (isCountry || input.value.trim()) return;
+      var country = sourceInput ? (sourceInput.value || '').trim() : '';
+      if (country && country !== '中国') query('');
+    });
+
+    if (sourceInput) {
+      sourceInput.addEventListener('change', close);
+    }
   }
 
   function init() {

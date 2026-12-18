@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}产品大类{% endblock %}
+{% block crumb %}<span>系统设置</span><i>/</i><b>字段管理</b><i>/</i><b>产品大类</b>{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>产品大类</h1>
+    <div class="sub">维护客户登记时可选择的产品大类；业务员填写目录里没有的新值时，确认后会加入本页并记录是谁添加的。</div>
+  </div>
+  <div class="act">
+    <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">返回客户档案</a>
+  </div>
+</div>
+
+{% set active_tab = 'product_category' %}{% include "_field_tabs.html" %}
+
+<div class="card" data-masterdata-note>
+  <h2>维护口径</h2>
+  <ul class="muted small" style="line-height:1.8;margin:0;padding-left:20px">
+    <li><b>业务员登记/编辑客户：</b>产品大类输入框支持输入关键词模糊搜索，从下拉候选中选择；也可以直接填写目录里没有的新值，离开输入框或提交保存时会弹出确认，确认后自动增加到本页，添加人记录为当前业务员。</li>
+    <li><b>管理员：</b>可在本页直接新增、重命名、停用/启用或删除未被客户使用的选项。重命名会同步已填该值的客户，避免筛选项脱节。</li>
+    <li><b>停用：</b>停用后不再出现在业务员登记时的搜索候选中，但历史客户已经填写的值保留不变。</li>
+    <li><b>产品大类只作客户分类筛分</b>（客户列表、公共客户池），不作为成交统计口径；与国别/市场（国内/国际）是两个独立维度。</li>
+  </ul>
+</div>
+
+<div class="two-col">
+  <div>
+    <div class="card flush">
+      <div class="card-head">
+        <h2>已配置 {{ rows|length }} 个产品大类</h2>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr>
+            <th style="min-width:150px">产品大类</th>
+            <th style="width:96px">添加人</th>
+            <th style="width:92px">来源</th>
+            <th style="width:120px">添加时间</th>
+            <th class="right" style="width:64px">已用客户</th>
+            <th style="width:64px">状态</th>
+            {% if can_manage %}<th style="width:130px"></th>{% endif %}
+          </tr></thead>
+          <tbody>
+            {% for row in rows %}
+            <tr class="{{ 'is-off' if row.status != '启用' }}">
+              <td><b>{{ row.name }}</b></td>
+              <td>{{ row.created_by_name or '—' }}</td>
+              <td><span class="badge {{ 'gold' if row.source == '业务员新增' else 'ok' if row.source == '管理员维护' else '' }}">{{ row.source }}</span></td>
+              <td class="nowrap sub2">{{ row.created_at.strftime('%Y-%m-%d %H:%M') if row.created_at else '—' }}</td>
+              <td class="right num">{{ counts.get(row.name, 0) }}</td>
+              <td>{% if row.status == '启用' %}<span class="badge ok">启用</span>{% else %}<span class="badge">停用</span>{% endif %}</td>
+              {% if can_manage %}
+              <td class="actions nowrap">
+                <a href="{{ url_for('custom_fields.list_product_categories') }}?edit={{ row.id }}">编辑</a>
+                <form method="post" action="{{ url_for('custom_fields.toggle_product_category', pid=row.id) }}" style="display:inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn link sm" type="submit">{{ '停用' if row.status == '启用' else '启用' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('custom_fields.delete_product_category', pid=row.id) }}" style="display:inline"
+                      onsubmit="return confirm('删除产品大类「{{ row.name }}」？仅未被客户使用的选项可删除；已使用的请改为停用。');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn link sm" type="submit" style="color:var(--danger)">删除</button>
+                </form>
+              </td>
+              {% endif %}
+            </tr>
+            {% else %}
+            <tr><td colspan="{{ 7 if can_manage else 6 }}">
+              <div class="empty">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M9 10v9"/></svg>
+                <p>还没有产品大类</p>
+              </div>
+            </td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    {% if can_manage %}
+    <form method="post" class="card"
+          action="{{ url_for('custom_fields.edit_product_category', pid=editing.id) if editing else url_for('custom_fields.create_product_category') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <h2>{{ '编辑产品大类' if editing else '新增产品大类' }}
+        {% if editing %}<a class="btn link sm" style="float:right" href="{{ url_for('custom_fields.list_product_categories') }}">取消编辑</a>{% endif %}
+      </h2>
+      <div class="field"><label>产品大类名称 <span class="req">*</span></label>
+        <input name="name" value="{{ editing.name if editing else '' }}" required maxlength="64" placeholder="如：检测服务">
+      </div>
+      {% if editing %}
+      <p class="muted small">重命名会把已填旧名称的客户同步改成新名称；添加人保持为「{{ editing.created_by_name or '—' }}」。</p>
+      {% else %}
+      <p class="muted small">管理员直接新增的选项来源记为「{{ source_admin }}」，添加人为当前登录账号。</p>
+      {% endif %}
+      <div class="fcatch" style="margin:14px -20px -20px;border-radius:0 0 var(--r-m) var(--r-m)">
+        <button class="btn" type="submit">{{ '保存修改' if editing else '添加产品大类' }}</button>
+      </div>
+    </form>
+    {% else %}
+    <div class="card">
+      <h2>产品大类由业务员登记新增或管理员维护</h2>
+      <p class="muted small">你可以查看现有选项；新增/编辑/启停/删除由系统管理员或字段授权管理员操作。</p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

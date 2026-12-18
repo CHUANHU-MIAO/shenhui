@@ -1386,6 +1386,28 @@ class CustomFieldValue(db.Model):
     )
 
 
+class ProductCategory(db.Model):
+    """产品大类选项（2026-12-18）：字段管理独立页签，记录添加人。
+
+    ``customers.product_category`` 仍保存名称文本（旧筛选/导出口径不变）；
+    本表是可选项目录：管理员在字段管理维护，业务员登记客户时填写了目录外
+    的新值并确认后也会自动加入，``created_by_name`` 记录是谁添加的。
+    """
+    __tablename__ = "product_categories"
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(64), nullable=False, unique=True)
+    status = db.Column(db.String(16), nullable=False, default="启用", index=True)
+    source = db.Column(db.String(16), nullable=False, default="管理员维护")
+    created_by_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    created_by_name = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+    created_by = db.relationship("User")
+
+
 # ---------------------------------------------------------------- CRM：客户资产流转
 # 需求一~六：绑定/移交/认领/释放/锁定全部留痕；流水表只增不改，可追溯。
 
@@ -1931,3 +1953,52 @@ class AiAction(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.now)
 
     conversation = db.relationship("AiConversation")
+
+
+# ------------------------------------------------- 智能助手「手动保存」历史会话（2026-12-18）
+
+class AiChatSession(db.Model):
+    """用户手动保存的智能助手历史会话。
+
+    默认聊天不落库；只有用户在聊天窗口显式点「保存对话」才写入本表。
+    历史会话仅 ``user_id`` 本人可见，删除采用逻辑删除（``is_deleted``）。
+    与此前未启用的 ``ai_conversations`` 审计表相互独立，避免破坏既有结构。
+    """
+    __tablename__ = "ai_chat_sessions"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    title = db.Column(db.String(120), nullable=False)
+    is_deleted = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(
+        db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+    user = db.relationship("User")
+    messages = db.relationship(
+        "AiChatMessage", back_populates="session",
+        cascade="all, delete-orphan", order_by="AiChatMessage.id")
+
+    __table_args__ = (
+        db.Index("ix_ai_chat_sessions_user_updated", "user_id", "updated_at"),
+    )
+
+
+class AiChatMessage(db.Model):
+    """手动保存会话里的一条用户/助手消息（按时间顺序追加）。"""
+    __tablename__ = "ai_chat_messages"
+    id = db.Column(db.Integer, primary_key=True)
+    session_id = db.Column(
+        db.Integer,
+        db.ForeignKey("ai_chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    role = db.Column(db.String(16), nullable=False)   # user / assistant
+    content = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    session = db.relationship("AiChatSession", back_populates="messages")
+
+    __table_args__ = (
+        db.Index("ix_ai_chat_messages_session", "session_id", "id"),
+    )

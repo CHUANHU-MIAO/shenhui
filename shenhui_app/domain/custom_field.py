@@ -34,6 +34,11 @@ STRUCTURED_TYPES = frozenset({"multi_select", "table", "image", "attachment"})
 OPTION_TYPES = frozenset({"select", "multi_select", "table"})
 #: 附件类字段（图片 / 附件）共用一套 ID 列表口径。
 FILE_TYPES = frozenset({"image", "attachment"})
+#: 样品快递自定义字段里可按「字段名称 = 钉钉组件名称」从钉钉审批单向同步的类型。
+#: 明细/图片/附件是复合结构，钉钉与本地附件模型无法一一对应，只在本地维护。
+DINGTALK_SYNC_TYPES = frozenset({
+    "text", "textarea", "number", "date", "select", "multi_select",
+})
 TYPE_HINTS = {
     "text": "单行文本，最多 200 字，存普通文本列。",
     "textarea": "多行文本，最多 2000 字，详情页整行展示。",
@@ -42,8 +47,8 @@ TYPE_HINTS = {
     "select": "下拉单选：下面每行一个选项，值按普通文本列保存。",
     "multi_select": "多选：下面每行一个选项，值按 JSON 数组存结构化列，可多选。",
     "table": "明细/表格：下面每行一个列名，值按 JSON 行数组存结构化列。",
-    "image": "图片：按客户档案权限上传/预览，值保存附件 ID 列表。",
-    "attachment": "附件：按客户档案权限上传/下载，值保存附件 ID 列表。",
+    "image": "图片：按业务记录权限上传/预览，值保存附件 ID 列表。",
+    "attachment": "附件：按业务记录权限上传/下载，值保存附件 ID 列表。",
 }
 MAX_LIST_COLUMNS = 3          # 列表页最多追加几列，再多就回到详情页看
 MAX_TEXT = 200

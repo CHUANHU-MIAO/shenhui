@@ -7,7 +7,9 @@
      data-api-url="{{ url_for('crm.map_data') }}"
      data-echarts-url="{{ asset_url('js/echarts.min.js') }}"
      data-geo-url="{{ asset_url('js/china.json') }}"
-     data-geo-world-url="{{ asset_url('js/world.json') }}">
+     data-geo-world-url="{{ asset_url('js/world.json') }}"
+     data-initial-mode="{{ initial_data.filters.mode|default('china') }}">
+  {% set map_mode = initial_data.filters.mode|default('china') %}
   <script type="application/json" data-crm-map-init>{{ initial_data|tojson }}</script>
 
   <div class="page-head">
@@ -16,6 +18,7 @@
       
     </div>
     <div class="act">
+      <button id="mapModeBtn" class="btn" type="button">{{ '切换到国内地图' if map_mode == 'world' else '切换到世界地图' }}</button>
       <a class="btn ghost" href="{{ url_for('crm.board') }}">返回客户看板</a>
       <a class="btn ghost" href="{{ url_for('customers.list_customers') }}">客户档案</a>
       <a class="btn ghost" href="{{ url_for('crm.public_pool') }}">公共客户池</a>
@@ -24,10 +27,6 @@
 
   {# P2-09：加载/数据状态显式提示。crm-map.js 会把异步抓取状态写入 #crmMapStatus。 #}
   <div id="crmMapStatus" class="map-status" role="status" aria-live="polite" hidden></div>
-  {# 0029：全国 / 世界地图切换（右上角）——世界模式按国际客户国家标注数量 #}
-  <div style="position:absolute;top:12px;right:16px;z-index:5;">
-    <button id="mapModeBtn" class="btn sm" type="button">切换世界地图</button>
-  </div>
   {% set map_status = initial_data.data_status if initial_data.data_status is defined else none %}
   <div id="crmMapDataStatus" class="card map-data-status" role="status" {{ '' if map_status and map_status.message else 'hidden' }}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v5m0 3h.01"/></svg>
@@ -55,7 +54,7 @@
         {% endfor %}
       </select>
     </div>
-    <div class="fb-i">
+    <div class="fb-i" id="mapFilterSegmentWrap" {{ 'hidden' if map_mode == 'world' }}>
       <select id="mapFilterSegment" aria-label="统计口径">
         {% for seg in initial_data.options.segments %}
         <option value="{{ seg.value }}" {{ 'selected' if initial_data.filters.segment == seg.value }}>{{ seg.label }}</option>
@@ -82,7 +81,7 @@
     <button class="btn ghost sm" type="button" id="mapResetBtn">重置筛选</button>
   </div>
 
-  <div class="stats" style="margin-bottom:16px">
+  <div class="stats" id="domesticSummary" style="margin-bottom:16px" {{ 'hidden' if map_mode == 'world' }}>
     <div class="stat">
       <div class="top"><span class="label">可见私有客户</span></div>
       <div class="num" id="sumTotal">{{ initial_data.summary.total }}</div>
@@ -113,14 +112,33 @@
     </div>
   </div>
 
+  <div class="stats" id="worldSummary" style="margin-bottom:16px" {{ 'hidden' if map_mode != 'world' }}>
+    <div class="stat">
+      <div class="top"><span class="label">国际客户总数</span></div>
+      <div class="num" id="worldTotal">{{ initial_data.summary.get('total', 0) if map_mode == 'world' else 0 }}</div>
+    </div>
+    <div class="stat v-ok">
+      <div class="top"><span class="label">覆盖国家 / 地区</span></div>
+      <div class="num" id="worldCountries">{{ initial_data.summary.get('countries', 0) if map_mode == 'world' else 0 }}</div>
+    </div>
+    <div class="stat v-gold">
+      <div class="top"><span class="label">覆盖地区（州省 / 城市）</span></div>
+      <div class="num" id="worldRegions">{{ initial_data.summary.get('regions', 0) if map_mode == 'world' else 0 }}</div>
+    </div>
+    <div class="stat v-warn">
+      <div class="top"><span class="label">未标注国家</span></div>
+      <div class="num"><button type="button" class="link-num" id="worldUnlabeledBtn" data-country="未标注国家" title="点击查看未标注国家的国际客户"><b id="worldUnlabeled">{{ initial_data.summary.get('unlabeled', 0) if map_mode == 'world' else 0 }}</b> 家</button></div>
+    </div>
+  </div>
+
   <div class="map-grid">
     <div class="card">
       <div class="row-between mb8">
-        <h2>区域密度分布</h2>
+        <h2 id="mapChartTitle">{{ '世界客户分布（按国家气泡）' if map_mode == 'world' else '区域密度分布' }}</h2>
         <div class="map-crumb" id="crmMapCrumb"></div>
       </div>
       <div id="crmMapChart" style="height:480px;width:100%"></div>
-      <div class="map-blank-wrap">
+      <div class="map-blank-wrap" id="mapBlankWrap" {{ 'hidden' if map_mode == 'world' }}>
         <div class="small muted mb8"><b>空白市场（当前 0 客户省份）</b></div>
         <div id="crmBlankProvinces" class="map-blank-tags"></div>
       </div>
@@ -129,21 +147,21 @@
     <div class="map-side">
       <div class="card">
         <div class="row-between mb8">
-          <h2 id="areaPanelTitle">省级覆盖排行（点击下钻）</h2>
+          <h2 id="areaPanelTitle">{{ '国家分布（点击查看地区）' if map_mode == 'world' else '省级覆盖排行（点击下钻）' }}</h2>
         </div>
         <div id="areaPanelBody" class="drill-list"></div>
       </div>
 
       <div class="card">
         <div class="row-between mb8">
-          <h2>下钻：部门分布</h2>
+          <h2 id="deptPanelTitle">{{ '国家内地区分布' if map_mode == 'world' else '下钻：部门分布' }}</h2>
         </div>
         <div id="deptPanelBody" class="drill-list"></div>
       </div>
 
-      <div class="card">
+      <div class="card" id="ownerCard" {{ 'hidden' if map_mode == 'world' }}>
         <div class="row-between mb8">
-          <h2>下钻：主负责人</h2>
+          <h2 id="ownerPanelTitle">下钻：主负责人</h2>
         </div>
         <div id="ownerPanelBody" class="drill-list"></div>
       </div>
@@ -152,17 +170,27 @@
 
   <div class="card flush mt16">
     <div class="card-head">
-      <h2>当前区域客户明细</h2>
+      <h2 id="mapTableTitle">{{ '当前国家客户明细' if map_mode == 'world' else '当前区域客户明细' }}</h2>
       <span class="muted small" id="crmMapCustomerCount">共 {{ initial_data.customers_total }} 家</span>
     </div>
     <div class="tbl-wrap tbl-scroll">
       <table class="has-act">
-        <thead><tr>
+        <thead id="chinaTableHead" {{ 'hidden' if map_mode == 'world' }}><tr>
           <th style="width:120px">客户编号</th>
           <th style="min-width:210px">客户名称</th>
           <th style="width:80px">阶段</th>
           <th style="width:120px">登记地区</th>
           <th style="width:150px">归属省市</th>
+          <th style="width:110px">归属部门</th>
+          <th style="width:100px">主负责人</th>
+          <th class="right" style="width:80px">操作</th>
+        </tr></thead>
+        <thead id="worldTableHead" {{ 'hidden' if map_mode != 'world' }}><tr>
+          <th style="width:120px">客户编号</th>
+          <th style="min-width:210px">客户名称</th>
+          <th style="width:80px">阶段</th>
+          <th style="width:130px">国别</th>
+          <th style="min-width:180px">地区（州省 / 城市）</th>
           <th style="width:110px">归属部门</th>
           <th style="width:100px">主负责人</th>
           <th class="right" style="width:80px">操作</th>
@@ -228,6 +256,8 @@
 .map-data-status svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--gold, #A9823F); margin-top: 1px; }
 .map-data-status b { display: block; margin-bottom: 2px; }
 .map-data-status .muted.small { display: block; }
+#domesticSummary[hidden], #worldSummary[hidden], #mapBlankWrap[hidden],
+#ownerCard[hidden], .fb-i[hidden], thead[hidden] { display: none !important; }
 @media (max-width: 1024px) {
   .map-grid { grid-template-columns: 1fr; }
 }
@@ -253,9 +283,17 @@
       show('地图加载失败：ECharts 脚本未就绪，请检查 ' + (root.getAttribute('data-echarts-url') || '{{ asset_url('js/echarts.min.js') }}') + ' 是否可访问。');
       return;
     }
-    if (typeof window.echarts.getMap === 'function' && !window.echarts.getMap('china')) {
-      show('地图加载失败：行政区划数据未就绪，请检查 ' + (root.getAttribute('data-geo-url') || '{{ asset_url('js/china.json') }}') + ' 是否可访问。');
-      return;
+    var mode = root.getAttribute('data-map-mode') || root.getAttribute('data-initial-mode') || 'china';
+    if (typeof window.echarts.getMap === 'function') {
+      if (mode === 'world') {
+        if (!window.echarts.getMap('world')) {
+          show('地图加载失败：世界地图数据未就绪，请检查 ' + (root.getAttribute('data-geo-world-url') || '{{ asset_url('js/world.json') }}') + ' 是否可访问。');
+          return;
+        }
+      } else if (!window.echarts.getMap('china')) {
+        show('地图加载失败：行政区划数据未就绪，请检查 ' + (root.getAttribute('data-geo-url') || '{{ asset_url('js/china.json') }}') + ' 是否可访问。');
+        return;
+      }
     }
     var chartDom = document.getElementById('crmMapChart');
     if (chartDom && !chartDom.querySelector('canvas') && !chartDom.querySelector('.empty')) {

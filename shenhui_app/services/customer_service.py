@@ -371,21 +371,111 @@ def _duplicate_error(candidates, data):
 
 
 
-def _apply_market(data):
-    """0029 市场维度派生（2026-12-16）。
+def _apply_market(data, existing=None, is_create=False):
+    """国别派生市场维度（2026-12-18 取代「登记为国际客户」勾选框）。
 
-    - 勾选「登记为国际客户」→ 强制 market=国际，country 保留（可空）；
-    - 未勾选 → 一律 market=国内（地区选择器只有国内区划，"国内地区 = 国内
-      客户"自动判定成立），country 清空。
-    纯表单路径由 form_data 带入 international 键；直接调用服务（脚本/迁移/
-    测试）不带该键时按国内处理，保持旧调用方行为不变。
+    - country 非空且能识别：统一成中文短名；中国→国内，其它→国际；
+    - country 为空：表单兼容旧调用方按国内处理；历史「国际但未标国别」记录在
+      显式更新时保留国际，避免一次普通编辑把老数据静默改回国内；
+    - 旧 direct-call 仍传 ``international`` 时兼容：未给 country 且勾选→国际；
+    - 更新路径没有带 country/international 时完全不动 market/country。
     """
-    international = data.pop("international", False)
-    if international:
+    from services import country_service
+
+    has_country = "country" in data
+    has_flag = "international" in data
+    if not is_create and not has_country and not has_flag:
+        return data
+    international = data.pop("international", None)
+    raw = data.get("country")
+    raw = raw.strip() if isinstance(raw, str) else ""
+    if raw:
+        canon = country_service.canonical_country(raw)
+        if not canon:
+            raise ValidationError(
+                f"国别「{raw}」无法识别，请从输入提示的候选国家/地区中选择", data)
+        data["country"] = canon
+        data["market"] = "国际" if canon != country_service.CHINA else "国内"
+        return data
+    if international is True:
         data["market"] = "国际"
-    else:
-        data["market"] = "国内"
         data["country"] = None
+        return data
+    if existing is not None and not has_country:
+        # 旧 direct-call 没传 country 也没有明确勾选：保持原市场不变
+        return data
+    if (existing is not None and (existing.market or "") == "国际"
+            and not (existing.country or "").strip()
+            and raw == "" and international is not False
+            and data.get("market") != "国内"):
+        # 历史国际客户未标国别，普通编辑先保持国际状态等用户补选国别
+        data["market"] = "国际"
+        data["country"] = None
+        return data
+    data["market"] = "国内"
+    data["country"] = None
+    return data
+
+
+def _validate_country_region(data, existing=None):
+    """行政归属校验：境外地区必须属于所选国家（防止「美国 + 河北省」）。
+
+    - 显式带 country（表单路径）：中国也校验省/市/区县或企业自定义地区；
+    - direct-call 未带 country：只有原记录本身有明确国别/国际身份时，才按原
+      国别校验新地区；旧国内客户无 country 的 historical 写入保持原兼容行为；
+    - 国别与地区都未变的旧数据不拦（避免历史自由文本导致其它字段无法保存）。
+    """
+    from services import country_service
+
+    old_country = (country_service.customer_country_value(existing)
+                   if existing is not None else "")
+    raw_old = ((existing.country or "").strip() if existing is not None else "")
+    if "country" in data:
+        country = (data.get("country") or "").strip()
+    elif existing is not None and (raw_old or (existing.market or "") == "国际"):
+        country = old_country
+    else:
+        country = ""
+    if not country or "region" not in data:
+        return data
+    region = (data.get("region") or "").strip()
+    old_region = ((existing.region or "").strip() if existing is not None else "")
+    same_country = (
+        existing is not None
+        and country_service.canonical_country(country) == old_country
+    )
+    if same_country and region == old_region:
+        return data
+    if not region:
+        return data
+    if not country_service.region_matches_country(country, region):
+        raise ValidationError(
+            f"地区「{region}」不属于所选国别「{country}」或无法唯一识别，"
+            "请从该国家的州/省、城市候选中重新选择", data)
+    canon = country_service.canonical_region(country, region)
+    if canon:
+        data["region"] = canon
+    return data
+
+
+def _resolve_product_category(data, actor, existing=None):
+    """产品大类选项目录（2026-12-18）：未列出的新值需表单确认后才自动入目录。"""
+    from services import product_category_service as categories
+
+    confirmed = data.pop("confirm_add_product_category", None)
+    if confirmed is not None:
+        if isinstance(confirmed, str):
+            confirmed = confirmed.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            confirmed = bool(confirmed)
+    if existing is None or "product_category" in data:
+        current = getattr(existing, "product_category", None)
+        try:
+            data["product_category"] = categories.resolve_for_customer(
+                data.get("product_category"), actor,
+                confirmed=confirmed, current_value=current)
+        except categories.ProductCategoryError as exc:
+            raise ValidationError(exc.message, data) from None
     return data
 
 
@@ -397,7 +487,8 @@ def create_customer(data, actor, save_files=None):
     from services import custom_field_service as custom_fields
     raw_custom = data.pop("__custom__", None) or {}
     data.pop(CONFIRM_FIELD, None)  # 二次确认标记只用于编辑链路
-    _apply_market(data)
+    _apply_market(data, is_create=True)
+    _validate_country_region(data)
     # std_name / pool_status / segment 由服务端派生，不接受表单直接输入（TC-P0-03-007；
     # segment 是部门板块的冗余副本，随 dept_id 同步，C1 / 施工单 0010）。
     for derived in ("std_name", "pool_status", "segment", "created_by_id"):
@@ -428,6 +519,7 @@ def create_customer(data, actor, save_files=None):
             raise ValidationError(str(exc), data) from None
     cf_fields = custom_fields.form_fields() if raw_custom else []
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
+    _resolve_product_category(data, actor)
     if not data.get("customer_no"):
         prefix = f"KH-{date.today().year}-"
         data["customer_no"] = rules.next_customer_no(repo.numbers_with_prefix(prefix))
@@ -532,8 +624,9 @@ def update_customer(customer, data, actor, save_files=None):
     also_supplier = bool(data.pop("also_supplier", False))
     # 0029 市场维度派生：直接调用服务不带 international 键时按国内处理，
     # 与 create_customer 口径一致（旧调用方行为不变）。
-    if "international" in data:
-        _apply_market(data)
+    if "international" in data or "country" in data:
+        _apply_market(data, existing=customer)
+    _validate_country_region(data, existing=customer)
     # 二次确认标记：先记录"带没带"，再取"是不是 1"
     _confirmation_supplied = CONFIRM_FIELD in data
     _confirmed = str(data.pop(CONFIRM_FIELD, "") or "").strip() == "1"
@@ -613,6 +706,7 @@ def update_customer(customer, data, actor, save_files=None):
 
     cf_fields = custom_fields.form_fields() if raw_custom else []
     cf_cleaned = custom_fields.clean_values(cf_fields, raw_custom)
+    _resolve_product_category(data, actor, existing=customer)
     for key, value in data.items():
         if key == "created_by_id":
             continue

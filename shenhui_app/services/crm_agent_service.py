@@ -395,7 +395,9 @@ def chat(message, history=None, meta=None):
         # 权限上下文只给角色名，不给具体部门 ID 等内部信息；可见性由工具保证。
         messages.append({"role": "system", "content":
                          f"当前登录人 CRM 角色：{role_of(current_user)}。权限以工具返回为准。"})
-        for item in (history or [])[-10:]:
+        # 近期上下文窗口：20 条 user/assistant 消息（约 10 轮）；历史会话续聊时
+        # 由服务端从 ai_chat_messages 读取后传入，权限与工具仍按当前登录人校验。
+        for item in (history or [])[-20:]:
             role = "user" if item.get("role") == "user" else "assistant"
             content = (item.get("content") or "")[:2000]
             if content:

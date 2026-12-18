@@ -14,8 +14,11 @@ from flask_login import current_user, login_required
 from decorators import is_master_data_admin, module_permission
 from domain import custom_field as field_rules
 from domain.custom_field import FieldError, MAX_LIST_COLUMNS
+from extensions import db
+from models import ProductCategory
 from repositories import custom_field_repo as repo
 from services import custom_field_service as svc
+from services import product_category_service as category_svc
 
 bp = Blueprint("custom_fields", __name__)
 
@@ -57,6 +60,16 @@ BIZ_PAGES = {
                       "custom_fields.edit_supplier_field", "custom_fields.toggle_supplier_field",
                       "custom_fields.delete_supplier_field"),
     },
+    svc.BIZ_SAMPLE: {
+        "path": "/samples/fields",
+        "module": "sample",
+        "back": ("samples.list_samples", "返回样品快递台账"),
+        "return_label": "样品快递台账",
+        "hint": "加完立刻出现在样品快递的手工补录与单条扩展字段编辑页；与钉钉组件同名的文本/多行/数字/日期/单选/多选字段，会在同步审批时自动取值",
+        "endpoints": ("custom_fields.list_sample_fields", "custom_fields.create_sample_field",
+                      "custom_fields.edit_sample_field", "custom_fields.toggle_sample_field",
+                      "custom_fields.delete_sample_field"),
+    },
 }
 
 
@@ -90,6 +103,8 @@ def _render(biz):
         # frozenset 不能过 tojson（Jinja JSON 序列化 500），统一转有序 list
         option_types=sorted(field_rules.OPTION_TYPES),
         file_types=sorted(field_rules.FILE_TYPES),
+        # 样品快递页签用来标注每类字段是否参与「同名钉钉组件」单向同步
+        dingtalk_sync_types=sorted(field_rules.DINGTALK_SYNC_TYPES),
         max_list=MAX_LIST_COLUMNS,
         urls=_urls(biz),
         back_url=url_for(page["back"][0]),
@@ -222,3 +237,128 @@ def toggle_supplier_field(fid):
 @master_data_admin_required
 def delete_supplier_field(fid):
     return _delete(svc.BIZ_SUPPLIER, fid)
+
+
+# ------------------------------------------------------------ 样品快递自定义字段
+# 2026-12-18：样品快递接入同一套字段定义/值体系（biz_type=sample）。
+# 查看跟着样品模块的 edit 权限（与供应商页一致）；增删改仍仅超管/字段授权管理员。
+
+@bp.route("/samples/fields")
+@login_required
+@module_permission("sample", "edit")
+def list_sample_fields():
+    return _render(svc.BIZ_SAMPLE)
+
+
+@bp.route("/samples/fields/new", methods=["POST"])
+@login_required
+@master_data_admin_required
+def create_sample_field():
+    return _create(svc.BIZ_SAMPLE)
+
+
+@bp.route("/samples/fields/<int:fid>/edit", methods=["POST"])
+@login_required
+@master_data_admin_required
+def edit_sample_field(fid):
+    return _edit(svc.BIZ_SAMPLE, fid)
+
+
+@bp.route("/samples/fields/<int:fid>/toggle", methods=["POST"])
+@login_required
+@master_data_admin_required
+def toggle_sample_field(fid):
+    return _toggle(svc.BIZ_SAMPLE, fid)
+
+
+@bp.route("/samples/fields/<int:fid>/delete", methods=["POST"])
+@login_required
+@master_data_admin_required
+def delete_sample_field(fid):
+    return _delete(svc.BIZ_SAMPLE, fid)
+
+
+# ------------------------------------------------------------ 产品大类选项目录
+# 2026-12-18：字段管理新增页签。目录记录添加人/来源；业务员登记客户时确认新增的
+# 值由 customer_service -> product_category_service 自动入目录；本页由管理员
+# 直接新增 / 重命名 / 启停 / 删除未使用项，页面展示添加人。
+
+@bp.route("/customers/fields/product-categories")
+@login_required
+@module_permission("customer", "edit")
+def list_product_categories():
+    rows = category_svc.list_all()
+    counts = category_svc.usage_counts()
+    edit_id = request.args.get("edit", type=int)
+    editing = db.session.get(ProductCategory, edit_id) if edit_id else None
+    return render_template(
+        "product_categories.html",
+        rows=rows, counts=counts, editing=editing,
+        can_manage=is_master_data_admin(),
+        source_admin=category_svc.SOURCE_ADMIN,
+    )
+
+
+@bp.route("/customers/fields/product-categories/new", methods=["POST"])
+@login_required
+@master_data_admin_required
+def create_product_category():
+    try:
+        category_svc.create_category(
+            request.form.get("name"), current_user,
+            source=category_svc.SOURCE_ADMIN)
+        db.session.commit()
+        flash("产品大类已添加", "success")
+    except category_svc.ProductCategoryError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+    return redirect(url_for("custom_fields.list_product_categories"))
+
+
+@bp.route("/customers/fields/product-categories/<int:pid>/edit", methods=["POST"])
+@login_required
+@master_data_admin_required
+def edit_product_category(pid):
+    row = db.session.get(ProductCategory, pid)
+    if row is None:
+        abort(404)
+    try:
+        category_svc.rename_category(row, request.form.get("name"), current_user)
+        db.session.commit()
+        flash("产品大类已重命名，使用该值的客户已同步", "success")
+    except category_svc.ProductCategoryError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+        return redirect(url_for("custom_fields.list_product_categories", edit=pid))
+    return redirect(url_for("custom_fields.list_product_categories"))
+
+
+@bp.route("/customers/fields/product-categories/<int:pid>/toggle", methods=["POST"])
+@login_required
+@master_data_admin_required
+def toggle_product_category(pid):
+    row = db.session.get(ProductCategory, pid)
+    if row is None:
+        abort(404)
+    category_svc.toggle_category(row, current_user)
+    db.session.commit()
+    flash(f"产品大类已{'停用，登记搜索不再出现该选项，历史客户值保留' if row.status == '停用' else '启用'}",
+          "success")
+    return redirect(url_for("custom_fields.list_product_categories"))
+
+
+@bp.route("/customers/fields/product-categories/<int:pid>/delete", methods=["POST"])
+@login_required
+@master_data_admin_required
+def delete_product_category(pid):
+    row = db.session.get(ProductCategory, pid)
+    if row is None:
+        abort(404)
+    try:
+        category_svc.delete_category(row, current_user)
+        db.session.commit()
+        flash("产品大类已删除", "success")
+    except category_svc.ProductCategoryError as exc:
+        db.session.rollback()
+        flash(exc.message, "error")
+    return redirect(url_for("custom_fields.list_product_categories"))

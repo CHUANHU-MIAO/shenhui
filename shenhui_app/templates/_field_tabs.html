@@ -1,0 +1,14 @@
+<nav class="settings-tabs" aria-label="字段管理业务模块">
+  {% if current_user.has_permission('customer', 'edit') %}
+  <a class="stab {{ 'active' if active_tab == 'customer' }}" href="{{ url_for('custom_fields.list_fields') }}">客户档案</a>
+  {% endif %}
+  {% if current_user.has_permission('supplier', 'edit') %}
+  <a class="stab {{ 'active' if active_tab == 'supplier' }}" href="{{ url_for('custom_fields.list_supplier_fields') }}">供应商管理</a>
+  {% endif %}
+  {% if current_user.has_permission('sample', 'edit') %}
+  <a class="stab {{ 'active' if active_tab == 'sample' }}" href="{{ url_for('custom_fields.list_sample_fields') }}">样品快递</a>
+  {% endif %}
+  {% if current_user.has_permission('customer', 'edit') %}
+  <a class="stab {{ 'active' if active_tab == 'product_category' }}" href="{{ url_for('custom_fields.list_product_categories') }}">产品大类</a>
+  {% endif %}
+</nav>

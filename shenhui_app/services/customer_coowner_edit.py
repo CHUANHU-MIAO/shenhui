@@ -8,7 +8,8 @@ V1.3 表 3-2 写协办人可「查看完整档案、**编辑业务字段**、填
 本模块按客户已确认口径给出「业务字段」清单，把协办人的编辑权**收敛到白名单**：
 
 * 可编辑（固定常量，后续可配置）：``industry`` 行业、``region`` 地区、
-  ``region_code`` 地区编码、``type`` 客户类型、``address`` 地址、``remark`` 备注；
+  ``country`` 国别（2026-12-18 与地区联动）、``region_code`` 地区编码、
+  ``type`` 客户类型、``address`` 地址、``remark`` 备注；
 * 只读：``name`` / ``std_name``、``tax_no`` / ``credit_code``、``customer_no``、
   ``owner_id`` / ``dept_id``、``stage``、``last_deal_date``、
   ``pool_status`` / ``claim_status`` / ``release_reason``、``status``、``level``、
@@ -33,6 +34,7 @@ from services import customer_coowner_service as coowners
 # 后续要配置化时，这里换成读取配置即可，调用方不感知。
 COOWNER_EDITABLE_FIELDS: tuple[str, ...] = (
     "industry",      # 行业
+    "country",       # 国别（与地区联动，2026-12-18）
     "region",        # 地区
     "region_code",   # 地区编码
     "type",          # 客户类型
@@ -50,6 +52,7 @@ FIELD_LABELS: dict[str, str] = {
     "type": "客户类型",
     "stage": "客户阶段",
     "industry": "行业",
+    "country": "国别",
     "region": "地区",
     "region_code": "地区编码",
     "level": "客户等级",
@@ -70,6 +73,7 @@ FIELD_LABELS: dict[str, str] = {
 TRACKED_FIELDS: tuple[str, ...] = (
     "customer_no", "name", "credit_code", "tax_no", "type", "stage",
     "industry", "region", "region_code", "level", "status",
+    "country",
     "owner_id", "dept_id", "address", "remark",
 )
 

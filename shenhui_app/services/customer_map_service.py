@@ -458,43 +458,196 @@ COUNTRY_NAME_MAP = {
 }
 
 
-def build_world_data(user, *, stage: str = "", biz_segment: str = "") -> dict:
-    """世界模式聚合（0029）：权限范围内国际客户按国家/地区计数。
+WORLD_UNLABELED = "未标注国家"
 
-    - 只统计 ``market == '国际'`` 的客户；``country`` 空的归「未标注国家」；
-    - 返回 ``countries: [{name: 中文名, count: n}]``，前端按
-      ``COUNTRY_NAME_MAP`` 映射到世界地图英文国名后标注数量；
-    - 数据范围与国内模式共用 ``visible_customer_query``（含已删除排除）。
+
+def _world_country_key(customer):
+    """世界模式国家键：旧国内客户返回空串（不纳入）；国际但无国别归未标注。"""
+    from services import country_service
+
+    raw = (getattr(customer, "country", None) or "").strip()
+    if raw:
+        canon = country_service.canonical_country(raw) or raw
+        if canon == country_service.CHINA:
+            return ""
+        return canon
+    if (getattr(customer, "market", None) or "") == "国际":
+        return WORLD_UNLABELED
+    return ""
+
+
+def build_world_data(
+    user,
+    *,
+    stage: str = "",
+    customer_type: str = "",
+    biz_segment: str = "",
+    dept_id=None,
+    country: str = "",
+    limit: int = 50,
+) -> dict:
+    """世界模式：权限范围内海外客户按国家聚合成气泡，选中某国后给地区/客户明细。
+
+    - 只纳入海外客户（国别非中国，或历史 market=国际）；数据范围与国内共用
+      ``visible_customer_query``（含已删除排除）；
+    - 不使用颜色浓度：``countries`` 给每国中文短名、中心经纬度、客户数，
+      前端按经纬度画气泡；「未标注国家」无气泡但可选中查看；
+    - 选中 ``country`` 后返回该国 ``regions: [{name, count}]`` 与
+      ``customers``（最多 limit 家），地区按「州/省 · 城市」区分（同国不串）。
     """
+    from services import country_service
+
     ctx = build_permission_context(user)
     stage_f = (stage or "").strip()
+    type_f = (customer_type or "").strip()
     biz_f = (biz_segment or "").strip()
+    dept_f = _clean_int(dept_id)
+    country_raw = (country or "").strip()
+    country_f = (country_service.canonical_country(country_raw)
+                 if country_raw else "") or country_raw
+    limit = max(1, min(int(limit or 50), 200))
 
-    query = visible_customer_query(user).filter(
-        Customer.is_deleted.is_(False),
-        Customer.market == "国际",
+    rows = (
+        visible_customer_query(user)
+        .options(joinedload(Customer.dept), joinedload(Customer.owner))
+        .filter(Customer.is_deleted.is_(False))
+        .order_by(Customer.id.desc())
+        .all()
     )
-    if stage_f and stage_f in CUSTOMER_STAGES:
-        query = query.filter(Customer.stage == stage_f)
-    if biz_f:
-        query = query.filter(Customer.segment == biz_f)
+    intl, type_set, dept_options_map = [], set(), {}
+    for c in rows:
+        ctype = (c.type or "").strip()
+        if ctype:
+            type_set.add(ctype)
+        if c.dept_id is not None:
+            dept_options_map[c.dept_id] = _dept_name(c)
+        key = _world_country_key(c)
+        if not key:
+            continue
+        intl.append({
+            "id": c.id,
+            "customer_no": c.customer_no,
+            "name": c.name,
+            "stage": c.stage or "线索",
+            "type": ctype,
+            "country": key,
+            "region": (c.region or "").strip(),
+            "region_display": (c.region or "").strip(),
+            "dept_id": c.dept_id,
+            "dept_name": _dept_name(c),
+            "owner_name": _owner_name(c),
+            "biz_segment": (getattr(c, "segment", None) or "").strip(),
+        })
 
-    counter: Counter = Counter()
-    for country, in query.with_entities(Customer.country):
-        key = (country or "").strip() or "未标注国家"
-        counter[key] += 1
-
-    countries = [
-        {"name": name, "count": count}
-        for name, count in counter.most_common()
+    base = [
+        item for item in intl
+        if (not stage_f or stage_f not in CUSTOMER_STAGES or item["stage"] == stage_f)
+        and (not type_f or item["type"] == type_f)
+        and (not biz_f or item["biz_segment"] == biz_f)
+        and (dept_f is None or item["dept_id"] == dept_f)
     ]
-    total = sum(c["count"] for c in countries)
+    by_country = defaultdict(list)
+    for item in base:
+        name = item["country"]
+        if name != WORLD_UNLABELED:
+            canon_region = country_service.canonical_region(name, item["region"])
+            if canon_region:
+                item["region_display"] = canon_region
+        by_country[name].append(item)
+
+    countries = []
+    for name, items in by_country.items():
+        info = country_service.country_info(name) if name != WORLD_UNLABELED else None
+        for item in items:
+            item["country"] = name
+        countries.append({
+            "name": name,
+            "en": info["en"] if info else "",
+            "code": info["code"] if info else "",
+            "lat": info["lat"] if info else None,
+            "lon": info["lon"] if info else None,
+            "count": len(items),
+            "has_map": bool(info),
+        })
+    countries.sort(key=lambda c: (not c["has_map"], c["name"] == WORLD_UNLABELED,
+                                  -c["count"], c["name"]))
+
+    selected_rows = by_country.get(country_f, []) if country_f else []
+    region_counts = Counter()
+    for item in selected_rows:
+        region_counts[item["region_display"] or "未填写地区"] += 1
+    regions = [
+        {"name": name, "count": int(count)}
+        for name, count in sorted(region_counts.items(),
+                                  key=lambda kv: (-kv[1], kv[0]))
+    ]
+    customer_items = [
+        {
+            "id": item["id"],
+            "customer_no": item["customer_no"],
+            "name": item["name"],
+            "stage": item["stage"],
+            "type": item["type"],
+            "country": item["country"],
+            "region": item["region_display"],
+            "dept_name": item["dept_name"],
+            "owner_name": item["owner_name"],
+            "detail_url": f"/customers/{item['id']}",
+        }
+        for item in selected_rows[:limit]
+    ]
+
+    total = len(base)
+    mapped_countries = sum(1 for c in countries if c["has_map"])
+    covered_regions = len({
+        (item["country"], item["region_display"])
+        for item in base if item["region_display"]
+    })
+    unlabeled = len(by_country.get(WORLD_UNLABELED, []))
+    if not base:
+        message = ("当前筛选条件下没有海外客户。可在客户档案把国别选为中国以外的国家/地区后登记。"
+                   if not intl else "当前筛选条件下没有符合的海外客户。")
+    elif not mapped_countries:
+        message = "海外客户尚未匹配到标准国别（或未标注国家），可在客户档案补选国别后再查看气泡。"
+    else:
+        message = ""
+    option_depts = [{"id": did, "name": dname}
+                    for did, dname in sorted(dept_options_map.items(),
+                                             key=lambda kv: kv[1])]
+    filters = {
+        "mode": "world", "stage": stage_f, "type": type_f, "segment": "",
+        "biz_segment": biz_f, "province": "", "city": "",
+        "dept_id": dept_f, "owner_id": None, "country": country_f,
+    }
     return {
+        "ok": True,
         "mode": "world",
+        "data_status": {
+            "has_customers": bool(base), "has_located": bool(mapped_countries),
+            "message": message,
+        },
         "total": total,
         "countries": countries,
+        "regions": regions,
+        "customers": customer_items,
+        "customers_total": len(selected_rows),
+        "selected_country": country_f,
+        "summary": {
+            "total": total,
+            "countries": mapped_countries,
+            "regions": covered_regions,
+            "unlabeled": unlabeled,
+            "active_count": len(selected_rows),
+        },
+        "filters": filters,
+        "options": {
+            "stages": list(CUSTOMER_STAGES),
+            "types": sorted(type_set),
+            "segments": [{"value": v, "label": l} for v, l in SEGMENT_OPTIONS],
+            "biz_segments": [{"value": v, "label": l} for v, l in BIZ_SEGMENT_OPTIONS],
+            "depts": option_depts,
+        },
         "name_map": {k: v for k, v in COUNTRY_NAME_MAP.items() if v},
         "stage": stage_f,
         "biz_segment": biz_f,
     }
-

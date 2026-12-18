@@ -264,6 +264,18 @@ class TestCrmMap(unittest.TestCase):
         payload = client.get("/crm/map/data?biz_segment=国外").get_json()
         self.assertEqual(payload["filters"]["biz_segment"], "国外")
 
+        # 世界模式页面可直接以 ?mode=world 初始化（刷新保留模式）
+        world_page = client.get("/crm/map?mode=world")
+        self.assertEqual(world_page.status_code, 200)
+        world_html = world_page.get_data(as_text=True)
+        self.assertIn('data-initial-mode="world"', world_html)
+        self.assertIn('id="worldSummary"', world_html)
+        self.assertIn('id="worldTableHead"', world_html)
+        world_payload = client.get("/crm/map/data?mode=world")
+        self.assertEqual(world_payload.status_code, 200)
+        self.assertEqual(world_payload.get_json()["mode"], "world")
+        self.assertIn("summary", world_payload.get_json())
+
     def test_http_routes_and_assets(self):
         # 未登录跳登录页
         anon = self.app.test_client()
@@ -317,9 +329,15 @@ class TestCrmMapAssetContract(unittest.TestCase):
         self.assertNotIn("f.mode || state.mode", js)
         context = (ROOT / "shenhui_app" / "web" / "context.py").read_text(
             encoding="utf-8")
-        self.assertIn('"js/crm-map.js": "20261217a"', context,
+        self.assertIn('"js/crm-map.js": "20261218a"', context,
                       "修了旧脚本必须 bump 版本，避免浏览器继续用坏缓存")
         self.assertIn('"js/world.json": "20261217a"', context)
+        self.assertIn('"js/region-picker.js": "20261218a"', context)
+        js = (ROOT / "shenhui_app" / "static" / "js" / "crm-map.js").read_text(
+            encoding="utf-8")
+        self.assertIn("coordinateSystem: 'geo'", js)
+        self.assertIn("type: 'scatter'", js)
+        self.assertIn("data-country", js)
 
 
 if __name__ == "__main__":
