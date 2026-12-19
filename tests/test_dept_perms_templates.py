@@ -27,7 +27,7 @@ from config import MODULE_KEYS, DEPT_TYPE_TEMPLATES  # noqa: E402
 from domain import dept_perms  # noqa: E402
 from extensions import db  # noqa: E402
 from models import (  # noqa: E402
-    Dept, ExternalIdMap, Permission, User,
+    Dept, Employee, ExternalIdMap, Permission, User,
 )
 from services import dingtalk_client as client  # noqa: E402
 from services import dingtalk_sync_service as sync_svc  # noqa: E402
@@ -208,6 +208,14 @@ class DingTalkOrgProjectionTest(unittest.TestCase):
             # 清理上轮同步产物：先摘掉 users 外键与权限行，再删部门，
             # 否则下一轮同名的钉钉部门会撞 name 唯一约束
             rows = Dept.query.filter(Dept.dingtalk_dept_id.isnot(None)).all()
+            ids = [d.id for d in rows]
+            if ids:
+                # 同步会联动建立员工档案（employees 外键引用部门），一并清理
+                Employee.query.filter(Employee.dept_id.in_(ids)).delete(
+                    synchronize_session=False)
+            Employee.query.filter(
+                Employee.employee_no.like("dt\\_%", escape="\\")
+            ).delete(synchronize_session=False)
             for dept in rows:
                 User.query.filter_by(dept_id=dept.id).update(
                     {"dept_id": None}, synchronize_session=False)

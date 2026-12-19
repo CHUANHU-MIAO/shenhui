@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from config import DEPT_MANAGER
 from domain import sample as sample_rules
 from extensions import db
-from models import (Dept, ExternalIdMap, HandoverBatch, Role,
+from models import (Dept, Employee, ExternalIdMap, HandoverBatch, Role,
                     SampleExpressItem, SampleMail, SampleReconcileLog,
                     SyncCheckpoint, SyncLog, User)
 from services import dingtalk_client as client
@@ -254,10 +254,24 @@ def sync_members(dept_id=None):
                     db.session.flush()
                     _remember(unionid, "employee", emp.id)
                     created += 1
-                # 审批实例详情里的 originatorUserId 是 userId（不是 unionid）；
-                # 额外记一份 userid→本地员工 的别名，供审批同步解析申请人。
-                if emp is not None and raw.get("userid"):
-                    _remember(str(raw.get("userid")), "employee_userid", emp.id)
+                if emp is not None:
+                    # 账号 → 员工档案联动：同步账号也要在“员工管理”页可见
+                    from services import people_ops_service
+                    people_ops_service.ensure_employee_for_user(emp)
+                    archive = Employee.query.filter_by(
+                        employee_no=emp.employee_no or emp.username).first()
+                    if archive is not None:
+                        title = (raw.get("title") or detail.get("title") or "").strip()
+                        if title:
+                            archive.position = title
+                        mobile = (raw.get("mobile") or detail.get("mobile") or "").strip()
+                        if mobile:
+                            archive.phone = mobile
+                        archive.status = "在职"
+                    # 审批实例详情里的 originatorUserId 是 userId（不是 unionid）；
+                    # 额外记一份 userid→本地员工 的别名，供审批同步解析申请人。
+                    if raw.get("userid"):
+                        _remember(str(raw.get("userid")), "employee_userid", emp.id)
             if not next_cursor or next_cursor == cursor:
                 break
             cursor = next_cursor
@@ -289,6 +303,10 @@ def _deactivate_missing_members(seen_unionids):
             user.status = "停用"
             n += 1
         if user:
+            archive = Employee.query.filter_by(
+                employee_no=user.employee_no or user.username).first()
+            if archive and archive.status != "离职":
+                archive.status = "离职"
             _ensure_leaver_handover(user)
     return n
 

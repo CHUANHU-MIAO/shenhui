@@ -143,15 +143,15 @@ def _settings_values():
 
 def _dingtalk_stats():
     """钉钉集成状态：各任务最后成功时间、最近日志、已入库条数。"""
-    from models import SampleMail, SyncCheckpoint, SyncLog
+    from models import SampleMail, SyncLog
+    from services import dingtalk_sync_service as sync_svc
 
     jobs = ("组织-部门", "组织-成员", "审批-历史补数", "审批-增量")
-    checkpoints = {
-        c.job: c.last_success_at
-        for c in SyncCheckpoint.query.filter_by(source="dingtalk").all()
-    }
+    # 与同步服务的 last_success() 同口径（成功日志）。组织同步只写 sync_log、
+    # 不推进审批游标；原先只看 sync_checkpoint 会让页面永远显示“从未成功”。
+    last = {job: sync_svc.last_success(job) for job in jobs}
     return {
-        "dt_last": {job: checkpoints.get(job) for job in jobs},
+        "dt_last": last,
         "dt_logs": SyncLog.query.filter_by(source="dingtalk").order_by(
             SyncLog.created_at.desc()).limit(15).all(),
         "dt_mail_count": SampleMail.query.count(),
