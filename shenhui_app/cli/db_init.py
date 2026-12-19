@@ -354,8 +354,10 @@ def init_db():
     from domain import dept_perms
 
     dept_names = ["综合部", "生产部", "技术部", "工程部"]
-    for i, name in enumerate(dept_names, 1):
-        if not Dept.query.filter_by(name=name).first():
+    # 只在全新库（还没有任何部门）时播种示例部门。组织已接钉钉后，不能每次
+    # 重跑 init-db 都把示例部门又补回来（现场已按客户要求删除这些占位部门）。
+    if not Dept.query.first():
+        for i, name in enumerate(dept_names, 1):
             db.session.add(Dept(name=name, sort=i,
                                 dept_type=dept_perms.infer_type(name)))
 
@@ -381,11 +383,13 @@ def init_db():
 
     admin = User.query.filter_by(username="admin").first()
     if admin is None:
+        admin_dept = (Dept.query.filter_by(name="综合部").first()
+                      or Dept.query.order_by(Dept.id).first())
         admin = User(
             username="admin",
             real_name="系统管理员",
             role_id=Role.query.filter_by(name=SUPER_ADMIN).first().id,
-            dept_id=Dept.query.filter_by(name="综合部").first().id,
+            dept_id=admin_dept.id if admin_dept else None,
             email="",
         )
         admin.set_password("123456")

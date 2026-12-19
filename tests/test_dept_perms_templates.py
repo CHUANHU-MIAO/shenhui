@@ -262,6 +262,25 @@ class DingTalkOrgProjectionTest(unittest.TestCase):
             dept = Dept.query.filter_by(dingtalk_dept_id="2001").first()
             self.assertEqual(dept.status, "启用")
 
+    def test_duplicate_department_name_gets_parent_suffix(self):
+        """钉钉不同分支允许同名；本地 name 唯一，重名时加父部门后缀。"""
+        client.fetch_departments = lambda: [
+            {"deptId": 4101, "name": "甲事业部"},
+            {"deptId": 4102, "name": "财务共享"},
+            {"deptId": 4103, "name": "财务共享", "parentId": 4101},
+        ]
+        with self.app.app_context():
+            sync_svc.sync_departments()
+            first = Dept.query.filter_by(dingtalk_dept_id="4102").first()
+            second = Dept.query.filter_by(dingtalk_dept_id="4103").first()
+            parent = Dept.query.filter_by(dingtalk_dept_id="4101").first()
+            self.assertEqual(first.name, "财务共享")
+            self.assertEqual(second.name, "财务共享（甲事业部）")
+            self.assertEqual(second.parent_id, parent.id)
+            # 新部门同时按类型套用权限模板
+            self.assertGreater(
+                Permission.query.filter_by(dept_id=second.id).count(), 0)
+
     def test_member_missing_gets_disabled(self):
         """全量同步时通讯录里已经没有的人 → 停用登录，不删账号。"""
         client.fetch_departments = lambda: [{"deptId": 3001, "name": "同步部"}]

@@ -80,6 +80,28 @@ def _save_cursor(job, value, process_code=None, success=True):
 
 # ------------------------------------------------------------------ 组织迁移
 
+def _unique_dept_name(base, parent_name, ext, exclude_id=None):
+    """本地 depts.name 唯一；钉钉允许不同分支同名，重名时追加父部门后缀。
+
+    例如 第三事业部 下的 财务部 显示为 ``财务部（第三事业部）``；钉钉侧名称不改。
+    """
+    def taken(candidate):
+        query = Dept.query.filter(Dept.name == candidate)
+        if exclude_id is not None:
+            query = query.filter(Dept.id != exclude_id)
+        return query.first() is not None
+
+    if not taken(base):
+        return base
+    suffix = (parent_name or "").strip() or str(ext)
+    candidate = f"{base}（{suffix}）"
+    n = 2
+    while taken(candidate):
+        candidate = f"{base}（{suffix} {n}）"
+        n += 1
+    return candidate
+
+
 def sync_departments():
     """部门同步：按钉钉部门 ID 幂等写入，保留层级关系。
 
@@ -93,6 +115,11 @@ def sync_departments():
     created = updated = renamed = 0
     seen = set()
     pending_parents = []
+    names_by_ext = {}
+    for raw in rows:
+        ext = raw.get("deptId") or raw.get("id")
+        if ext:
+            names_by_ext[str(ext)] = (raw.get("name") or "").strip()
     for raw in rows:
         ext = raw.get("deptId") or raw.get("id")
         name = raw.get("name")
@@ -100,25 +127,31 @@ def sync_departments():
             continue
         ext = str(ext)
         seen.add(ext)
+        parent_ext = raw.get("parentId") or raw.get("parent_id")
+        parent_name = names_by_ext.get(str(parent_ext), "") if parent_ext else ""
         dept = Dept.query.filter_by(dingtalk_dept_id=ext).first()
         if dept is None:
             from domain import dept_perms
-            dept = Dept(name=name, sort=int(raw.get("order") or 99),
+            from cli.db_init import seed_department_permissions
+            dept = Dept(name=_unique_dept_name(name, parent_name, ext),
+                        sort=int(raw.get("order") or 99),
                         dingtalk_dept_id=ext,
                         dept_type=dept_perms.infer_type(name))
             db.session.add(dept)
             db.session.flush()
+            seed_department_permissions(
+                dept.id, defaults=dept_perms.seed_defaults(dept.dept_type))
             created += 1
         else:
-            if dept.name != name and not Dept.query.filter(
-                Dept.name == name, Dept.id != dept.id
-            ).first():
-                dept.name = name
-                renamed += 1
+            if dept.name != name:
+                target = _unique_dept_name(name, parent_name, ext,
+                                           exclude_id=dept.id)
+                if dept.name != target:
+                    dept.name = target
+                    renamed += 1
             dept.status = "启用"
             dept.sort = int(raw.get("order") or dept.sort or 99)
             updated += 1
-        parent_ext = raw.get("parentId") or raw.get("parent_id")
         if parent_ext:
             pending_parents.append((dept, str(parent_ext)))
         _remember(ext, "dept", dept.id)
