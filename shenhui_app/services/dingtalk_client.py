@@ -13,6 +13,7 @@ import urllib.request
 from datetime import datetime, timedelta
 
 BASE_URL = "https://api.dingtalk.com"
+OAPI_URL = "https://oapi.dingtalk.com"
 
 
 class DingTalkError(Exception):
@@ -67,6 +68,7 @@ class TokenCache:
 
 
 TOKENS = TokenCache()
+_USER_BY_UNIONID = {}
 
 
 def _post(path, body, token, retry=2):
@@ -136,42 +138,148 @@ def request(path, body=None, params=None, method="POST", force_token=False):
         raise
 
 
+def _oapi_post(path, body, retry=2):
+    """旧版 oapi/topapi 接口：access_token 放查询串，POST 空 body。
+
+    钉钉的通讯录接口（部门列表、部门成员、用户详情）目前只提供 oapi/topapi
+    形态；新版 /v1.0/oauth2/accessToken 产出的 accessToken 实测同样可作为
+    这里的 access_token 使用。失败只在 HTTP/网络错误或 errcode 非 0 时抛错，
+    不打印密钥或响应体。
+    """
+    import json
+    token = TOKENS.get()
+    params = dict(body or {})
+    params["access_token"] = token
+    url = OAPI_URL + path + "?" + urllib.parse.urlencode(params)
+    last = None
+    for attempt in range(retry + 1):
+        req = urllib.request.Request(url, data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            errcode = data.get("errcode")
+            if errcode not in (0, "0", None):
+                raise DingTalkError(
+                    f"钉钉接口返回错误（{path}）：errcode={errcode} "
+                    f"{str(data.get('errmsg') or '')[:120]}")
+            return data
+        except DingTalkError:
+            raise
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if exc.code < 500 and exc.code != 429:
+                raise DingTalkError(f"钉钉接口返回 HTTP {exc.code}（{path}）") from exc
+        except urllib.error.URLError as exc:
+            last = exc
+        if attempt < retry:
+            time.sleep(min(8, 2 ** attempt))
+    raise DingTalkError(f"钉钉接口调用失败（{path}）：{type(last).__name__}") from last
+
+
 # ------------------------------------------------------------------ 平台适配器接口
 
 def fetch_departments():
-    """取部门列表（新版接口）。返回原始 list，翻译交给同步服务。"""
-    data = request("/v1.0/contact/departments/listAll", method="GET")
-    return data.get("result") or []
+    """取部门树（从配置的根部门递归）。
+
+    官方现行接口为 topapi/v2/department/listsub（每次只返回下一级子部门），
+    这里广度优先递归，返回与同步服务约定一致的 deptId/name/parentId/order。
+    """
+    root = str(_setting("dingtalk_root_dept", "1") or "1")
+    result, seen, queue = [], set(), [root]
+    while queue:
+        parent = queue.pop(0)
+        data = _oapi_post("/topapi/v2/department/listsub", {
+            "dept_id": int(parent), "language": "zh_CN"})
+        for item in data.get("result") or []:
+            ext = item.get("dept_id")
+            if ext is None:
+                continue
+            ext = str(ext)
+            if ext in seen:
+                continue
+            seen.add(ext)
+            result.append({
+                "deptId": ext,
+                "name": item.get("name") or "",
+                "parentId": (str(item.get("parent_id"))
+                             if item.get("parent_id") is not None else None),
+                "order": item.get("order"),
+            })
+            queue.append(ext)
+    return result
 
 
 def fetch_dept_members(dept_id, cursor=0, size=100):
-    """按部门取成员 unionid 列表（含分页游标）。"""
-    body = {"deptId": int(dept_id), "cursor": cursor, "size": size}
-    data = request("/v1.0/contact/users/listByDepartment", body=body)
+    """按部门取成员详情列表（官方 topapi/v2/user/list，分页）。
+
+    返回 (users, next_cursor)；users 为官方 list 原样（含 userid/unionid/
+    name/dept_id_list 等），并缓存 unionid→成员信息供 fetch_user_detail 复用。
+    """
+    data = _oapi_post("/topapi/v2/user/list", {
+        "dept_id": int(dept_id),
+        "cursor": int(cursor or 0),
+        "size": int(size),
+        "language": "zh_CN",
+    })
     result = data.get("result") or {}
-    return result.get("list") or [], result.get("nextCursor")
+    users = result.get("list") or []
+    for user in users:
+        if isinstance(user, dict) and user.get("unionid") and user.get("userid"):
+            _USER_BY_UNIONID[str(user["unionid"])] = user
+    next_cursor = None
+    if str(result.get("has_more")).lower() == "true":
+        try:
+            next_cursor = int(result.get("next_cursor"))
+        except (TypeError, ValueError):
+            next_cursor = None
+    return users, next_cursor
 
 
 def fetch_user_detail(unionid):
-    data = request("/v1.0/contact/users/" + urllib.parse.quote(unionid), method="GET")
-    return data.get("result") or {}
+    """按 unionid 取用户详情，归一化出 deptIdList（同步服务使用）。
+
+    部门成员列表已带详情时直接用缓存；否则 unionid→userid→详情两步查询。
+    """
+    cached = _USER_BY_UNIONID.get(str(unionid))
+    if cached is None:
+        data = _oapi_post("/topapi/user/getbyunionid", {"unionid": unionid})
+        userid = (data.get("result") or {}).get("userid")
+        if not userid:
+            raise DingTalkError("钉钉未返回该 unionid 对应的 userid")
+        cached = {"unionid": unionid, "userid": userid}
+        _USER_BY_UNIONID[str(unionid)] = cached
+    if cached.get("name") or cached.get("dept_id_list") is not None:
+        detail = dict(cached)
+    else:
+        data = _oapi_post("/topapi/v2/user/get", {
+            "userid": cached.get("userid"), "language": "zh_CN"})
+        detail = dict(data.get("result") or {})
+    if "deptIdList" not in detail and "dept_id_list" in detail:
+        detail["deptIdList"] = detail.get("dept_id_list")
+    return detail
 
 
 def fetch_instance_ids(process_code, start_ms, end_ms, cursor=0, size=100):
-    """按时间窗取审批实例 ID（新版接口，窗口 ≤120 天）。"""
+    """按时间窗取审批实例 ID（官方字段 nextToken / maxResults，窗口 ≤120 天）。"""
     body = {
         "processCode": process_code,
         "startTime": int(start_ms), "endTime": int(end_ms),
-        "cursor": cursor, "size": size,
+        "nextToken": int(cursor or 0),
+        "maxResults": max(1, min(int(size or 20), 20)),
     }
     data = request("/v1.0/workflow/processes/instanceIds/query", body=body)
     result = data.get("result") or {}
-    return result.get("list") or [], result.get("nextCursor")
+    next_token = result.get("nextToken")
+    try:
+        next_token = int(next_token) if next_token not in (None, "") else None
+    except (TypeError, ValueError):
+        next_token = None
+    return result.get("list") or [], next_token
 
 
 def fetch_instance_detail(instance_id):
-    data = request("/v1.0/workflow/processes/" + urllib.parse.quote(instance_id)
-                   + "/detail", method="GET")
+    data = request("/v1.0/workflow/processInstances",
+                   params={"processInstanceId": instance_id}, method="GET")
     return data.get("result") or {}
 
 
@@ -216,4 +324,3 @@ def exchange_code_for_unionid(code, values):
     if not unionid:
         raise DingTalkError("钉钉 OAuth 用户信息缺 unionId")
     return unionid
-

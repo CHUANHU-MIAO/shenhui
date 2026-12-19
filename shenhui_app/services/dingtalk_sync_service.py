@@ -162,44 +162,58 @@ def sync_members(dept_id=None):
     全量同步时，钉钉通讯录里已经没有的同步账号会被置「停用」（不删账号、不删数据），
     由人工确认后再走「人员交接」把客户/合同转出去。
     """
-    dept_ext = dept_id or _setting("dingtalk_root_dept", "1")
+    root = str(dept_id or _setting("dingtalk_root_dept", "1") or "1")
+    if dept_id is not None:
+        dept_exts = [root]
+    else:
+        # 官方 topapi/v2/user/list 只返回本部门直属成员、不含子部门；
+        # 全量同步需遍历根部门与已同步的所有启用部门，再按 unionid 去重。
+        dept_exts = [root]
+        for row in Dept.query.filter(
+                Dept.dingtalk_dept_id.isnot(None),
+                Dept.dingtalk_dept_id != "",
+                Dept.status == "启用").order_by(Dept.id).all():
+            ext = str(row.dingtalk_dept_id)
+            if ext not in dept_exts:
+                dept_exts.append(ext)
     created = updated = 0
     seen = set()
-    cursor = 0
-    while True:
-        users, next_cursor = client.fetch_dept_members(dept_ext, cursor=cursor)
-        for raw in users:
-            unionid = raw.get("unionid")
-            if not unionid:
-                continue
-            seen.add(str(unionid))
-            detail = client.fetch_user_detail(unionid)
-            name = detail.get("name") or raw.get("name") or ""
-            if not name:
-                continue
-            local_dept = None
-            ext_dept = (detail.get("deptIdList") or [None])[0]
-            if ext_dept:
-                local_dept = _map_id(ext_dept, "dept")
-            existing_id = _map_id(unionid, "employee")
-            if existing_id:
-                emp = db.session.get(User, existing_id)
-                if emp:
-                    emp.real_name = name
-                    if local_dept:
-                        emp.dept_id = local_dept
-                    updated += 1
-            else:
-                emp = User(username=f"dt_{unionid[-12:]}", real_name=name,
-                           password_hash="!", status="停用", must_change_password=True,
-                           dept_id=local_dept, role_id=None)
-                db.session.add(emp)
-                db.session.flush()
-                _remember(unionid, "employee", emp.id)
-                created += 1
-        if not next_cursor or next_cursor == cursor:
-            break
-        cursor = next_cursor
+    for dept_ext in dept_exts:
+        cursor = 0
+        while True:
+            users, next_cursor = client.fetch_dept_members(dept_ext, cursor=cursor)
+            for raw in users:
+                unionid = raw.get("unionid")
+                if not unionid or str(unionid) in seen:
+                    continue
+                seen.add(str(unionid))
+                detail = client.fetch_user_detail(unionid)
+                name = detail.get("name") or raw.get("name") or ""
+                if not name:
+                    continue
+                local_dept = None
+                ext_dept = (detail.get("deptIdList") or [None])[0]
+                if ext_dept:
+                    local_dept = _map_id(ext_dept, "dept")
+                existing_id = _map_id(unionid, "employee")
+                if existing_id:
+                    emp = db.session.get(User, existing_id)
+                    if emp:
+                        emp.real_name = name
+                        if local_dept:
+                            emp.dept_id = local_dept
+                        updated += 1
+                else:
+                    emp = User(username=f"dt_{unionid[-12:]}", real_name=name,
+                               password_hash="!", status="停用", must_change_password=True,
+                               dept_id=local_dept, role_id=None)
+                    db.session.add(emp)
+                    db.session.flush()
+                    _remember(unionid, "employee", emp.id)
+                    created += 1
+            if not next_cursor or next_cursor == cursor:
+                break
+            cursor = next_cursor
     deactivated = 0
     if dept_id is None:
         # 只有全量同步才敢判「离职」；按单个部门拉时看不到其他部门的人
