@@ -229,6 +229,7 @@ def sync_members(dept_id=None):
                 ext_dept = (detail.get("deptIdList") or [None])[0]
                 if ext_dept:
                     local_dept = _map_id(ext_dept, "dept")
+                emp = None
                 existing_id = _map_id(unionid, "employee")
                 if existing_id:
                     emp = db.session.get(User, existing_id)
@@ -253,6 +254,10 @@ def sync_members(dept_id=None):
                     db.session.flush()
                     _remember(unionid, "employee", emp.id)
                     created += 1
+                # 审批实例详情里的 originatorUserId 是 userId（不是 unionid）；
+                # 额外记一份 userid→本地员工 的别名，供审批同步解析申请人。
+                if emp is not None and raw.get("userid"):
+                    _remember(str(raw.get("userid")), "employee_userid", emp.id)
             if not next_cursor or next_cursor == cursor:
                 break
             cursor = next_cursor
@@ -540,7 +545,10 @@ def _save_sample_mail(instance_id, detail, process_code=""):
     )
 
     submitter_ext = detail.get("originatorUserId") or detail.get("originator")
-    submitter_id = _map_id(submitter_ext, "employee") if submitter_ext else None
+    submitter_id = None
+    if submitter_ext:
+        submitter_id = (_map_id(submitter_ext, "employee_userid")
+                        or _map_id(submitter_ext, "employee"))
     submitter = db.session.get(User, submitter_id) if submitter_id else None
 
     # 客户自动匹配（P2-02）：优先读表单里的客户名称 / 统一社会信用代码（税号）/
