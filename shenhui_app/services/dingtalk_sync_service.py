@@ -370,9 +370,23 @@ RECONCILE_DAYS = 7          # L874「每日对比最近 7 天数据完整性」
 
 def _form_field(raw, label):
     """按 label 从 form_component_values 取值，不写死下标。"""
-    for comp in (raw.get("form_component_values") or []):
+    components = (raw.get("form_component_values")
+                  or raw.get("formComponentValues") or [])
+    for comp in components:
         if comp.get("name") == label or comp.get("label") == label:
-            return comp.get("value")
+            value = comp.get("value")
+            # DDMultiSelectField 的值是 JSON 数组字符串（如 ["A","B"]）：
+            # 转成可读文本入库，避免样品名称显示成带引号的 JSON。
+            if (isinstance(value, str)
+                    and comp.get("componentType") == "DDMultiSelectField"):
+                import json
+                try:
+                    parsed = json.loads(value)
+                except (ValueError, TypeError):
+                    parsed = None
+                if isinstance(parsed, list):
+                    return "、".join(str(x) for x in parsed)
+            return value
     return ""
 
 

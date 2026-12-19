@@ -280,7 +280,14 @@ def fetch_instance_ids(process_code, start_ms, end_ms, cursor=0, size=100):
 def fetch_instance_detail(instance_id):
     data = request("/v1.0/workflow/processInstances",
                    params={"processInstanceId": instance_id}, method="GET")
-    return data.get("result") or {}
+    detail = data.get("result") or {}
+    # 官方详情返回 formComponentValues（camelCase）；本系统内的解析链统一读
+    # form_component_values（历史测试/兼容写法），在这里补一份 snake_case 别名。
+    if isinstance(detail, dict) and "form_component_values" not in detail:
+        comps = detail.get("formComponentValues")
+        if comps is not None:
+            detail["form_component_values"] = comps
+    return detail
 
 
 def ms(dt):
