@@ -7,6 +7,7 @@
 - 审批字段按 label 映射（配置化，不写死下标）；异常值进 sync_log，不直接入库；
 - 不在 Flask 进程里起定时器：由 systemd timer / cron 调 `python app.py dingtalk-sync`。
 """
+import hashlib
 from datetime import date, datetime, timedelta
 
 from config import DEPT_MANAGER
@@ -237,7 +238,15 @@ def sync_members(dept_id=None):
                             emp.dept_id = local_dept
                         updated += 1
                 else:
-                    emp = User(username=f"dt_{unionid[-12:]}", real_name=name,
+                    # username 只作本地登录名：unionid 末 12 位会重复（现场 57 人只有
+                    # 31 个不同后缀），改用 unionid 的 SHA-256 前 16 位，撞名再向后加序号
+                    digest = hashlib.sha256(str(unionid).encode("utf-8")).hexdigest()
+                    username = f"dt_{digest[:16]}"
+                    n = 2
+                    while User.query.filter_by(username=username).first() is not None:
+                        username = f"dt_{digest[:16]}_{n}"
+                        n += 1
+                    emp = User(username=username, real_name=name,
                                password_hash="!", status="停用", must_change_password=True,
                                dept_id=local_dept, role_id=None)
                     db.session.add(emp)
